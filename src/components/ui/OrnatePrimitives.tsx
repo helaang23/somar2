@@ -1,0 +1,126 @@
+import React from 'react';
+import type { BannerConfig } from '../../data/types';
+
+export const SunsplitEmblem: React.FC<{ size?: number; className?: string }> = ({ size = 76, className = '' }) => (
+  <svg width={size} height={size} viewBox="0 0 120 120" className={className} aria-hidden="true">
+    <defs>
+      <linearGradient id="sunGold" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stopColor="#F6DC92" />
+        <stop offset="55%" stopColor="#D99B3E" />
+        <stop offset="100%" stopColor="#8F5D1C" />
+      </linearGradient>
+    </defs>
+    {/* Left & right rays split down the middle */}
+    <g stroke="url(#sunGold)" strokeWidth="2.4" strokeLinecap="round">
+      <line x1="56" y1="12" x2="56" y2="28" />
+      <line x1="64" y1="12" x2="64" y2="28" />
+      <line x1="22" y1="30" x2="36" y2="41" />
+      <line x1="98" y1="30" x2="84" y2="41" />
+      <line x1="12" y1="60" x2="29" y2="60" />
+      <line x1="108" y1="60" x2="91" y2="60" />
+      <line x1="22" y1="90" x2="36" y2="79" />
+      <line x1="98" y1="90" x2="84" y2="79" />
+      <line x1="56" y1="92" x2="56" y2="108" />
+      <line x1="64" y1="92" x2="64" y2="108" />
+    </g>
+    {/* Left fractured half-sun */}
+    <path d="M56 32 A28 28 0 0 0 56 88 L56 72 L50 64 L56 54 L52 44 Z" fill="url(#sunGold)" />
+    {/* Right fractured half-sun */}
+    <path d="M64 32 A28 28 0 0 1 64 88 L64 72 L70 62 L64 52 L68 42 Z" fill="url(#sunGold)" opacity="0.92" />
+    {/* Outer engraved bronze ring */}
+    <circle cx="60" cy="60" r="40" fill="none" stroke="#8C6B38" strokeWidth="1.5" strokeDasharray="118 14" />
+  </svg>
+);
+
+export const BannerCrest: React.FC<{ banner: BannerConfig; width?: number; height?: number; className?: string }> = ({
+  banner,
+  width = 44,
+  height = 56,
+  className = '',
+}) => (
+  <svg width={width} height={height} viewBox="0 0 64 82" className={className} aria-label="Faction banner">
+    <defs>
+      <clipPath id={`bc_${banner.primaryColor}_${banner.pattern}_${banner.emblem}`.replace(/[^a-zA-Z0-9_]/g, '')}>
+        <path d="M4 4 H60 V54 L32 78 L4 54 Z" />
+      </clipPath>
+    </defs>
+    <g clipPath={`url(#${`bc_${banner.primaryColor}_${banner.pattern}_${banner.emblem}`.replace(/[^a-zA-Z0-9_]/g, '')})`}>
+      <rect x="0" y="0" width="64" height="82" fill={banner.primaryColor} />
+      {banner.pattern === 'halved' && <rect x="32" y="0" width="32" height="82" fill={banner.secondaryColor} />}
+      {banner.pattern === 'quartered' && (
+        <>
+          <rect x="32" y="0" width="32" height="40" fill={banner.secondaryColor} />
+          <rect x="0" y="40" width="32" height="42" fill={banner.secondaryColor} />
+        </>
+      )}
+      {banner.pattern === 'chevron' && <polygon points="0,82 32,38 64,82" fill={banner.secondaryColor} />}
+      {banner.pattern === 'cross' && (
+        <>
+          <rect x="26" y="0" width="12" height="82" fill={banner.secondaryColor} />
+          <rect x="0" y="30" width="64" height="12" fill={banner.secondaryColor} />
+        </>
+      )}
+      {banner.pattern === 'sunburst' &&
+        [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+          const a1 = (i / 8) * Math.PI * 2;
+          const a2 = a1 + Math.PI / 14;
+          return (
+            <polygon
+              key={i}
+              points={`32,34 ${32 + Math.cos(a1) * 58},${34 + Math.sin(a1) * 58} ${32 + Math.cos(a2) * 58},${34 + Math.sin(a2) * 58}`}
+              fill={banner.secondaryColor}
+            />
+          );
+        })}
+      {/* Emblem */}
+      <g fill={banner.emblemColor} transform="translate(32 34)">
+        {banner.emblem === 'sun' && <circle cx="0" cy="0" r="11" />}
+        {banner.emblem === 'crown' && <polygon points="-14,10 -14,-6 -5,1 0,-11 5,1 14,-6 14,10" />}
+        {banner.emblem === 'crescent' && (
+          <>
+            <circle cx="0" cy="0" r="12" />
+            <circle cx="5" cy="-2" r="9" fill={banner.primaryColor} />
+          </>
+        )}
+        {banner.emblem !== 'sun' && banner.emblem !== 'crown' && banner.emblem !== 'crescent' && (
+          <polygon points="0,-14 11,-2 6,13 0,7 -6,13 -11,-2" />
+        )}
+      </g>
+    </g>
+    <path d="M4 4 H60 V54 L32 78 L4 54 Z" fill="none" stroke="#C9A45C" strokeWidth="2.5" />
+  </svg>
+);
+
+export const SkillGeometricIcon: React.FC<{ icon: string; size?: number; color?: string }> = ({
+  icon,
+  size = 22,
+  color = '#C9A45C',
+}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {icon === 'sword' && (<><path d="M5 19L19 5" /><path d="M15 5h4v4" /><path d="M7 13l4 4" /></>)}
+    {icon === 'greatsword' && (<><path d="M12 3v15" /><path d="M8 14h8" /><path d="M10 3l2-1 2 1v11h-4z" /><path d="M12 18v3" /></>)}
+    {icon === 'spear' && (<><path d="M4 20L19 5" /><polygon points="19,5 15,6 18,9" fill={color} /></>)}
+    {icon === 'bow' && (<><path d="M16 4c4 4 4 12 0 16" /><path d="M16 4L6 12l10 8" /><path d="M4 12h14" /></>)}
+    {icon === 'crossbow' && (<><path d="M5 19L18 6" /><path d="M6 10c4-4 10-4 14 0" /><path d="M10 14l4 4" /></>)}
+    {icon === 'javelin' && (<><path d="M3 21L21 3" /><path d="M17 3h4v4" /><path d="M7 17l-2 2" /></>)}
+    {icon === 'horse' && (<><path d="M6 19l2-7 4-5 5-2 2 4-3 2v8" /><path d="M10 12h5" /><circle cx="15" cy="7" r="0.8" fill={color} /></>)}
+    {icon === 'boots' && (<><path d="M7 5v10l-2 3v2h13v-3l-5-2V5z" /></>)}
+    {icon === 'anvil' && (<><path d="M4 10h16l-3 5H7z" /><path d="M8 15l-1 5h10l-1-5" /><path d="M4 10l-2 2h3" /></>)}
+    {icon === 'compass' && (<><circle cx="12" cy="12" r="9" /><polygon points="12,6 14,12 12,18 10,12" /></>)}
+    {icon === 'banner' && (<><path d="M6 3v18" /><path d="M6 4h11l-3 4 3 4H6" /></>)}
+    {icon === 'dagger' && (<><path d="M6 18L17 7l1-4-4 1L3 15z" /><path d="M9 11l4 4" /></>)}
+    {icon === 'crown' && (<><path d="M3 18l2-10 4 4 3-6 3 6 4-4 2 10z" /></>)}
+    {icon === 'star' && (<><polygon points="12,3 14.8,9 21,9.6 16.4,13.8 17.8,20 12,16.8 6.2,20 7.6,13.8 3,9.6 9.2,9" /></>)}
+    {icon === 'coins' && (<><circle cx="9" cy="14" r="5" /><circle cx="15" cy="10" r="5" /></>)}
+    {icon === 'scales' && (<><path d="M12 4v16M7 20h10M5 8h14" /><path d="M5 8l-2 5h4zM19 8l-2 5h4z" /></>)}
+    {icon === 'chalice' && (<><path d="M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M12 14v5M8 19h8" /></>)}
+    {icon === 'siege' && (<><rect x="5" y="6" width="14" height="14" /><path d="M5 10h14M9 6V3h2v3h2V3h2v3" /><path d="M10 20v-4a2 2 0 0 1 4 0v4" /></>)}
+    {!['sword','greatsword','spear','bow','crossbow','javelin','horse','boots','anvil','compass','banner','dagger','crown','star','coins','scales','chalice','siege'].includes(icon) && (
+      <polygon points="12,3 20,12 12,21 4,12" />
+    )}
+  </svg>
+);
+
+export const BronzeDivider: React.FC<{ className?: string }> = ({ className = '' }) => (
+  <div className={`h-px w-full bg-gradient-to-r from-transparent via-[#7A6035] to-transparent ${className}`} />
+);

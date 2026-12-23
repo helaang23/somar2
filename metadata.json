@@ -1,0 +1,8 @@
+{
+  "name": "Sunsplit: Realms of Solmar",
+  "description": "A 3D medieval sandbox RPG across the continent of Benua Solmar featuring real-time directional combat, siege and naval battles, a living campaign map, 3D smithing forge, arena tournaments, diplomacy, and dynasty management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
