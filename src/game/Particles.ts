@@ -1,18 +1,29 @@
 import * as THREE from 'three';
 import { worldUniforms } from './materials';
 
+/**
+ * The whole flight is worked out in the vertex shader from the moment of birth, so the CPU only
+ * writes a particle once. Drag and gravity have a closed solution.
+ */
 const vertexShader = /* glsl */ `
-  attribute vec4 aData; // size, life 0..1, seed, heat
-  attribute vec3 aTint;
-  uniform float uScale;
+  attribute vec4 aData; // size, growth, seed, heat
+  attribute vec4 aFlight; // birth, life, gravity, drag
+  attribute vec3 aVel, aTint;
+  uniform float uScale, uNow;
   varying float vLife, vSeed, vHeat;
   varying vec3 vTint;
   #include <fog_pars_vertex>
   void main() {
-    vLife = aData.y; vSeed = aData.z; vHeat = aData.w; vTint = aTint;
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-    gl_PointSize = aData.y > 0.0 ? min(aData.x * uScale / max(0.1, -mvPosition.z), 320.0) : 0.0;
+    float age = uNow - aFlight.x;
+    vLife = age < 0.0 || aFlight.y <= 0.0 ? 0.0 : max(0.0, 1.0 - age / aFlight.y);
+    vSeed = aData.z; vHeat = aData.w; vTint = aTint;
+    float k = aFlight.w, g = aFlight.z;
+    float soft = k > 0.01 ? (1.0 - exp(-k * age)) / k : age;
+    vec3 p = position + aVel * soft;
+    p.y -= k > 0.01 ? g * (age - soft) / k : 0.5 * g * age * age;
+    vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = vLife > 0.0 ? projectionMatrix * mvPosition : vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = vLife > 0.0 ? min(max(0.0, aData.x + aData.y * age) * uScale / max(0.1, -mvPosition.z), 320.0) : 0.0;
     #include <fog_vertex>
   }
 `;
@@ -61,27 +72,18 @@ interface EmitOptions {
 /** Fixed-size particle ring. Emitting never allocates; the oldest particle is overwritten. */
 class ParticlePool {
   public readonly points: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private readonly n: number;
-  private readonly pos: Float32Array;
-  private readonly data: Float32Array;
-  private readonly tint: Float32Array;
-  private readonly vel: Float32Array;
-  /** life left, total life, growth, gravity, drag */
-  private readonly sim: Float32Array;
+  private readonly attrs: Record<'position' | 'aData' | 'aFlight' | 'aVel' | 'aTint', THREE.BufferAttribute>;
   private head = 0;
-  private alive = 0;
+  private now = 0;
+  private lastDeath = 0;
+  private from = -1;
+  private fresh = 0;
 
-  constructor(n: number, fragmentShader: string, additive: boolean) {
-    this.n = n;
-    this.pos = new Float32Array(n * 3);
-    this.data = new Float32Array(n * 4);
-    this.tint = new Float32Array(n * 3);
-    this.vel = new Float32Array(n * 3);
-    this.sim = new Float32Array(n * 5);
+  constructor(private readonly n: number, fragmentShader: string, additive: boolean) {
+    const make = (size: number): THREE.BufferAttribute => new THREE.BufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.attrs = { position: make(3), aData: make(4), aFlight: make(4), aVel: make(3), aTint: make(3) };
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aData', new THREE.BufferAttribute(this.data, 4).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('aTint', new THREE.BufferAttribute(this.tint, 3).setUsage(THREE.DynamicDrawUsage));
+    Object.entries(this.attrs).forEach(([k, a]) => g.setAttribute(k, a));
     const m = new THREE.ShaderMaterial({
       vertexShader,
       fragmentShader,
@@ -89,7 +91,7 @@ class ParticlePool {
       depthWrite: false,
       fog: true,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uScale: { value: 600 }, uSunTint: worldUniforms.uSunTint },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uScale: { value: 600 }, uNow: { value: 0 }, uSunTint: worldUniforms.uSunTint },
     });
     this.points = new THREE.Points(g, m);
     this.points.frustumCulled = false;
@@ -100,49 +102,48 @@ class ParticlePool {
   public emit(o: EmitOptions): void {
     const i = this.head;
     this.head = (this.head + 1) % this.n;
-    this.pos.set([o.x, o.y, o.z], i * 3);
-    this.vel.set([o.vx, o.vy, o.vz], i * 3);
-    this.data.set([o.size, 1, Math.random(), o.heat], i * 4);
-    this.tint.set([o.tint.r, o.tint.g, o.tint.b], i * 3);
-    this.sim.set([o.life, o.life, o.grow, o.gravity, o.drag], i * 5);
-    this.alive = Math.max(this.alive, 1);
-    this.points.visible = true;
+    if (this.from < 0) this.from = i;
+    this.fresh++;
+    this.attrs.position.setXYZ(i, o.x, o.y, o.z);
+    this.attrs.aVel.setXYZ(i, o.vx, o.vy, o.vz);
+    this.attrs.aData.setXYZW(i, o.size, o.grow, Math.random(), o.heat);
+    this.attrs.aFlight.setXYZW(i, this.now, o.life, o.gravity, o.drag);
+    this.attrs.aTint.setXYZ(i, o.tint.r, o.tint.g, o.tint.b);
+    this.lastDeath = Math.max(this.lastDeath, this.now + o.life);
   }
 
   public update(dt: number, viewportHeight: number, fov: number): void {
-    if (this.alive === 0) return;
-    this.points.material.uniforms.uScale.value = viewportHeight / (2 * Math.tan((fov * Math.PI) / 360));
-    let alive = 0;
-    for (let i = 0; i < this.n; i++) {
-      const s = i * 5;
-      if (this.sim[s] <= 0) continue;
-      this.sim[s] -= dt;
-      const v = i * 3;
-      const k = Math.exp(-this.sim[s + 4] * dt);
-      this.vel[v] *= k;
-      this.vel[v + 1] = this.vel[v + 1] * k - this.sim[s + 3] * dt;
-      this.vel[v + 2] *= k;
-      this.pos[v] += this.vel[v] * dt;
-      this.pos[v + 1] += this.vel[v + 1] * dt;
-      this.pos[v + 2] += this.vel[v + 2] * dt;
-      this.data[i * 4] += this.sim[s + 2] * dt;
-      this.data[i * 4 + 1] = Math.max(0, this.sim[s] / this.sim[s + 1]);
-      if (this.sim[s] > 0) alive++;
+    const u = this.points.material.uniforms;
+    if (this.fresh) {
+      // Upload only what was born since the last frame; a wrapped ring needs both ends
+      const wrap = this.from + this.fresh > this.n;
+      Object.values(this.attrs).forEach((a) => {
+        a.clearUpdateRanges();
+        if (!wrap) a.addUpdateRange(this.from * a.itemSize, this.fresh * a.itemSize);
+        a.needsUpdate = true;
+      });
+      this.from = -1;
+      this.fresh = 0;
     }
-    this.alive = alive;
-    this.points.visible = alive > 0;
-    const a = this.points.geometry.attributes;
-    a.position.needsUpdate = true;
-    a.aData.needsUpdate = true;
-    a.aTint.needsUpdate = true;
+    this.now += dt;
+    this.points.visible = this.now < this.lastDeath;
+    if (!this.points.visible) {
+      // Nothing in the air: start the clock again before it loses precision
+      if (this.now > 600) this.clear();
+      return;
+    }
+    u.uNow.value = this.now;
+    u.uScale.value = viewportHeight / (2 * Math.tan((fov * Math.PI) / 360));
   }
 
   public clear(): void {
-    this.sim.fill(0);
-    for (let i = 0; i < this.n; i++) this.data[i * 4 + 1] = 0;
-    this.alive = 0;
+    this.attrs.aFlight.array.fill(0);
+    this.attrs.aFlight.clearUpdateRanges();
+    this.attrs.aFlight.needsUpdate = true;
+    this.now = this.lastDeath = 0;
+    this.from = -1;
+    this.fresh = 0;
     this.points.visible = false;
-    this.points.geometry.attributes.aData.needsUpdate = true;
   }
 
   public dispose(): void {
@@ -160,6 +161,10 @@ export class CombatParticles {
   private readonly flash = new THREE.Color(1, 0.82, 0.55);
   private readonly soil = new THREE.Color(0xa08a66);
 
+  private share = 1;
+  /** Fraction of the full budget this tier may spend. */
+  public setBudget(share: number): void { this.share = share; }
+
   constructor(scene: THREE.Scene) {
     scene.add(this.hot.points, this.dust.points);
   }
@@ -169,7 +174,7 @@ export class CombatParticles {
   }
 
   public sparks(x: number, y: number, z: number, count: number): void {
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < Math.max(1, Math.round(count * this.share)); i++) {
       this.hot.emit({
         x, y, z,
         vx: (Math.random() - 0.5) * 6.5, vy: 1.2 + Math.random() * 3.6, vz: (Math.random() - 0.5) * 6.5,
@@ -185,7 +190,7 @@ export class CombatParticles {
   }
 
   public puff(x: number, y: number, z: number, power: number, count = 1): void {
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < Math.max(1, Math.round(count * this.share)); i++) {
       this.dust.emit({
         x: x + (Math.random() - 0.5) * 0.4, y: y + 0.08, z: z + (Math.random() - 0.5) * 0.4,
         vx: (Math.random() - 0.5) * 1.3 * power, vy: 0.35 + Math.random() * 0.7 * power, vz: (Math.random() - 0.5) * 1.3 * power,

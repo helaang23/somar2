@@ -97,7 +97,7 @@ export class WaterSurface {
     uDeep: { value: new THREE.Color(0x123c52) },
   };
 
-  constructor(opts: { half: number; segments: number; level: number; normalMap: THREE.Texture; ripple: number; depthAt?: (x: number, z: number) => number }) {
+  constructor(opts: { half: number; segments: number; level: number; normalMap: THREE.Texture; ripple: number; depthAt?: (x: number, z: number) => number; /** Waves in rings along the shore; a coarse grid would show them as zigzags. */ rings?: boolean }) {
     this.level = opts.level;
     const geo = new THREE.PlaneGeometry(opts.half * 2, opts.half * 2, opts.segments, opts.segments);
     geo.rotateX(-Math.PI / 2);
@@ -108,7 +108,7 @@ export class WaterSurface {
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.12, metalness: 0, transparent: true });
     patchMaterial(mat, 'water', (shader) => {
       bindWorldUniforms(shader);
-      Object.assign(shader.uniforms, this.uniforms, { tRipple: { value: opts.normalMap }, uRipple: { value: opts.ripple } });
+      Object.assign(shader.uniforms, this.uniforms, { tRipple: { value: opts.normalMap }, uRings: { value: opts.rings === false ? 0 : 1 }, uRipple: { value: opts.ripple } });
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aDepth;\nvarying float vDepth;\nvarying vec3 vW;\nvarying vec4 vMirror;\nuniform mat4 uMirrorMatrix;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDepth = aDepth;\nvW = (modelMatrix * vec4(position, 1.0)).xyz;\nvMirror = uMirrorMatrix * vec4(vW, 1.0);');
@@ -117,7 +117,7 @@ export class WaterSurface {
           '#include <common>',
           /* glsl */ `#include <common>
           uniform sampler2D tMirror, tRipple;
-          uniform float uMirrorMix, uRipple, uTime, uWind;
+          uniform float uRings, uMirrorMix, uRipple, uTime, uWind;
           uniform vec2 uDrift;
           uniform vec3 uShallow, uDeep;
           varying float vDepth;
@@ -137,7 +137,7 @@ export class WaterSurface {
           wNormal = normalize(vec3((r1 + r2 * 0.7 + r3 * 0.9) * uRipple * calm, 1.0).xzy);
           float dep = clamp(vDepth / 3.2, 0.0, 1.0);
           diffuseColor.rgb = mix(uShallow, uDeep, 1.0 - exp(-dep * 3.0));
-          float surf = sin(vDepth * 9.0 - uTime * 1.3 + r1.x * 3.0) * 0.5 + 0.5;
+          float surf = mix(0.42 + r1.x * 0.5 + 0.12 * sin(uTime * 0.9 + (vW.x + vW.z) * 0.8), sin(vDepth * 9.0 - uTime * 1.3 + r1.x * 3.0) * 0.5 + 0.5, uRings);
           wFoam = smoothstep(0.55, 0.05, vDepth) * smoothstep(0.35, 0.9, surf + r2.y * 0.7);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.9, 0.88), wFoam * 0.8);
           diffuseColor.a = mix(0.35, 0.97, smoothstep(0.0, 0.5, dep));`

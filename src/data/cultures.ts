@@ -6,6 +6,7 @@ import type {
   MinorClanDef,
   TroopDef,
 } from './types';
+import { TROOPS, isRegular } from './troops';
 
 export const LORE_SUMMARY = {
   title: 'The Fracture of the Twin Suns',
@@ -40,6 +41,7 @@ export const CULTURES: Record<CultureId, CultureDef> = {
     shipType: 'dromon',
     signatureWeapons: ['Spathion', 'Menavlion Solmar'],
     feats: [
+      { label: 'Siege Works & Building +15%', positive: true, key: 'siege_work', value: 0.15 },
       { label: 'Garrison Wage -20%', positive: true, key: 'garrison_wage', value: -0.2 },
       { label: 'Army Influence Gain +25%', positive: true, key: 'army_influence', value: 0.25 },
       { label: 'Village Growth -20%', positive: false, key: 'village_growth', value: -0.2 },
@@ -74,6 +76,7 @@ export const CULTURES: Record<CultureId, CultureDef> = {
     signatureWeapons: ['Brevand Broadsword', 'Heavy Arbalest'],
     feats: [
       { label: 'Mercenary Income +15%', positive: true, key: 'merc_income', value: 0.15 },
+      { label: 'Troop Experience +10%', positive: true, key: 'troop_xp', value: 0.1 },
       { label: 'Battle Renown +5%', positive: true, key: 'battle_renown', value: 0.05 },
       { label: 'Lord Army Influence Cost +20%', positive: false, key: 'army_cost', value: 0.2 },
     ],
@@ -174,6 +177,7 @@ export const CULTURES: Record<CultureId, CultureDef> = {
     shipType: 'lodya',
     signatureWeapons: ['Volgrad Bardiche', 'Kite Shield'],
     feats: [
+      { label: 'No Snow Slowdown', positive: true, key: 'snow_speed', value: 1 },
       { label: 'Village Grain +10%', positive: true, key: 'village_grain', value: 0.1 },
       { label: 'Army Gather Influence -50%', positive: true, key: 'army_gather_cost', value: -0.5 },
       { label: 'Decision Relation Penalty +20%', positive: false, key: 'decision_penalty', value: 0.2 },
@@ -243,6 +247,7 @@ export const CULTURES: Record<CultureId, CultureDef> = {
     feats: [
       { label: 'Raid Speed +20%', positive: true, key: 'raid_speed', value: 0.2 },
       { label: 'Caravan & Village Loot +30%', positive: true, key: 'loot_bonus', value: 0.3 },
+      { label: 'Fighting Afloat +10%', positive: true, key: 'sea_combat', value: 0.1 },
       { label: 'River & Coast Ship Speed +10%', positive: true, key: 'ship_speed', value: 0.1 },
       { label: 'Land Army Cohesion Loss +30%', positive: false, key: 'cohesion_loss', value: 0.3 },
     ],
@@ -258,21 +263,21 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Northern Aurelia',
     shortName: 'N. Aurelia',
     culture: 'aurelia',
-    rulerName: 'First Senator Cassian Ostia',
+    rulerName: 'Cassian Ostia',
     rulerGender: 'male',
-    clanName: 'House Ostia',
+    clanName: 'Ostia',
     banner: {
       pattern: 'quartered',
       primaryColor: '#5B2A5A',
       secondaryColor: '#2B1B2E',
       emblem: 'eagle',
       emblemColor: '#E0B866',
-      motto: 'Law Above All Swords',
+      motto: 'Hukum Melampaui Pedang',
     },
     lore: 'The Senate clings to imperial statute, marble forums, and disciplined northern legions.',
     homeSettlementId: 'town_ostia',
     atWarWith: ['aurelia_south', 'volgrad'],
-    policies: ['Senatorial Decree', 'Legion Discipline'],
+    policies: ['senate', 'magistrates'],
     tribute: {},
   },
   {
@@ -280,21 +285,21 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Southern Aurelia',
     shortName: 'S. Aurelia',
     culture: 'aurelia',
-    rulerName: 'Empress Helena Pethra',
+    rulerName: 'Helena Pethra',
     rulerGender: 'female',
-    clanName: 'House Pethra',
+    clanName: 'Pethra',
     banner: {
       pattern: 'sunburst',
       primaryColor: '#7A2D2A',
       secondaryColor: '#4A1816',
       emblem: 'sun',
       emblemColor: '#F0CA6E',
-      motto: 'One Sun One Throne',
+      motto: 'Satu Mahkota dari Langit',
     },
     lore: 'Holding the old golden palace and southern sea-lanes, Helena claims the bloodright of Aurelius V.',
     homeSettlementId: 'town_pethra',
     atWarWith: ['aurelia_north', 'qazari'],
-    policies: ['Imperial Road Tax', 'Maritime Charter'],
+    policies: ['sacred_majesty', 'imperial_towns'],
     tribute: {},
   },
   {
@@ -302,21 +307,21 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Western Aurelia',
     shortName: 'W. Aurelia',
     culture: 'aurelia',
-    rulerName: 'Imperator-Marshal Marcus Voren',
+    rulerName: 'Marcus Voren',
     rulerGender: 'male',
-    clanName: 'House Voren',
+    clanName: 'Voren',
     banner: {
       pattern: 'chevron',
       primaryColor: '#6A4C24',
       secondaryColor: '#2C2114',
       emblem: 'shield',
       emblemColor: '#E8C171',
-      motto: 'Steel Forges Peace',
+      motto: 'Tombak Memikul Tembok',
     },
     lore: 'Frontier veterans loyal to Marshal Voren, arguing only iron command can heal Solmar.',
     homeSettlementId: 'town_voren',
     atWarWith: ['brevand'],
-    policies: ['Frontier Garrison', 'Veteran Land Grant'],
+    policies: ['marshals', 'land_grants'],
     tribute: {},
   },
   {
@@ -324,7 +329,7 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Kingdom of Brevand',
     shortName: 'Brevand',
     culture: 'brevand',
-    rulerName: 'High King Alaric de Meroc',
+    rulerName: 'Alaric de Meroc',
     rulerGender: 'male',
     clanName: 'de Meroc',
     banner: {
@@ -333,12 +338,12 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
       secondaryColor: '#D5B05A',
       emblem: 'crown',
       emblemColor: '#FFF0C2',
-      motto: 'Honor Rides First',
+      motto: 'Besi Tidak Membungkuk',
     },
     lore: 'Proud feudal houses fielding gleaming barded lancers and sturdy timber keep-towns.',
     homeSettlementId: 'town_meroc',
     atWarWith: ['aurelia_west'],
-    policies: ['Chivalric Banner Levy', 'Guild Charters'],
+    policies: ['feudal_inheritance', 'noble_retinues'],
     tribute: {},
   },
   {
@@ -346,7 +351,7 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Sultanate of Qazari',
     shortName: 'Qazari',
     culture: 'qazari',
-    rulerName: 'Sultan Tariq Banu-Hulyan',
+    rulerName: 'Tariq Banu-Hulyan',
     rulerGender: 'male',
     clanName: 'Banu-Hulyan',
     banner: {
@@ -355,12 +360,12 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
       secondaryColor: '#593E12',
       emblem: 'crescent',
       emblemColor: '#FFF2CC',
-      motto: 'Gold Flows Like Water',
+      motto: 'Sumur Ini Milik Kami',
     },
     lore: 'Master traders controlling amber caravans, desert passes, and lateen trade galleys.',
     homeSettlementId: 'town_qazar',
     atWarWith: ['aurelia_south'],
-    policies: ['Open Caravans', 'Harbor Tolls'],
+    policies: ['state_monopolies', 'bailiffs'],
     tribute: {},
   },
   {
@@ -368,7 +373,7 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Highlands of Gaeloc',
     shortName: 'Gaeloc',
     culture: 'gaeloc',
-    rulerName: 'High King Caelan fen-Dorn',
+    rulerName: 'Caelan fen-Dorn',
     rulerGender: 'male',
     clanName: 'fen-Dorn',
     banner: {
@@ -377,12 +382,12 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
       secondaryColor: '#1E3824',
       emblem: 'stag',
       emblemColor: '#E6CFA0',
-      motto: 'Arrows From The Mist',
+      motto: 'Akar Menembus Batu',
     },
     lore: 'Independent highland clans bound by sacred oaths, famed for unstoppable yew longbows.',
     homeSettlementId: 'town_dorn',
     atWarWith: [],
-    policies: ['Forest Watch', 'Militia Hearth Oath'],
+    policies: ['trial_by_jury', 'land_grants'],
     tribute: {},
   },
   {
@@ -390,7 +395,7 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Principality of Volgrad',
     shortName: 'Volgrad',
     culture: 'volgrad',
-    rulerName: 'Grand Prince Dmitri Volkovich',
+    rulerName: 'Dmitri Volkovich',
     rulerGender: 'male',
     clanName: 'Volkovich',
     banner: {
@@ -399,12 +404,12 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
       secondaryColor: '#1A283D',
       emblem: 'tower',
       emblemColor: '#E4EAF2',
-      motto: 'Unbroken Like Winter Ice',
+      motto: 'Musim Dingin Sekutu Kami',
     },
     lore: 'Frozen citadels and unyielding heavy shield-walls standing watch across the northern tundra.',
     homeSettlementId: 'town_volgrad',
     atWarWith: ['aurelia_north', 'skarheim'],
-    policies: ['Boyar Druzhina', 'Granary Reserves'],
+    policies: ['serfdom', 'crown_duty'],
     tribute: {},
   },
   {
@@ -412,7 +417,7 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Khorgan Khanate',
     shortName: 'Khorgan',
     culture: 'khorgan',
-    rulerName: 'Great Khan Temur Urkhun',
+    rulerName: 'Temur Urkhun',
     rulerGender: 'male',
     clanName: 'Urkhun',
     banner: {
@@ -421,12 +426,12 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
       secondaryColor: '#1F3A3D',
       emblem: 'wolf',
       emblemColor: '#E6B85C',
-      motto: 'Ride With The Horizon',
+      motto: 'Cakrawala Adalah Rumah',
     },
     lore: 'Nomadic tumens riding swift steppe ponies across endless emerald and ochre plains.',
     homeSettlementId: 'town_urkhun',
     atWarWith: [],
-    policies: ['Pasture Freedom', 'Horse Tribute'],
+    policies: ['military_coronae', 'noble_retinues'],
     tribute: {},
   },
   {
@@ -434,7 +439,7 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
     name: 'Kingdom of Skarheim',
     shortName: 'Skarheim',
     culture: 'skarheim',
-    rulerName: 'Sea-King Haldor Thorson',
+    rulerName: 'Haldor Thorson',
     rulerGender: 'male',
     clanName: 'Thorson',
     banner: {
@@ -443,31 +448,31 @@ export const INITIAL_KINGDOMS: KingdomDef[] = [
       secondaryColor: '#182929',
       emblem: 'raven',
       emblemColor: '#E09A42',
-      motto: 'Claim Every Tide',
+      motto: 'Bawa Ombak, Bawa Perak',
     },
     lore: 'Fjord jarls commanding raven-prowed drakkars capable of swift coastal raids and amphibious sieges.',
     homeSettlementId: 'town_skarheim',
     atWarWith: ['volgrad'],
-    policies: ['Sea-Law Sharing', 'Drakkar Levy'],
+    policies: ['war_taxes', 'military_coronae'],
     tribute: {},
   },
 ];
 
 export const MINOR_CLANS: MinorClanDef[] = [
-  { id: 'mc_zahir', name: 'Bani Zahir', culture: 'qazari', leader: 'Zahir al-Rih', specialty: 'Desert Skirmishers', feePerDay: 95, troopId: 'qazari_t3_skirm', strength: 42, hiredBy: null },
-  { id: 'mc_briar', name: 'Briarwood Pact', culture: 'gaeloc', leader: 'Orla fen-Lann', specialty: 'Forest Ambushers', feePerDay: 110, troopId: 'gaeloc_t3_bow', strength: 38, hiredBy: null },
-  { id: 'mc_taring', name: 'Kompi Taring Emas', culture: 'brevand', leader: 'Captain Garrick', specialty: 'Heavy Shock Infantry', feePerDay: 140, troopId: 'brevand_t4_foot', strength: 46, hiredBy: 'brevand' },
-  { id: 'mc_eleuth', name: 'Eleutherai', culture: 'aurelia', leader: 'Lyra of Ostia', specialty: 'Imperial Exiles', feePerDay: 120, troopId: 'aurelia_t3_legion', strength: 40, hiredBy: 'aurelia_north' },
-  { id: 'mc_bara', name: 'Ordo Bara Pucat', culture: 'aurelia', leader: 'Grandmaster Vael', specialty: 'Disciplined Crossbows', feePerDay: 135, troopId: 'aurelia_t4_xbow', strength: 36, hiredBy: 'aurelia_south' },
-  { id: 'mc_lesnik', name: 'Persaudaraan Lesnik', culture: 'volgrad', leader: 'Yakov the Quiet', specialty: 'Timberland Hunters', feePerDay: 90, troopId: 'volgrad_t3_hunter', strength: 34, hiredBy: null },
-  { id: 'mc_ghulami', name: 'Korps Ghulami', culture: 'qazari', leader: 'Emir Farid', specialty: 'Armored Guards', feePerDay: 150, troopId: 'qazari_t4_lancer', strength: 44, hiredBy: 'qazari' },
-  { id: 'mc_sunyi', name: 'Tangan Sunyi', culture: 'aurelia', leader: 'Selene Vex', specialty: 'Night Scouts', feePerDay: 105, troopId: 'aurelia_t3_scout', strength: 32, hiredBy: null },
-  { id: 'mc_kafilah', name: 'Kafilah Al-Rih', culture: 'qazari', leader: 'Hafiz ibn-Salim', specialty: 'Camel Escorts', feePerDay: 100, troopId: 'qazari_t3_cav', strength: 35, hiredBy: null },
-  { id: 'mc_qara', name: 'Klan Qara-Khorgan', culture: 'khorgan', leader: 'Qara Noyan', specialty: 'Black Horse Archers', feePerDay: 145, troopId: 'khorgan_t4_harc', strength: 48, hiredBy: 'khorgan' },
-  { id: 'mc_ozerki', name: 'Perompak Ozerki', culture: 'volgrad', leader: 'Ivan River-Fang', specialty: 'River Raiders', feePerDay: 95, troopId: 'volgrad_m_raider', strength: 36, hiredBy: null },
-  { id: 'mc_ketujuh', name: 'Legiun Ketujuh', culture: 'aurelia', leader: 'Tribune Marius', specialty: 'Veteran Phalanx', feePerDay: 165, troopId: 'aurelia_n4_cata', strength: 42, hiredBy: 'aurelia_west' },
-  { id: 'mc_hrafn', name: 'Hrafnshield', culture: 'skarheim', leader: 'Ragna Ironside', specialty: 'Shield-Wall Mariners', feePerDay: 130, troopId: 'skarheim_t4_huscarl', strength: 44, hiredBy: 'skarheim' },
-  { id: 'mc_culann', name: 'Klan Cú-Lann', culture: 'gaeloc', leader: 'Conall mac-Bran', specialty: 'Hound Trackers', feePerDay: 100, troopId: 'gaeloc_t3_falx', strength: 38, hiredBy: null },
+  { id: 'mc_zahir', name: 'Bani Zahir', culture: 'qazari', leader: 'Zahir al-Rih', specialty: 'Desert Skirmishers', feePerDay: 95, troopId: 'mc_zahir_2', strength: 42, hiredBy: null },
+  { id: 'mc_briar', name: 'Briarwood Pact', culture: 'brevand', leader: 'Isolde Thornwood', specialty: 'Forest Ambushers', feePerDay: 110, troopId: 'mc_briar_2', strength: 38, hiredBy: null },
+  { id: 'mc_taring', name: 'Kompi Taring Emas', culture: 'brevand', leader: 'Garrick', specialty: 'Heavy Shock Infantry', feePerDay: 140, troopId: 'mc_taring_2', strength: 46, hiredBy: 'brevand' },
+  { id: 'mc_eleuth', name: 'Eleutherai', culture: 'aurelia', leader: 'Lyra of Ostia', specialty: 'Imperial Exiles', feePerDay: 120, troopId: 'mc_eleuth_2', strength: 40, hiredBy: 'aurelia_north' },
+  { id: 'mc_bara', name: 'Ordo Bara Pucat', culture: 'aurelia', leader: 'Vael', specialty: 'Disciplined Crossbows', feePerDay: 135, troopId: 'mc_bara_2', strength: 36, hiredBy: 'aurelia_south' },
+  { id: 'mc_lesnik', name: 'Persaudaraan Lesnik', culture: 'volgrad', leader: 'Yakov the Quiet', specialty: 'Timberland Hunters', feePerDay: 90, troopId: 'mc_lesnik_2', strength: 34, hiredBy: null },
+  { id: 'mc_ghulami', name: 'Korps Ghulami', culture: 'qazari', leader: 'Farid', specialty: 'Armored Guards', feePerDay: 150, troopId: 'mc_ghulami_2', strength: 44, hiredBy: 'qazari' },
+  { id: 'mc_sunyi', name: 'Tangan Sunyi', culture: 'aurelia', leader: 'Selene Vex', specialty: 'Night Scouts', feePerDay: 105, troopId: 'mc_sunyi_2', strength: 32, hiredBy: null },
+  { id: 'mc_kafilah', name: 'Kafilah Al-Rih', culture: 'qazari', leader: 'Hafiz ibn-Salim', specialty: 'Camel Escorts', feePerDay: 100, troopId: 'mc_kafilah_2', strength: 35, hiredBy: null },
+  { id: 'mc_qara', name: 'Klan Qara-Khorgan', culture: 'khorgan', leader: 'Qara Noyan', specialty: 'Black Horse Archers', feePerDay: 145, troopId: 'mc_qara_2', strength: 48, hiredBy: 'khorgan' },
+  { id: 'mc_ozerki', name: 'Perompak Ozerki', culture: 'volgrad', leader: 'Ivan River-Fang', specialty: 'River Raiders', feePerDay: 95, troopId: 'mc_ozerki_2', strength: 36, hiredBy: null },
+  { id: 'mc_ketujuh', name: 'Legiun Ketujuh', culture: 'aurelia', leader: 'Marius', specialty: 'Veteran Phalanx', feePerDay: 165, troopId: 'mc_ketujuh_2', strength: 42, hiredBy: 'aurelia_west' },
+  { id: 'mc_hrafn', name: 'Hrafnshield', culture: 'skarheim', leader: 'Ragna Ironside', specialty: 'Shield-Wall Mariners', feePerDay: 130, troopId: 'mc_hrafn_2', strength: 44, hiredBy: 'skarheim' },
+  { id: 'mc_culann', name: 'Klan Cú-Lann', culture: 'gaeloc', leader: 'Conall mac-Bran', specialty: 'Hound Trackers', feePerDay: 100, troopId: 'mc_culann_2', strength: 38, hiredBy: null },
 ];
 
 export const BANDIT_FACTIONS: BanditFactionDef[] = [
@@ -484,100 +489,19 @@ export const BANDIT_FACTIONS: BanditFactionDef[] = [
   { id: 'bnd_anjing', name: 'Anjing Laut Utara', biome: 'sea', isNaval: true, leaderTitle: 'Sea-Hound Jarl', troopId: 'bandit_sea', baseSize: 18 },
 ];
 
-export const TROOPS: Record<string, TroopDef> = {
-  // Aurelia Regular T1-T5 + Noble + Mariner
-  aurelia_t1_rec: { id: 'aurelia_t1_rec', name: 'Aurelian Recruit', culture: 'aurelia', tier: 1, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 58, armor: 14, weaponName: 'Short Spathion', weaponKind: 'sword_1h', damage: 22, damageType: 'cut', hasShield: true, shieldHp: 60, mounted: false, speed: 4.5, wage: 2, upgradeCost: 20, upgradeTo: ['aurelia_t2_inf', 'aurelia_t2_arc'], helmetStyle: 'none' },
-  aurelia_t2_inf: { id: 'aurelia_t2_inf', name: 'Trained Infantryman', culture: 'aurelia', tier: 2, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 72, armor: 24, weaponName: 'Spathion', weaponKind: 'sword_1h', damage: 28, damageType: 'cut', hasShield: true, shieldHp: 85, mounted: false, speed: 4.4, wage: 4, upgradeCost: 40, upgradeTo: ['aurelia_t3_legion'], helmetStyle: 'nasal' },
-  aurelia_t2_arc: { id: 'aurelia_t2_arc', name: 'Imperial Skirmisher', culture: 'aurelia', tier: 2, branch: 'regular', role: 'archer', isMariner: false, requiresHorse: false, hp: 62, armor: 16, weaponName: 'Short Bow', weaponKind: 'bow', damage: 26, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: false, speed: 4.7, wage: 4, upgradeCost: 40, upgradeTo: ['aurelia_t4_xbow'], helmetStyle: 'conical' },
-  aurelia_t3_legion: { id: 'aurelia_t3_legion', name: 'Solmar Legionary', culture: 'aurelia', tier: 3, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 88, armor: 36, weaponName: 'Menavlion Solmar', weaponKind: 'spear', damage: 34, damageType: 'pierce', hasShield: true, shieldHp: 110, mounted: false, speed: 4.3, wage: 7, upgradeCost: 65, upgradeTo: ['aurelia_t4_vet'], helmetStyle: 'nasal' },
-  aurelia_t3_scout: { id: 'aurelia_t3_scout', name: 'Aurelian Equite', culture: 'aurelia', tier: 3, branch: 'regular', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 86, armor: 32, weaponName: 'Imperial Lance', weaponKind: 'lance', damage: 36, damageType: 'pierce', hasShield: true, shieldHp: 95, mounted: true, speed: 7.4, wage: 9, upgradeCost: 90, upgradeTo: ['aurelia_n4_cata'], helmetStyle: 'conical' },
-  aurelia_t4_vet: { id: 'aurelia_t4_vet', name: 'Veteran Legionary', culture: 'aurelia', tier: 4, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 102, armor: 46, weaponName: 'Imperial Spathion', weaponKind: 'sword_1h', damage: 40, damageType: 'cut', hasShield: true, shieldHp: 130, mounted: false, speed: 4.2, wage: 10, upgradeCost: 110, upgradeTo: ['aurelia_t5_palatine'], helmetStyle: 'spangen' },
-  aurelia_t4_xbow: { id: 'aurelia_t4_xbow', name: 'Palatine Arbalest', culture: 'aurelia', tier: 4, branch: 'regular', role: 'archer', isMariner: false, requiresHorse: false, hp: 82, armor: 34, weaponName: 'Legion Crossbow', weaponKind: 'crossbow', damage: 46, damageType: 'pierce', hasShield: true, shieldHp: 85, mounted: false, speed: 4.3, wage: 9, upgradeCost: 100, upgradeTo: [], helmetStyle: 'conical' },
-  aurelia_t5_palatine: { id: 'aurelia_t5_palatine', name: 'Sunsplit Palatine Guard', culture: 'aurelia', tier: 5, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 118, armor: 56, weaponName: 'Gilded Menavlion', weaponKind: 'polearm_2h', damage: 48, damageType: 'cut', hasShield: false, shieldHp: 0, mounted: false, speed: 4.3, wage: 14, upgradeCost: 0, upgradeTo: [], helmetStyle: 'winged' },
-  aurelia_n4_cata: { id: 'aurelia_n4_cata', name: 'Elite Cataphract', culture: 'aurelia', tier: 6, branch: 'noble', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 132, armor: 64, weaponName: 'Solmar Kontos', weaponKind: 'lance', damage: 54, damageType: 'pierce', hasShield: true, shieldHp: 140, mounted: true, speed: 7.2, wage: 20, upgradeCost: 0, upgradeTo: [], helmetStyle: 'great' },
-  aurelia_m_dromon: { id: 'aurelia_m_dromon', name: 'Dromon Marine', culture: 'aurelia', tier: 3, branch: 'mariner', role: 'infantry', isMariner: true, requiresHorse: false, hp: 84, armor: 30, weaponName: 'Boarding Spathion', weaponKind: 'sword_1h', damage: 32, damageType: 'cut', hasShield: true, shieldHp: 105, mounted: false, speed: 4.6, wage: 8, upgradeCost: 0, upgradeTo: [], helmetStyle: 'conical' },
-
-  // Brevand
-  brevand_t1_rec: { id: 'brevand_t1_rec', name: 'Brevand Levy', culture: 'brevand', tier: 1, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 60, armor: 12, weaponName: 'Ash Spear', weaponKind: 'spear', damage: 22, damageType: 'pierce', hasShield: true, shieldHp: 60, mounted: false, speed: 4.5, wage: 2, upgradeCost: 20, upgradeTo: ['brevand_t3_xbow', 'brevand_t4_foot'], helmetStyle: 'none' },
-  brevand_t3_xbow: { id: 'brevand_t3_xbow', name: 'Brevand Arbalest', culture: 'brevand', tier: 3, branch: 'regular', role: 'archer', isMariner: false, requiresHorse: false, hp: 74, armor: 26, weaponName: 'Steel Arbalest', weaponKind: 'crossbow', damage: 44, damageType: 'pierce', hasShield: true, shieldHp: 90, mounted: false, speed: 4.2, wage: 8, upgradeCost: 90, upgradeTo: [], helmetStyle: 'nasal' },
-  brevand_t4_foot: { id: 'brevand_t4_foot', name: 'Brevand Voulge Sergeant', culture: 'brevand', tier: 4, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 104, armor: 48, weaponName: 'Heavy Voulge', weaponKind: 'polearm_2h', damage: 44, damageType: 'cut', hasShield: false, shieldHp: 0, mounted: false, speed: 4.2, wage: 11, upgradeCost: 115, upgradeTo: ['brevand_n5_knight'], helmetStyle: 'spangen' },
-  brevand_n5_knight: { id: 'brevand_n5_knight', name: 'Banner-Knight Champion', culture: 'brevand', tier: 6, branch: 'noble', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 136, armor: 68, weaponName: 'Chivalric Lance', weaponKind: 'lance', damage: 56, damageType: 'pierce', hasShield: true, shieldHp: 145, mounted: true, speed: 7.5, wage: 22, upgradeCost: 0, upgradeTo: [], helmetStyle: 'great' },
-
-  // Qazari
-  qazari_t1_rec: { id: 'qazari_t1_rec', name: 'Qazari Volunteer', culture: 'qazari', tier: 1, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 56, armor: 12, weaponName: 'Curved Dagger', weaponKind: 'sword_1h', damage: 22, damageType: 'cut', hasShield: true, shieldHp: 55, mounted: false, speed: 4.8, wage: 2, upgradeCost: 22, upgradeTo: ['qazari_t3_skirm', 'qazari_t3_cav'], helmetStyle: 'turban' },
-  qazari_t3_skirm: { id: 'qazari_t3_skirm', name: 'Dune Skirmisher', culture: 'qazari', tier: 3, branch: 'regular', role: 'archer', isMariner: false, requiresHorse: false, hp: 78, armor: 24, weaponName: 'Qazari Javelin', weaponKind: 'javelin', damage: 38, damageType: 'pierce', hasShield: true, shieldHp: 85, mounted: false, speed: 4.9, wage: 7, upgradeCost: 80, upgradeTo: [], helmetStyle: 'turban' },
-  qazari_t3_cav: { id: 'qazari_t3_cav', name: 'Oasis Outrider', culture: 'qazari', tier: 3, branch: 'regular', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 84, armor: 28, weaponName: 'Qazari Scimitar', weaponKind: 'sword_1h', damage: 34, damageType: 'cut', hasShield: true, shieldHp: 90, mounted: true, speed: 8.1, wage: 9, upgradeCost: 95, upgradeTo: ['qazari_t4_lancer'], helmetStyle: 'turban' },
-  qazari_t4_lancer: { id: 'qazari_t4_lancer', name: 'Gilded Faris Lancer', culture: 'qazari', tier: 5, branch: 'noble', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 116, armor: 52, weaponName: 'Desert Lance', weaponKind: 'lance', damage: 50, damageType: 'pierce', hasShield: true, shieldHp: 120, mounted: true, speed: 7.9, wage: 18, upgradeCost: 0, upgradeTo: [], helmetStyle: 'turban' },
-
-  // Gaeloc
-  gaeloc_t1_rec: { id: 'gaeloc_t1_rec', name: 'Highland Youth', culture: 'gaeloc', tier: 1, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 58, armor: 10, weaponName: 'Billhook', weaponKind: 'axe_1h', damage: 24, damageType: 'cut', hasShield: true, shieldHp: 55, mounted: false, speed: 4.8, wage: 2, upgradeCost: 20, upgradeTo: ['gaeloc_t3_bow', 'gaeloc_t3_falx'], helmetStyle: 'hood' },
-  gaeloc_t3_bow: { id: 'gaeloc_t3_bow', name: 'Gaeloc Longbowman', culture: 'gaeloc', tier: 4, branch: 'noble', role: 'archer', isMariner: false, requiresHorse: false, hp: 88, armor: 30, weaponName: 'Yew Longbow', weaponKind: 'bow', damage: 46, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: false, speed: 4.8, wage: 12, upgradeCost: 110, upgradeTo: ['gaeloc_n6_fian'], helmetStyle: 'hood' },
-  gaeloc_t3_falx: { id: 'gaeloc_t3_falx', name: 'Highland Falxman', culture: 'gaeloc', tier: 4, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 100, armor: 36, weaponName: 'Two-Handed Falx', weaponKind: 'sword_2h', damage: 50, damageType: 'cut', hasShield: false, shieldHp: 0, mounted: false, speed: 4.7, wage: 11, upgradeCost: 0, upgradeTo: [], helmetStyle: 'hood' },
-  gaeloc_n6_fian: { id: 'gaeloc_n6_fian', name: 'Warden Champion Archer', culture: 'gaeloc', tier: 6, branch: 'noble', role: 'archer', isMariner: false, requiresHorse: false, hp: 114, armor: 46, weaponName: 'Master Yew Bow', weaponKind: 'bow', damage: 56, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: false, speed: 4.9, wage: 19, upgradeCost: 0, upgradeTo: [], helmetStyle: 'hood' },
-
-  // Volgrad
-  volgrad_t1_rec: { id: 'volgrad_t1_rec', name: 'Volgrad Woodsman', culture: 'volgrad', tier: 1, branch: 'regular', role: 'infantry', isMariner: false, requiresHorse: false, hp: 62, armor: 16, weaponName: 'Hatchet', weaponKind: 'axe_1h', damage: 24, damageType: 'cut', hasShield: true, shieldHp: 75, mounted: false, speed: 4.4, wage: 2, upgradeCost: 20, upgradeTo: ['volgrad_t3_hunter', 'volgrad_t4_wall'], helmetStyle: 'none' },
-  volgrad_t3_hunter: { id: 'volgrad_t3_hunter', name: 'Snow Hunter', culture: 'volgrad', tier: 3, branch: 'regular', role: 'archer', isMariner: false, requiresHorse: false, hp: 78, armor: 28, weaponName: 'Birch Bow', weaponKind: 'bow', damage: 34, damageType: 'pierce', hasShield: true, shieldHp: 85, mounted: false, speed: 4.5, wage: 7, upgradeCost: 0, upgradeTo: [], helmetStyle: 'conical' },
-  volgrad_t4_wall: { id: 'volgrad_t4_wall', name: 'Druzhina Shield-Breaker', culture: 'volgrad', tier: 5, branch: 'noble', role: 'infantry', isMariner: false, requiresHorse: false, hp: 122, armor: 58, weaponName: 'Volgrad Bardiche', weaponKind: 'axe_2h', damage: 54, damageType: 'cut', hasShield: true, shieldHp: 150, mounted: false, speed: 4.1, wage: 15, upgradeCost: 0, upgradeTo: [], helmetStyle: 'spangen' },
-  volgrad_m_raider: { id: 'volgrad_m_raider', name: 'Ozerki River Raider', culture: 'volgrad', tier: 3, branch: 'mariner', role: 'infantry', isMariner: true, requiresHorse: false, hp: 86, armor: 32, weaponName: 'River Axe', weaponKind: 'axe_1h', damage: 36, damageType: 'cut', hasShield: true, shieldHp: 110, mounted: false, speed: 4.6, wage: 8, upgradeCost: 0, upgradeTo: [], helmetStyle: 'nasal' },
-
-  // Khorgan (NO native mariner)
-  khorgan_t1_rec: { id: 'khorgan_t1_rec', name: 'Steppe Nomad', culture: 'khorgan', tier: 1, branch: 'regular', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 62, armor: 14, weaponName: 'Steppe Saber', weaponKind: 'sword_1h', damage: 24, damageType: 'cut', hasShield: true, shieldHp: 55, mounted: true, speed: 7.8, wage: 4, upgradeCost: 24, upgradeTo: ['khorgan_t4_harc'], helmetStyle: 'conical' },
-  khorgan_t4_harc: { id: 'khorgan_t4_harc', name: 'Khorgan Horse Archer', culture: 'khorgan', tier: 4, branch: 'regular', role: 'horse_archer', isMariner: false, requiresHorse: true, hp: 96, armor: 38, weaponName: 'Steppe Recurve Bow', weaponKind: 'bow', damage: 42, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: true, speed: 8.3, wage: 13, upgradeCost: 110, upgradeTo: ['khorgan_n6_guard'], helmetStyle: 'conical' },
-  khorgan_n6_guard: { id: 'khorgan_n6_guard', name: 'Khan\'s Golden Guard', culture: 'khorgan', tier: 6, branch: 'noble', role: 'horse_archer', isMariner: false, requiresHorse: true, hp: 124, armor: 58, weaponName: 'Imperial Glaive & Bow', weaponKind: 'bow', damage: 52, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: true, speed: 8.1, wage: 22, upgradeCost: 0, upgradeTo: [], helmetStyle: 'winged' },
-
-  // Skarheim (ALL mariners, NO horse needed)
-  skarheim_t1_rec: { id: 'skarheim_t1_rec', name: 'Fjord Oarsman', culture: 'skarheim', tier: 1, branch: 'mariner', role: 'infantry', isMariner: true, requiresHorse: false, hp: 66, armor: 16, weaponName: 'Hand Axe', weaponKind: 'axe_1h', damage: 26, damageType: 'cut', hasShield: true, shieldHp: 80, mounted: false, speed: 4.8, wage: 3, upgradeCost: 22, upgradeTo: ['skarheim_t3_reaver'], helmetStyle: 'none' },
-  skarheim_t3_reaver: { id: 'skarheim_t3_reaver', name: 'Raven Sea-Reaver', culture: 'skarheim', tier: 3, branch: 'mariner', role: 'infantry', isMariner: true, requiresHorse: false, hp: 94, armor: 36, weaponName: 'Throwing & Dane Axe', weaponKind: 'axe_1h', damage: 38, damageType: 'cut', hasShield: true, shieldHp: 125, mounted: false, speed: 4.7, wage: 8, upgradeCost: 75, upgradeTo: ['skarheim_t4_huscarl'], helmetStyle: 'spangen' },
-  skarheim_t4_huscarl: { id: 'skarheim_t4_huscarl', name: 'Drakkar Huscarl', culture: 'skarheim', tier: 5, branch: 'noble', role: 'infantry', isMariner: true, requiresHorse: false, hp: 126, armor: 56, weaponName: 'Bearded Raven Axe', weaponKind: 'axe_2h', damage: 52, damageType: 'cut', hasShield: true, shieldHp: 155, mounted: false, speed: 4.6, wage: 16, upgradeCost: 0, upgradeTo: [], helmetStyle: 'spangen' },
-
-  // Bandits
-  bandit_looter: { id: 'bandit_looter', name: 'Solmar Looter', culture: 'aurelia', tier: 1, branch: 'bandit', role: 'infantry', isMariner: false, requiresHorse: false, hp: 46, armor: 6, weaponName: 'Iron Club', weaponKind: 'mace_1h', damage: 16, damageType: 'blunt', hasShield: false, shieldHp: 0, mounted: false, speed: 4.4, wage: 1, upgradeCost: 0, upgradeTo: [], helmetStyle: 'none' },
-  bandit_mountain: { id: 'bandit_mountain', name: 'Red-Hill Raider', culture: 'brevand', tier: 2, branch: 'bandit', role: 'infantry', isMariner: false, requiresHorse: false, hp: 64, armor: 18, weaponName: 'Notched Axe', weaponKind: 'axe_1h', damage: 24, damageType: 'cut', hasShield: true, shieldHp: 60, mounted: false, speed: 4.5, wage: 2, upgradeCost: 0, upgradeTo: [], helmetStyle: 'nasal' },
-  bandit_forest: { id: 'bandit_forest', name: 'Mist Poacher', culture: 'gaeloc', tier: 2, branch: 'bandit', role: 'archer', isMariner: false, requiresHorse: false, hp: 56, armor: 12, weaponName: 'Hunting Bow', weaponKind: 'bow', damage: 26, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: false, speed: 4.8, wage: 2, upgradeCost: 0, upgradeTo: [], helmetStyle: 'hood' },
-  bandit_desert: { id: 'bandit_desert', name: 'Caravan Highwayman', culture: 'qazari', tier: 2, branch: 'bandit', role: 'cavalry', isMariner: false, requiresHorse: true, hp: 68, armor: 18, weaponName: 'Rusty Saber', weaponKind: 'sword_1h', damage: 26, damageType: 'cut', hasShield: true, shieldHp: 65, mounted: true, speed: 7.5, wage: 3, upgradeCost: 0, upgradeTo: [], helmetStyle: 'turban' },
-  bandit_steppe: { id: 'bandit_steppe', name: 'Shadow Rider', culture: 'khorgan', tier: 2, branch: 'bandit', role: 'horse_archer', isMariner: false, requiresHorse: true, hp: 64, armor: 16, weaponName: 'Steppe Shortbow', weaponKind: 'bow', damage: 26, damageType: 'pierce', hasShield: false, shieldHp: 0, mounted: true, speed: 7.9, wage: 3, upgradeCost: 0, upgradeTo: [], helmetStyle: 'conical' },
-  bandit_deserter: { id: 'bandit_deserter', name: 'Broken-Banner Deserter', culture: 'aurelia', tier: 3, branch: 'bandit', role: 'infantry', isMariner: false, requiresHorse: false, hp: 78, armor: 30, weaponName: 'Worn Spathion', weaponKind: 'sword_1h', damage: 30, damageType: 'cut', hasShield: true, shieldHp: 90, mounted: false, speed: 4.3, wage: 4, upgradeCost: 0, upgradeTo: [], helmetStyle: 'nasal' },
-  bandit_corsair: { id: 'bandit_corsair', name: 'Qazar Bay Corsair', culture: 'qazari', tier: 3, branch: 'bandit', role: 'infantry', isMariner: true, requiresHorse: false, hp: 74, armor: 22, weaponName: 'Corsair Scimitar', weaponKind: 'sword_1h', damage: 30, damageType: 'cut', hasShield: true, shieldHp: 80, mounted: false, speed: 4.6, wage: 4, upgradeCost: 0, upgradeTo: [], helmetStyle: 'turban' },
-  bandit_sea: { id: 'bandit_sea', name: 'Northern Sea-Hound', culture: 'skarheim', tier: 3, branch: 'bandit', role: 'infantry', isMariner: true, requiresHorse: false, hp: 84, armor: 28, weaponName: 'Salt-Worn Axe', weaponKind: 'axe_1h', damage: 34, damageType: 'cut', hasShield: true, shieldHp: 100, mounted: false, speed: 4.6, wage: 5, upgradeCost: 0, upgradeTo: [], helmetStyle: 'spangen' },
-};
+export { TROOPS };
 
 export function getRecruitableTroops(culture: CultureId): TroopDef[] {
   return Object.values(TROOPS).filter(
-    (t) => t.culture === culture && t.tier <= 3 && t.branch !== 'bandit'
+    (t) => t.culture === culture && t.tier <= 3 && isRegular(t)
   );
 }
 
 export function getCultureTroopRoots(culture: CultureId): TroopDef[] {
-  const units = Object.values(TROOPS).filter((t) => t.culture === culture && t.branch !== 'bandit');
+  const units = Object.values(TROOPS).filter((t) => t.culture === culture && isRegular(t));
   const targeted = new Set<string>();
   units.forEach((u) => u.upgradeTo.forEach((id) => targeted.add(id)));
   const roots = units.filter((u) => !targeted.has(u.id));
   return roots.length > 0 ? roots : units.slice(0, 1);
 }
-
-export interface KingdomPolicyDef {
-  id: string;
-  name: string;
-  summary: string;
-  pros: string[];
-  cons: string[];
-}
-
-export const KINGDOM_POLICIES: KingdomPolicyDef[] = [
-  { id: 'senatorial_decree', name: 'Senatorial Decree', summary: 'Codifies imperial privilege in council voting.', pros: ['+1 Influence/day for Tier 4+ clans'], cons: ['-5% Town Tax'] },
-  { id: 'legion_discipline', name: 'Legion Discipline', summary: 'Drills levies in strict shield formations.', pros: ['+5% Infantry Defense'], cons: ['+5% Party Wages'] },
-  { id: 'imperial_road_tax', name: 'Imperial Road Tax', summary: 'Levies tolls along paved marble highways.', pros: ['+10% Town Tax Revenue'], cons: ['-1 Settlement Loyalty'] },
-  { id: 'maritime_charter', name: 'Maritime Charter', summary: 'Grants harbor guilds escort rights.', pros: ['+15% Harbor Caravan Profit'], cons: ['-5% Village Grain'] },
-  { id: 'frontier_garrison', name: 'Frontier Garrison', summary: 'Funds border watchtowers and patrols.', pros: ['+15% Garrison Recovery'], cons: ['+10% Garrison Wages'] },
-  { id: 'veteran_land_grant', name: 'Veteran Land Grant', summary: 'Rewards retired troops with smallholdings.', pros: ['+2 Daily Militia'], cons: ['-5% Tax on Castles'] },
-  { id: 'chivalric_levy', name: 'Chivalric Banner Levy', summary: 'Summons mounted retainers faster.', pros: ['+10% Party Size for Lords'], cons: ['-10% Militia Growth'] },
-  { id: 'guild_charters', name: 'Guild Charters', summary: 'Protects urban artisans and workshops.', pros: ['+15% Workshop Profit'], cons: ['-5% Rural Security'] },
-  { id: 'open_caravans', name: 'Open Caravans', summary: 'Lowers tariff barriers for merchant trains.', pros: ['+10% Caravan Profit'], cons: ['+10% Bandit Activity'] },
-  { id: 'harbor_tolls', name: 'Harbor Tolls', summary: 'Taxes foreign vessels docking in ports.', pros: ['+12% Port Settlement Tax'], cons: ['-1 Relation with Trade Factions'] },
-  { id: 'forest_watch', name: 'Forest Watch', summary: 'Arms woodland rangers along timber roads.', pros: ['+10% Settlement Security'], cons: ['-5% Timber Workshop Yield'] },
-  { id: 'militia_oath', name: 'Militia Hearth Oath', summary: 'Conscripts local yeomanry in wartime.', pros: ['+2 Daily Militia'], cons: ['-5% Prosperity Growth'] },
-  { id: 'granary_reserves', name: 'Granary Reserves', summary: 'Stores surplus grain for winter sieges.', pros: ['+20% Food Reserve Capacity'], cons: ['-5% Trade Surplus'] },
-  { id: 'sea_law_sharing', name: 'Sea-Law Sharing', summary: 'Divides coastal raid spoils among crews.', pros: ['+15% Naval Raid Loot'], cons: ['-5% Cohesion on Land'] },
-];
 

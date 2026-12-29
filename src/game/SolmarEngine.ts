@@ -1,7 +1,16 @@
 import * as THREE from 'three';
+import { shipOf } from '../data/naval';
 import { audio } from '../core/audio';
-import { InputManager, cycleCameraMode } from '../core/inputManager';
+import { InputManager, cycleCameraMode, type UnifiedInputState } from '../core/inputManager';
+import { blocked, ringPlan, sees, slide, type Plan, type Spot } from '../core/walk';
+import type { ShipStats } from '../core/ship';
+import { shortName } from '../data/nameGenerator';
+import type { MapParty } from '../data/types';
+import { drillTroop, seaLegs, type FightResult } from '../core/battleOutcome';
+import { sightRadius } from '../core/gameState';
+import { questTargets } from '../core/quests';
 import { CULTURES, TROOPS } from '../data/cultures';
+import { ITEMS } from '../data/items';
 import type {
   ActiveBattleSetup,
   AttackDir,
@@ -11,14 +20,24 @@ import type {
   BattleTelemetryEvent,
   BiomeType,
   CameraMode,
+  CampaignRules,
   CampaignState,
-  CultureId,
+  DamageType,
+  Expression as FaceMood,
   FormationType,
   GameSettings,
+  HeroCharacter,
+  HitZone,
+  ItemDef,
+  Msg,
   OrderType,
-  SquadGroup,
+  PartyTroopStack,
+  ProjectedMarker,
+  SkillId,
+  SquadGroup, GripMode, SiegeEngineKind,
   TimeMood,
   TroopDef,
+  WeaponKind,
 } from '../data/types';
 import {
   SEA_LEVEL,
@@ -27,11 +46,26 @@ import {
   getCampaignBiome,
   getCampaignHeight,
 } from '../data/world';
+import { voice } from '../audio/voiceEngine';
+import {
+  FORMATION_RULES, ROUT_AT, SQUADS, captainDrill, commanderPlan, hostMorale, slotAt, slotOffset, type Squad, type SquadState,
+} from './battleTactics';
+import { heroLook, npcLook } from './characterEquipmentSync';
+import { BACKSTAB,
+  ACTIVE_WINDOW, AI_SKILL, BACK_SHIELD_ARMOR, PARRY_WINDOW, aiPause, applyDifficulty, blockChance, calculateUnitPower, guardStops, heroProfile, missileSpread, profilePower, reloadTime, resolveBlow, rollZone, speedFactor, sweepHits, swingTime, troopProfile, zoneAt, zoneHeight,
+  type BlowResult, type FighterProfile, type WeaponProfile,
+} from './combatMath';
 import { AT_REST, CharacterRigManager, type CharacterRig, type Motion, type SoldierOptions, type StrayHorse } from './CharacterRigManager';
+import { ACTION_TIMING, ATTACK_CLIP } from './CharacterClips';
+import { CrowdRenderer, crowdLoco, gaitStep, type CrowdAct, type CrowdMan } from './CrowdRenderer';
+import { WaveEngine, arrivalPoint, defaultBattleSize, fieldHalf, hostsOf, muster, type ReserveMan } from './battleScaleEngine';
+import { SpatialGrid } from './spatialGrid';
+import { CLIP, LENS } from './GraphicsProfile';
+import { bakeOcclusion, createSunShafts, setSurfaceProfile } from './SurfaceFx';
 import { FoliageLibrary, mergeStatic, scatter, type Placement } from './Foliage';
 import type { GlbLibrary } from './GlbAssets';
 import { GrassSystem, MAX_BENDERS, type GrassBender, type GrassField } from './GrassSystem';
-import { IS_SOFTWARE_GL, SceneLighting, resolveGraphics, type QualitySpec } from './lighting';
+import { IS_SOFTWARE_GL, SceneLighting, isMobileViewport, resolveGraphics, type QualitySpec } from './lighting';
 import { worldUniforms } from './materials';
 import {
   PropKit,
@@ -39,11 +73,14 @@ import {
   buildCitadel,
   buildSettlementMiniature,
   buildShipMesh,
-  buildSiegeCastle,
+  buildSiegeCastle, buildWarEngine,
+  buildGreatHall,
   buildSmithyInterior,
   buildSmithyWeaponPreview,
   buildStandard,
+  buildHideout, box, cyl, gable, put,
 } from './models';
+import { buildStreet, type StreetStyle } from './streets';
 import { fbm, smoothstep } from './noise';
 import { CombatParticles, createDustMotes } from './Particles';
 import { PostPipeline } from './PostPipeline';
@@ -52,15 +89,65 @@ import { buildTerrainGeometry, createTerrainMaterial } from './TerrainMaterial';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { WaterSurface } from './WaterSurface';
 
-export type EngineMode = 'menu' | 'studio' | 'dialogue' | 'forge' | 'campaign' | 'battle';
+export type EngineMode = 'menu' | 'studio' | 'dialogue' | 'forge' | 'campaign' | 'walk' | 'battle';
+
+type Side = 'ally' | 'enemy';
+export const squadOf = (d: TroopDef): Squad => (d.role === 'cavalry' ? 'cavalry' : d.role === 'horse_archer' ? 'horse_archers' : d.archetype === 'skirmisher' ? 'skirmishers' : d.role === 'archer' ? 'archers' : 'infantry');
+/** A companion who fights in the line and may lead a division. */
+export interface Captain { id: string; name: string; culture: TroopDef['culture']; skill: Partial<Record<SkillId, number>> }
+
+/** Everything a fight needs to know about the hero, the rules and the day. */
+export interface BattleStart {
+  setup: ActiveBattleSetup;
+  hero: HeroCharacter;
+  rules: CampaignRules;
+  find: (id: string) => ItemDef | undefined;
+  perk: (key: string) => number;
+  /** Party morale going in, 0..100. */
+  morale: number;
+  /** A seafaring people's edge in blows struck afloat; 1 = none. */
+  sea?: number;
+  prep?: CampaignState['siegePrep'];
+  enemyColor?: string;
+  mood?: TimeMood;
+  /** Thicker air in rain and storm. */
+  fog?: number;
+  captains?: Captain[];
+  /** Draw the lines up before the horn. */
+  deploy?: boolean;
+  /** The hero's hull with all it carries, for a fight at sea. */
+  ship?: ShipStats & { hp: number };
+}
 
 interface BattleUnit {
   id: number;
   name: string;
-  side: 'ally' | 'enemy';
+  side: Side;
+  /** Under the player's hand right now. */
   isPlayer: boolean;
-  troopDef: TroopDef;
-  squad: Exclude<SquadGroup, 'all'>;
+  isHero: boolean;
+  /** One of the hero's own men, as opposed to an allied lord's. */
+  own: boolean;
+  /** Whose man he is; his loss is charged there. */
+  host: string;
+  captain?: string;
+  mode?: GripMode;
+  /** The weapon as the chosen grip makes it. */
+  alt?: WeaponProfile | null;
+  /** Stepping out of the ranks to chase off a lone tormentor. */
+  bait?: number;
+  /** The same soldier as drawn in the instanced ranks. */
+  man: CrowdMan;
+  act: { name: CrowdAct; t: number; len: number } | null;
+  /** Metres above the ground: on a wall-walk, ladder or siege tower. */
+  lift: number;
+  seat: number;
+  /** Fresh men close up at a rallying point before they join the line. */
+  rally: { x: number; z: number; until: number } | null;
+  def: TroopDef | null;
+  profile: FighterProfile;
+  look: SoldierOptions;
+  squad: Squad;
   /** Null once a fallen body has been frozen into a static mesh. */
   rig: CharacterRig | null;
   motion: Motion;
@@ -73,29 +160,81 @@ interface BattleUnit {
   lastYaw: number;
   hp: number;
   maxHp: number;
+  mounted: boolean;
   mountHp: number;
   mountMaxHp: number;
   shieldHp: number;
   shieldMaxHp: number;
-  ammo: number;
-  maxAmmo: number;
+  /** Index into `profile.weapons`, with rounds left for each. */
+  weapon: number;
+  ammo: number[];
   alive: boolean;
+  fled: boolean;
+  fleeing: boolean;
   stunTimer: number;
   attackCooldown: number;
   /** Blow or shot released when the animation reaches its active moment. */
   pending: { t: number; release: () => void } | null;
+  /** The live edge of a blow in flight. */
+  sweep: Sweep | null;
+  /** A horse gathered back on its hocks. */
+  rear: number;
+  /** Direction an onlooker reads from the wind-up. */
+  telegraph: AttackDir | null;
   /** Keeps the shield raised briefly after a deflection. */
   guardTimer: number;
+  guard: AttackDir | null;
+  guardAt: number;
   pushX: number;
   pushZ: number;
   gaitPhase: number;
   fallTimer: number;
-  order: OrderType;
-  targetX: number;
-  targetZ: number;
-  targetUnitId: number | null;
+  target: BattleUnit | null;
+  thinkAt: number;
+  /** Where a horseman rides out to after his blow. */
+  pass: { x: number; z: number; until: number } | null;
+  chargeAt: number;
+  power: number;
+  /** Foes pressing this man. */
+  crowd: number;
+  /** Place in the formation. */
+  slotX: number;
+  slotZ: number;
+  slotYaw: number;
 }
 
+interface Sweep { t: number; dir: AttackDir; w: WeaponProfile; aimY: number; scale: number; left: number; hit: Set<number>; foe: BattleUnit | null; landed: boolean; edge: boolean }
+
+interface Shot {
+  owner: BattleUnit | null;
+  side: Side;
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  speed: number;
+  raw: number;
+  type: DamageType;
+  kind: WeaponKind;
+  weapon: string;
+  headBonus: number;
+  shieldBonus: number;
+  /** Radius of the shock where a siege stone lands. */
+  splash?: number;
+}
+/** A war engine on the field: it shoots by itself while its crew lives, or at the hero's word. */
+interface Piece {
+  side: Side;
+  kind: SiegeEngineKind;
+  x: number;
+  y: number;
+  z: number;
+  ready: number;
+  mesh: THREE.Group;
+  arm: THREE.Object3D;
+}
 interface Projectile {
   active: boolean;
   x: number;
@@ -104,11 +243,25 @@ interface Projectile {
   vx: number;
   vy: number;
   vz: number;
-  side: 'ally' | 'enemy';
-  damage: number;
   life: number;
-  ownerName: string;
+  shot: Shot | null;
 }
+const MISSILE_SPEED: Partial<Record<WeaponKind, number>> = { bow: 38, crossbow: 46, sling: 30, javelin: 24, throwing_axe: 21, throwing_knife: 24, stones: 18 };
+const MISSILE_RANGE: Partial<Record<WeaponKind, number>> = { bow: 36, crossbow: 38, sling: 26, javelin: 17, throwing_axe: 13, throwing_knife: 12, stones: 12 };
+/** Skill that a weapon trains. */
+const SKILL_OF = (k: WeaponKind): SkillId => (k === 'bow' || k === 'crossbow' ? k : ['sling', 'javelin', 'throwing_axe', 'throwing_knife', 'stones'].includes(k) ? 'throwing' : ['spear', 'lance', 'polearm_2h'].includes(k) ? 'polearms' : /2h/.test(k) ? 'two_handed' : 'one_handed');
+/** Radians a second a horse can wheel: on the spot when standing, a wide arc at the gallop. */
+const turnRate = (speed: number): number => 3.4 / (1 + speed * 0.26);
+/** Siege: line of the curtain wall and where the tower's bridge comes down. */
+const WALL_Z = -13;
+const INNER_Z = -27;
+const TOWER_X = 9;
+const LADDER_X = 16;
+const BREACH_X = 24;
+const WALK_Y = 8.55;
+interface Pass { x: number; half: number; climb: boolean; every: number; ready: number }
+
+export type StudioShot = 'full' | 'face' | 'portrait' | 'side';
 
 /** A character outside battle: menu, dialogue, studio or map pawn. */
 interface Actor {
@@ -137,9 +290,24 @@ const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion();
 const _forward = new THREE.Vector3(0, 0, 1);
 const _one = new THREE.Vector3(1, 1, 1);
+const _ball = new THREE.Sphere(new THREE.Vector3(), 3.4);
+const GATEWAY: Pass = { x: 0, half: 2.2, climb: false, every: 0, ready: 0 };
+/** Half-size of the great hall where a garrison makes its last stand. */
+/** Metres at which a person can be spoken to, and what a guard on his round takes in. */
+/** Half extents of the floor a street scuffle is fought on. */
+const SCUFFLE = { x: 12, z: 18 };
+const TALK_REACH = 2.7;
+const WATCH_REACH = 6.5;
+const WATCH_ANGLE = 0.62;
+const HALL = { x: 11, z: 21 };
 const _size = new THREE.Vector2();
 
-const PROJECTILES = 48;
+const PROJECTILES = 420;
+const FOOTPRINTS = 420;
+/** Full rigs stand no farther out than this; beyond it men are drawn from the instanced ranks. */
+const RIG_RANGE = 35;
+const SILHOUETTE_AT = 95;
+const CORPSES = 420;
 /** Lamps, windows and torches: how strongly they burn at each hour. */
 const LAMP_GLOW: Record<TimeMood, number> = { daylight: 0.1, golden: 0.6, sunset: 2.6, night: 6, dawn: 1.4 };
 const NEAR_DISTANCE: Record<QualitySpec['tier'], number> = { low: 8, medium: 12, high: 17, ultra: 25 };
@@ -147,6 +315,14 @@ const NEAR_DISTANCE: Record<QualitySpec['tier'], number> = { low: 8, medium: 12,
 /** Mast position along the hull, as built in buildShipMesh. */
 const MAST_Z = 0.3;
 const RAM_DISTANCE = 11.6;
+/** War engines on the field: seconds to load, stone or bolt, and how close is too close. */
+const PIECE: Partial<Record<SiegeEngineKind, { load: number; raw: number; speed: number; splash: number; near: number; scatter: number; lift: number }>> = {
+  ballista: { load: 6, raw: 95, speed: 44, splash: 0, near: 8, scatter: 1.4, lift: 1.5 },
+  onager: { load: 10, raw: 70, speed: 25, splash: 3, near: 16, scatter: 5, lift: 3 },
+  fire_ballista: { load: 7, raw: 105, speed: 44, splash: 1.6, near: 8, scatter: 1.6, lift: 1.5 },
+  fire_onager: { load: 12, raw: 82, speed: 25, splash: 4, near: 18, scatter: 6, lift: 3 },
+  trebuchet: { load: 16, raw: 100, speed: 30, splash: 4, near: 24, scatter: 7, lift: 6 },
+};
 
 interface BiomeLook {
   grass: { base: number; tip: number; blade: number; density: number };
@@ -159,7 +335,8 @@ interface BiomeLook {
   rock: number;
   bush: number;
 }
-const LOOK: Record<'meadow' | 'forest' | 'desert' | 'snow' | 'mountain' | 'coast', BiomeLook> = {
+const LOOK: Record<'meadow' | 'forest' | 'desert' | 'snow' | 'mountain' | 'coast' | 'steppe', BiomeLook> = {
+  steppe: { grass: { base: 0x5e5526, tip: 0xcdb668, blade: 0.52, density: 0.95 }, soil: 0xa88e5e, tint: 0xf6e6b4, pines: 0, oaks: 5, bushes: 34, rocks: 26, rock: 0x9a8e76, bush: 0x8f8a4a },
   meadow: { grass: { base: 0x39451c, tip: 0xa3a052, blade: 0.44, density: 1 }, soil: 0x9a835c, tint: 0xffffff, pines: 34, oaks: 34, bushes: 60, rocks: 24, rock: 0x8d8778, bush: 0x76853e },
   forest: { grass: { base: 0x2e3d1c, tip: 0x7f8f46, blade: 0.38, density: 0.8 }, soil: 0x6e5c42, tint: 0xd8e4c8, pines: 90, oaks: 40, bushes: 110, rocks: 26, rock: 0x7c7a6c, bush: 0x5c7236 },
   desert: { grass: { base: 0x6e5a30, tip: 0xc9b06c, blade: 0.36, density: 0.1 }, soil: 0xc9a86e, tint: 0xe8d8a8, pines: 0, oaks: 7, bushes: 46, rocks: 48, rock: 0xb09468, bush: 0x8d8750 },
@@ -171,6 +348,32 @@ const lookOf = (b: BiomeType): BiomeLook => LOOK[b as keyof typeof LOOK] ?? LOOK
 
 const menuGround = (x: number, z: number): number =>
   Math.sin(x * 0.04) * Math.cos(z * 0.045) * 1.4 - smoothstep(34, 46, Math.hypot(x, z)) * 0.8 + smoothstep(55, 130, Math.hypot(x, z)) * 11 * (0.5 + 0.7 * fbm(x * 0.02 + 9, z * 0.02 + 9, 3, 5));
+
+/** What a walk through a district needs to begin. */
+export interface WalkStart {
+  plan: Plan;
+  style: StreetStyle;
+  hero: SoldierOptions;
+  people: { key: string; look: SoldierOptions; spot: Spot; route?: number; guard?: boolean; still?: boolean; mood?: 'spar' }[];
+  mood: TimeMood;
+  at?: Spot;
+  /** Set for a prison break: how fast the watch grows sure of an intruder. */
+  stealth?: number;
+}
+export interface WalkFeed {
+  /** Person within reach, or null. */
+  near: string | null;
+  door: string | null;
+  tags: { key: string; x: number; y: number; d: number }[];
+  /** 0..1, how sure the watch is. */
+  alarm: number;
+  /** A guard stands within earshot, on screen or not. */
+  watched: boolean;
+}
+interface Walker { key: string; actor: Actor; home: Spot; route?: { x: number; z: number }[]; leg: number; guard: boolean; still: boolean; swing: number; spar: boolean }
+interface WalkState { start: WalkStart; hero: Actor; people: Walker[]; x: number; z: number; yaw: number; speed: number; alarm: number; feedIn: number; cones: THREE.Mesh[] }
+
+const lordLabel = (s: CampaignState, p: MapParty): string => { const h = p.heroId ? s.heroes.find((x) => x.id === p.heroId) : undefined; return h ? shortName(s, h) : p.name; };
 
 export class SolmarEngine {
   private container: HTMLElement;
@@ -227,12 +430,27 @@ export class SolmarEngine {
   private dragging = false;
   private lastPx = 0;
   private lastPy = 0;
+  /** Fingers now on the canvas; two of them zoom instead of turning. */
+  private fingers = new Map<number, { x: number; y: number }>();
+  private spread = 0;
+  private wasLocked = false;
   private dragDist = 0;
   private orbitYaw = 0.6;
   private orbitPitch = 0.55;
   private orbitDist = 38;
   private studioYaw = 0.35;
   private studioHeroGroup: THREE.Group | null = null;
+  private studioHero: Actor | null = null;
+  private studioShot: StudioShot = 'full';
+  private studioZoom = 1;
+  private studioSpin = true;
+  private studioSnap = true;
+  private studioLookY = 1;
+  private stage: { x0: number; x1: number; y0: number; y1: number } | null = null;
+  private speaker: Actor | null = null;
+  private speakerMood: FaceMood = 'neutral';
+  private dialogueSway = 0;
+  private dialogueGround = 0;
   private forgeWeaponGroup: THREE.Group | null = null;
   private forgeEmberLight: THREE.PointLight | null = null;
 
@@ -248,12 +466,51 @@ export class SolmarEngine {
   private onCampaignMoveTarget?: (x: number, z: number, onWater: boolean) => void;
   private onCampaignPartyEngage?: (partyId: string) => void;
   private onBattleSnapshot?: (snap: BattleSnapshot) => void;
+  private onMarkers?: (m: ProjectedMarker[]) => void;
+  private markerTimer = 0;
 
   // Battle mode state
   private battleSetup: ActiveBattleSetup | null = null;
+  private battleStart: BattleStart | null = null;
   private battleUnits: BattleUnit[] = [];
-  private allyQueue: TroopDef[] = [];
-  private enemyQueue: TroopDef[] = [];
+  private squads!: Record<Side, Record<Squad, SquadState>>;
+  private waves = new WaveEngine([], [], 100, 'unlimited', 'balanced');
+  private grids: Record<Side, SpatialGrid<BattleUnit>> = { ally: new SpatialGrid(70, 4), enemy: new SpatialGrid(70, 4) };
+  private crowd: CrowdRenderer | null = null;
+  private corpses: { man: CrowdMan; cloth: string; t: number }[] = [];
+  private frustum = new THREE.Frustum();
+  private rankTimer = 0;
+  private frameNo = 0;
+  private half = 65;
+  /** Which end of the field each host calls its own: +1 is the far south, -1 the north. */
+  private home: Record<Side, 1 | -1> = { ally: 1, enemy: -1 };
+  private seats: Record<Side, Partial<Record<Squad, { n: number; key: string }>>> = { ally: {}, enemy: {} };
+  private power = { ally: 0, enemy: 0, at: -1 };
+  private wave: BattleSnapshot['wave'] = null;
+  private heart = { ally: 0, enemy: 0 };
+  private deploying = false;
+  private divisions = new Map<string, Squad>();
+  private captains: Partial<Record<Squad, string>> = {};
+  private passes: Pass[][] = [[], []];
+  private innerHp = 0;
+  private innerGate: THREE.Object3D | null = null;
+  private losses = new Map<string, number>();
+  private startCount = { ally: 1, enemy: 1 };
+  private morale = { ally: 60, enemy: 60 };
+  private broken = { ally: false, enemy: false };
+  private flanking = false;
+  private commandTimer = 0;
+  private battleTime = 0;
+  /** Crosswind that carries arrows, metres per second squared. */
+  private windX = 0;
+  private windZ = 0;
+  private lastContact = 0;
+  private phase: BattleSnapshot['phase'] = 'setup';
+  private downed = { own: new Map<string, number>(), enemy: new Map<string, number>() };
+  private hostDown = 0;
+  private blunted = 0;
+  private heroHp = 100;
+  private heroDown = false;
   private allyCloth = '#7A2D2A';
   private enemyCloth = '#4A2622';
   private strays: Stray[] = [];
@@ -262,29 +519,54 @@ export class SolmarEngine {
   private battleOutcome: BattleSnapshot['outcome'] = 'ongoing';
   private battleCamMode: CameraMode = '3p';
   private battleCamYaw = Math.PI;
-  private battleCamPitch = 0.25;
+  private battleCamPitch = 0.16;
   private battleShake = 0;
   private hitstopTimer = 0;
   private jumpTimer = 0;
   private selectedSquad: SquadGroup = 'all';
-  private currentFormation: FormationType = 'line';
-  private currentOrder: OrderType = 'charge';
+  private picked = new Set<Squad>();
+  private delegated = new Set<Squad>();
+  private lockId: number | null = null;
+  private sheathed = false;
+  private showNames = true;
+  private fast = false;
+  private walking = false;
+  private crouching = false;
+  private loot: { x: number; z: number; w: WeaponProfile; ammo: number; mesh: THREE.Mesh }[] = [];
+  private pieces: Piece[] = [];
+  private serving: Piece | null = null;
+  private stonesReady = 0;
+  private fireHeld = false;
   private slowMo = false;
+  /** Multiplies battle time; eases towards 0.15 while orders are given and 0 while paused. */
+  private timeScale = 1;
+  private paused = false;
+  private commanding = false;
+  private previewForm: FormationType | null = null;
+  private drag: { ax: number; az: number; bx: number; bz: number } | null = null;
+  private footprints: THREE.InstancedMesh | null = null;
+  private kick = { yaw: 0, pitch: 0 };
+  private camBlend = 1;
+  private camFrom = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+  private mountedHeading = 0;
   private playerUnitId = 0;
-  private activeWeaponSlot = 0;
-  private weaponModeAlt = false;
   private lastAttackDir: AttackDir | null = null;
   private lastAttackTimer = 0;
   private playerBlocking = false;
+  /** Null while the rules let every guard cover every side. */
+  private playerGuard: AttackDir | null = null;
+  private riposteUntil = 0;
+  private drawTime = 0;
+  private hitmark: { kind: NonNullable<BattleSnapshot['crosshairHit']>; until: number } | null = null;
   private battleKillFeed: BattleKillFeedItem[] = [];
   private battleTelemetry: BattleTelemetryEvent[] = [];
-  private damagePopups: { id: number; amount: number; label: string; isMount?: boolean; until: number }[] = [];
+  private damagePopups: (NonNullable<BattleSnapshot['damagePopups']>[number] & { until: number })[] = [];
   private nextEventId = 1;
   private playerKills = 0;
-  private captivesTaken = 0;
-  private lootGold = 0;
-  private xpEarned = 0;
+  private onBattleAction?: (e: 'swing' | 'block' | 'camera', dir?: AttackDir) => void;
+  private onBattleMenu?: (open: 'order' | 'formation' | null, pick: number | null) => void;
   private projectiles: Projectile[] = [];
+  private shotCursor = 0;
   private arrowMesh: THREE.InstancedMesh | null = null;
 
   // Siege specific
@@ -293,12 +575,16 @@ export class SolmarEngine {
   private siegeRamLog: THREE.Object3D | null = null;
   private siegeGateHp = 0;
   private siegeGateMaxHp = 500;
-  private siegeRamZ = 34;
+  private siegeRamZ = 25;
 
   // Naval specific
   private navalPlayerShip: THREE.Group | null = null;
   private navalEnemyShip: THREE.Group | null = null;
   private navalPlayerHp = 320;
+  private navalPlayerMax = 320;
+  private navalVolley = 5;
+  private volleyReady = 0;
+  private ramSwung = false;
   private navalEnemyHp = 300;
   private navalSailMode: 'furl' | 'half' | 'full' | 'oars' = 'half';
   private navalShipSpeed = 0;
@@ -313,6 +599,7 @@ export class SolmarEngine {
   private onContextLostB: (e: Event) => void;
   private onContextRestoredB: () => void;
 
+  private shafts: THREE.InstancedMesh | null = null;
   public contextLost = false;
   private disposed = false;
 
@@ -327,7 +614,7 @@ export class SolmarEngine {
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.setTone();
     this.renderer.setPixelRatio(this.spec.dpr);
     this.renderer.shadowMap.enabled = !IS_SOFTWARE_GL;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -338,18 +625,21 @@ export class SolmarEngine {
     this.camera = new THREE.PerspectiveCamera(
       52,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
-      0.2,
-      460
+      CLIP.menu[0],
+      CLIP.menu[1]
     );
 
     const aniso = IS_SOFTWARE_GL ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.textures = createProceduralTextures(aniso);
     this.surfaces = createCharacterSurfaceArray(aniso);
     this.terrainArrays = createTerrainArrays(aniso);
+    setSurfaceProfile(this.spec.fx);
     this.kit = new PropKit(this.textures, this.spec.physical);
+    this.kit.setNormalMaps(this.spec.fx.normalMaps);
     this.foliage = new FoliageLibrary(this.textures);
     this.lighting = new SceneLighting(this.renderer, this.scene, this.camera);
     this.particles = new CombatParticles(this.scene);
+    this.particles.setBudget(this.spec.air.particles);
     this.rigs = new CharacterRigManager(
       this.renderer,
       this.surfaces,
@@ -376,6 +666,7 @@ export class SolmarEngine {
     dom.addEventListener('pointerdown', this.onPointerDownB);
     window.addEventListener('pointermove', this.onPointerMoveB);
     window.addEventListener('pointerup', this.onPointerUpB);
+    window.addEventListener('pointercancel', this.onPointerUpB);
     dom.addEventListener('wheel', this.onWheelB, { passive: true });
     dom.addEventListener('contextmenu', this.onContextMenuB);
     dom.addEventListener('webglcontextlost', this.onContextLostB);
@@ -391,7 +682,13 @@ export class SolmarEngine {
     onCampaignMoveTarget?: (x: number, z: number, onWater: boolean) => void;
     onCampaignPartyEngage?: (partyId: string) => void;
     onBattleSnapshot?: (snap: BattleSnapshot) => void;
+    onBattleAction?: (e: 'swing' | 'block' | 'camera', dir?: AttackDir) => void;
+    onBattleMenu?: (open: 'order' | 'formation' | null, pick: number | null) => void;
+    onMarkers?: (m: ProjectedMarker[]) => void;
   }): void {
+    this.onBattleAction = cbs.onBattleAction;
+    this.onBattleMenu = cbs.onBattleMenu;
+    this.onMarkers = cbs.onMarkers;
     this.onCampaignSettlementClick = cbs.onCampaignSettlementClick;
     this.onCampaignMoveTarget = cbs.onCampaignMoveTarget;
     this.onCampaignPartyEngage = cbs.onCampaignPartyEngage;
@@ -404,6 +701,10 @@ export class SolmarEngine {
     this.settings = settings;
     this.spec = resolveGraphics(settings);
     this.renderer.setPixelRatio(this.spec.dpr);
+    this.setTone();
+    setSurfaceProfile(this.spec.fx);
+    this.kit.setNormalMaps(this.spec.fx.normalMaps);
+    this.particles.setBudget(this.spec.air.particles);
     this.configurePost();
     this.configureShadows();
     this.rigs.configure(this.rigOptions());
@@ -433,6 +734,7 @@ export class SolmarEngine {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
+    this.applyStage();
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
@@ -442,25 +744,42 @@ export class SolmarEngine {
     return { physical: this.spec.physical, nearDistance: NEAR_DISTANCE[this.spec.tier], forceProcedural: this.settings.forceProcedural };
   }
 
+  /** One tone curve at a time; the final pass of the HDR chain follows the same choice. */
+  private setTone(): void {
+    this.renderer.toneMapping = this.settings.toneCurve === 'filmic' ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+  }
+
   private configurePost(): void {
     const s = this.settings;
     const wanted = this.spec.post && (s.bloom || s.volumetricLight || s.colorGrading);
-    const key = wanted ? `${this.spec.msaa}|${this.spec.raySteps}` : '';
+    const key = wanted ? `${this.spec.tier}|${this.spec.msaa}|${this.spec.raySteps}` : '';
     if (key === this.postKey) return;
     this.postKey = key;
     this.post?.dispose();
-    this.post = wanted ? new PostPipeline(this.renderer, this.spec.msaa, this.spec.raySteps) : null;
+    this.post = wanted ? new PostPipeline(this.renderer, this.spec.msaa, this.spec.raySteps, this.spec.air) : null;
   }
 
   private configureShadows(): void {
-    this.lighting.configure(this.spec.cascades, this.spec.shadowSize, this.spec.shadowFar * this.shadowReach);
+    // The map is seen from above at one distance: the extra near slices would redraw every town for nothing
+    this.lighting.configure(this.mode === 'campaign' ? Math.min(2, this.spec.cascades) : this.spec.cascades, this.spec.shadowSize, this.spec.shadowFar * this.shadowReach);
   }
 
   private setMood(mood: TimeMood, fogScale: number): void {
     this.sceneMood = mood;
     this.fogScale = fogScale;
-    this.lighting.applyMood(mood, this.renderer, this.spec.fogDensity * fogScale);
+    this.lighting.applyMood(mood, this.renderer, this.spec.fogDensity * fogScale, this.spec.air.scatter);
     this.setLamps(mood);
+    this.placeShafts();
+  }
+
+  /** Slanting planes of light under a low sun, only where the tier has no light march. */
+  private placeShafts(): void {
+    if (this.shafts) { this.shafts.removeFromParent(); this.shafts.geometry.dispose(); (this.shafts.material as THREE.Material).dispose(); this.shafts.dispose(); this.shafts = null; }
+    const { volumetric } = this.lighting.mood;
+    const place = this.mode === 'menu' || (this.mode === 'battle' && this.battleSetup?.type !== 'naval') || this.mode === 'walk';
+    if (!this.outdoor || !place || !this.spec.air.shafts || !this.settings.volumetricLight || volumetric < 0.9) return;
+    this.shafts = createSunShafts(this.spec.air.shafts, this.lighting.sunDir, this.lighting.sunColor, 0.05 * volumetric);
+    this.modeRoot.add(this.shafts);
   }
 
   private setLamps(mood: TimeMood): void {
@@ -501,6 +820,10 @@ export class SolmarEngine {
     this.battleUnits = [];
     this.strays = [];
     this.fallenMeshes = [];
+    this.corpses = [];
+    this.crowd?.dispose();
+    this.crowd = null;
+    this.innerGate = null;
     this.actors = [];
     this.rigs.clear();
     this.grass?.dispose();
@@ -515,6 +838,7 @@ export class SolmarEngine {
     this.pineSets = [];
     this.disposeTree(this.modeRoot);
     this.modeRoot.clear();
+    this.shafts = null;
     this.renderer.renderLists.dispose();
     this.motes = null;
     this.blobs = null;
@@ -522,9 +846,13 @@ export class SolmarEngine {
     this.campaignPlayerPawn = null;
     this.campaignPlayerShip = null;
     this.campaignTargetMarker = null;
+    this.farTowns = null;
     this.campaignPartyMeshes.clear();
     this.campaignSettlementGroups.clear();
     this.studioHeroGroup = null;
+    this.studioHero = null;
+    this.speaker = null;
+    this.walk = null;
     this.forgeWeaponGroup = null;
     this.forgeEmberLight?.dispose();
     this.forgeEmberLight = null;
@@ -540,6 +868,13 @@ export class SolmarEngine {
   /** Common start of every scene: free the old one, then set shadow reach for the new one. */
   private beginScene(mode: EngineMode, outdoor: boolean, shadowReach: number): void {
     this.mode = mode;
+    this.input.setMode(mode === 'campaign' ? 'map' : mode === 'battle' || mode === 'walk' ? mode : 'none');
+    this.camera.clearViewOffset();
+    this.camera.fov = LENS.foot;
+    const clip = CLIP[mode === 'campaign' || mode === 'battle' || mode === 'menu' ? mode : mode === 'walk' ? (outdoor ? 'walk' : 'indoor') : mode === 'studio' ? 'studio' : outdoor ? 'walk' : 'indoor'];
+    [this.camera.near, this.camera.far] = clip;
+    this.camera.updateProjectionMatrix();
+    if (document.pointerLockElement) document.exitPointerLock();
     this.battleRunning = mode === 'battle';
     this.clearModeScene();
     this.outdoor = outdoor;
@@ -553,7 +888,7 @@ export class SolmarEngine {
       const mat = new THREE.MeshBasicMaterial({ map: this.textures.contactShadow, transparent: true, depthWrite: false, opacity: 0.75, polygonOffset: true, polygonOffsetFactor: -2 });
       const geo = new THREE.PlaneGeometry(1, 1);
       geo.rotateX(-Math.PI / 2);
-      this.blobs = new THREE.InstancedMesh(geo, mat, 128);
+      this.blobs = new THREE.InstancedMesh(geo, mat, 512);
       this.blobs.count = 0;
       this.blobs.frustumCulled = false;
       this.modeRoot.add(this.blobs);
@@ -640,7 +975,6 @@ export class SolmarEngine {
   public buildMenuScene(): void {
     this.beginScene('menu', true, 1);
     this.setMood('golden', 0.8);
-    audio.setAmbientMode('wind');
     const path = (x: number, z: number): number => 1 - smoothstep(0.9, 2.6, Math.abs(x + 0.3 - Math.sin(z * 0.16) * 1.6));
 
     const ground = new THREE.Mesh(
@@ -699,16 +1033,11 @@ export class SolmarEngine {
     this.finishScene();
   }
 
-  // ==================== 2. STUDIO PREVIEW (Creation / Inventory / Character) ====================
-  public buildStudioScene(culture: CultureId, clothColor?: string, helmetStyle: TroopDef['helmetStyle'] = 'spangen', weaponKind: TroopDef['weaponKind'] = 'sword_1h', mounted = false): void {
+  // ==================== 2. STUDIO STAGE (creation, inventory, character) ====================
+  /** Pedestal scene for one figure. Rebuild only on entry; everything else goes through `updateStudio`. */
+  public buildStudioScene(look: SoldierOptions, light: 'studio' | 'torch' = 'studio'): void {
     this.beginScene('studio', false, 0.14);
-    this.setMood('golden', 1);
-    this.lighting.useInterior(0x1c1611, 0.09, 0.55);
-    this.lighting.setSun(0xffd9a4, 3.6, [6, 8, 8]);
-    this.lighting.rim.color.setHex(0xffb878);
-    this.lighting.rim.intensity = 1.5;
-    this.lighting.rim.position.set(-6, 6, -8);
-
+    this.camera.fov = 34;
     const { stone, brass } = this.kit.mats;
     const set = new THREE.Group();
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number): THREE.Mesh => {
@@ -718,45 +1047,163 @@ export class SolmarEngine {
       set.add(m);
       return m;
     };
-    const r = mounted ? 2.3 : 1.55;
-    add(new THREE.CylinderGeometry(r, r + 0.12, 0.2, 48), stone, -0.1);
-    add(new THREE.CylinderGeometry(r + 0.3, r + 0.45, 0.24, 48), stone, -0.32);
-    add(new THREE.TorusGeometry(r + 0.02, 0.028, 10, 72), brass, -0.01).rotation.x = Math.PI / 2;
+    add(new THREE.CylinderGeometry(1.45, 1.57, 0.2, 48), stone, -0.1);
+    add(new THREE.CylinderGeometry(1.75, 1.9, 0.24, 48), stone, -0.32);
+    add(new THREE.TorusGeometry(1.47, 0.028, 10, 72), brass, -0.01).rotation.x = Math.PI / 2;
     add(new THREE.CircleGeometry(26, 40), stone, -0.44).rotation.x = -Math.PI / 2;
     this.modeRoot.add(mergeStatic(set));
-
-    const hero = this.addActor({
-      culture,
-      clothColor: clothColor || CULTURES[culture].palette.clothTint,
-      helmetStyle,
-      weaponKind,
-      mounted,
-      armorTier: 4,
-      skinToneIdx: 1,
-      detailedPortrait: true,
-    }, 0, 0, 0, 0.32);
-    this.studioHeroGroup = hero.rig.root;
     this.studioYaw = 0.32;
-
-    this.camera.position.set(0, mounted ? 1.9 : 1.35, mounted ? 5.2 : 3.65);
-    this.camera.lookAt(0, mounted ? 1.35 : 0.96, 0);
+    this.studioSpin = true;
+    this.studioZoom = 1;
+    this.studioShot = 'full';
+    this.studioHero = this.addActor({ ...look, detailedPortrait: true }, 0, 0, 0, this.studioYaw);
+    this.studioHeroGroup = this.studioHero.rig.root;
     this.addMotes(90, 9, 0xffd9a0, 0.6);
+    this.addFlames([new THREE.Vector3(-1.9, 2.1, 1.4), new THREE.Vector3(1.9, 1.9, 1.1)], 9);
+    this.setStudioLight(light);
+    this.studioSnap = true;
     this.finishScene();
+    this.setStudioLight(light);
+    this.applyStage();
   }
 
-  // ==================== 3. DIALOGUE CLOSE-UP (Leader + 2 Guards) ====================
-  public buildDialogueScene(culture: CultureId, clothColor?: string): void {
-    this.beginScene('dialogue', false, 0.14);
-    this.setMood('golden', 1);
-    this.lighting.useInterior(0x201a15, 0.05, 0.6);
-    this.lighting.setSun(0xffd292, 3.7, [-8, 10, 11]);
-    this.lighting.hemi.intensity = 0.5;
-    this.lighting.rim.color.setHex(0xffc48a);
-    this.lighting.rim.intensity = 1.3;
-    this.lighting.rim.position.set(9, 7, -9);
-    this.sceneMood = 'sunset';
+  /** Swaps clothes, arms, mount or features on the standing figure without touching the scene. */
+  public updateStudio(look: SoldierOptions): void {
+    if (this.mode !== 'studio' || !this.studioHero) return;
+    this.studioHero.rig.outfit({ ...look, detailedPortrait: true });
+    this.rigs.sweepFaces();
+    this.lighting.adopt(this.studioHero.rig.root);
+  }
 
-    // Hall: rough stone wall, flagged floor, columns and hanging cloths
+  public setStudioLight(light: 'studio' | 'torch'): void {
+    const torch = light === 'torch';
+    this.setMood(torch ? 'night' : 'golden', 1);
+    this.lighting.useInterior(torch ? 0x100b08 : 0x1c1611, 0.09, torch ? 0.3 : 0.55);
+    this.lighting.setSun(torch ? 0xff9c55 : 0xffd9a4, torch ? 1.5 : 3.4, torch ? [-7, 5, 6] : [6, 8, 8]);
+    this.lighting.rim.color.setHex(torch ? 0xff7a35 : 0xffb878);
+    this.lighting.rim.intensity = torch ? 2.2 : 1.5;
+    this.lighting.rim.position.set(-6, 6, -8);
+    this.flames.forEach((f) => { f.light.visible = torch; f.base = torch ? 5 : 0; });
+  }
+
+  public studioCamera(shot: StudioShot): void {
+    this.studioShot = shot;
+    this.studioZoom = 1;
+    this.studioSpin = shot === 'full';
+    this.studioYaw = shot === 'face' ? 0.05 : shot === 'portrait' ? 0.62 : shot === 'side' ? Math.PI / 2 : 0.32;
+  }
+  public zoomStudio(delta: number): void {
+    this.studioZoom = THREE.MathUtils.clamp(this.studioZoom + delta, 0.45, 1.6);
+  }
+  public turnStudio(delta: number): void {
+    this.studioYaw += delta;
+    this.studioSpin = false;
+  }
+  /** The part of the screen left clear for the figure, as fractions of width and height. */
+  public setStage(area: { x0: number; x1: number; y0: number; y1: number } | null): void {
+    this.stage = area;
+    this.applyStage();
+    this.camera.updateProjectionMatrix();
+  }
+  private applyStage(): void {
+    const a = this.stage;
+    if (!a || (this.mode !== 'studio' && this.mode !== 'dialogue' && this.mode !== 'forge')) { this.camera.clearViewOffset(); return; }
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.setViewOffset(w, h, (0.5 - (a.x0 + a.x1) / 2) * w, (0.5 - (a.y0 + a.y1) / 2) * h, w, h);
+  }
+
+  private tickStudioCamera(dt: number): void {
+    const hero = this.studioHero;
+    if (!hero) return;
+    const k = hero.rig.root.scale.y;
+    const mounted = hero.rig.mounted;
+    const seat = mounted ? 0.95 : 0;
+    const close = this.studioShot === 'face' || this.studioShot === 'side';
+    const y = (close ? 1.63 : this.studioShot === 'portrait' ? 1.45 : 0.98) * k + (this.studioShot === 'full' ? seat * 0.45 : seat);
+    const span = close ? 0.5 : this.studioShot === 'portrait' ? 1.0 : mounted ? 3.1 : 2.3;
+    // Fit the figure to the clear area, whichever of its sides is tighter
+    const a = this.stage ?? { x0: 0, x1: 1, y0: 0, y1: 1 };
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const high = span / (2 * tan * Math.max(0.2, a.y1 - a.y0));
+    const wide = (span * (mounted && !close ? 0.95 : 0.5)) / (2 * tan * this.camera.aspect * Math.max(0.12, a.x1 - a.x0));
+    const dist = Math.max(high, wide) * this.studioZoom;
+    const head = hero.rig.headPosition(_v2);
+    const tx = close || this.studioShot === 'portrait' ? head.x : 0;
+    const to = _v1.set(tx, y + dist * 0.03, dist + (close ? head.z : 0));
+    const g = this.studioSnap ? 1 : 1 - Math.exp(-dt * 7);
+    this.studioSnap = false;
+    this.camera.position.lerp(to, g);
+    this.studioLookY += (y - this.studioLookY) * g;
+    this.camera.lookAt(this.camera.position.x, this.studioLookY, 0);
+  }
+
+  // ==================== 3. DIALOGUE CLOSE-UP ====================
+  /** Face to face with one person: in their hall, or on the road where two parties met. */
+  public buildDialogueScene(o: { look: SoldierOptions; guards?: SoldierOptions | null; cloth: string; venue: 'hall' | 'field'; biome?: BiomeType; mounted?: boolean; mood?: TimeMood }): void {
+    const field = o.venue === 'field';
+    this.beginScene('dialogue', field, field ? 0.4 : 0.14);
+    this.camera.fov = 36;
+    let ground = 0;
+    if (field) {
+      this.setMood(o.mood ?? this.settings.timeMood, 0.9);
+      const biome = o.biome === 'sea' || !o.biome ? 'coast' : o.biome;
+      this.buildFieldTerrain(biome, false);
+      ground = getBattleTerrainHeight(0, 0, biome);
+    } else {
+      this.setMood('golden', 1);
+      this.lighting.useInterior(0x201a15, 0.05, 0.6);
+      this.lighting.setSun(0xffd292, 3.7, [-8, 10, 11]);
+      this.lighting.hemi.intensity = 0.5;
+      this.lighting.rim.color.setHex(0xffc48a);
+      this.lighting.rim.intensity = 1.3;
+      this.lighting.rim.position.set(9, 7, -9);
+      this.sceneMood = 'sunset';
+      this.buildHall(o.cloth);
+    }
+    this.speaker = this.addActor({ ...o.look, detailedPortrait: true }, 0, ground, 0, 0.06);
+    if (o.guards) {
+      const guards = o.guards;
+      [-1.45, 1.45].forEach((gx, i) => {
+        const z = -1.5;
+        this.addActor({ ...guards, skinToneIdx: i }, gx, field ? getBattleTerrainHeight(gx, z, o.biome === 'sea' || !o.biome ? 'coast' : o.biome) : 0, z, gx > 0 ? -0.25 : 0.25);
+      });
+    }
+    this.dialogueSway = 0;
+    this.dialogueGround = ground;
+    this.addMotes(80, 9, 0xffd9a0, 0.6);
+    this.finishScene();
+    if (!field) this.flames.forEach((f) => { f.base = 7; });
+    this.applyStage();
+    this.tickDialogue(0);
+  }
+
+  public setSpeakerMood(mood: FaceMood): void {
+    this.speakerMood = mood;
+  }
+
+  /** Lips follow the voice, the brow follows the mood, and the eyes wander a little like anybody's. */
+  private tickDialogue(dt: number): void {
+    const a = this.speaker;
+    if (!a) return;
+    const jaw = voice.jaw();
+    const face: Record<FaceMood, [smile: number, frown: number, brow: number]> = { neutral: [0.08, 0, 0], smile: [0.75, 0, 0.25], angry: [0, 0.75, -0.9], stern: [0, 0.35, -0.5], suspicious: [0.1, 0.2, 0.7] };
+    const [smile, frown, brow] = face[this.speakerMood];
+    a.rig.express({ jaw, smile: smile * (1 - jaw * 0.4), frown, brow: brow + jaw * 0.18 });
+    const t = this.elapsed;
+    a.rig.gaze = { yaw: Math.sin(t * 0.43) * 0.07 + this.dialogueSway * 0.25, pitch: Math.sin(t * 0.61 + 1) * 0.035 + jaw * 0.045 };
+    const k = a.rig.root.scale.y;
+    const y = this.dialogueGround + 1.55 * k + (a.rig.mounted ? 0.95 : 0);
+    const sway = this.dialogueSway;
+    const r = 1.95 + (this.camera.aspect < 1 ? 0.8 : 0);
+    const to = _v1.set(Math.sin(sway) * r + 0.02 * Math.sin(t * 0.3), y + 0.06, Math.cos(sway) * r);
+    if (dt === 0) this.camera.position.copy(to);
+    else this.camera.position.lerp(to, 1 - Math.exp(-dt * 5));
+    this.camera.lookAt(0, y - 0.1, 0);
+  }
+
+  /** Rough stone wall, flagged floor, columns and hanging cloths. */
+  private buildHall(tint: string): void {
     const { stone, darkOak } = this.kit.mats;
     const hall = new THREE.Group();
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
@@ -775,7 +1222,6 @@ export class SolmarEngine {
     });
     add(new THREE.BoxGeometry(12, 0.4, 0.4), darkOak, 0, 5.2, -4.4);
     this.modeRoot.add(mergeStatic(hall));
-    const tint = clothColor || CULTURES[culture].palette.clothTint;
     [-1.7, 1.7].forEach((x) => {
       const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 4.2, 6, 12), this.kit.plainCloth(tint, 0.03));
       cloth.position.set(x, 2.95, -5.9);
@@ -783,23 +1229,234 @@ export class SolmarEngine {
       this.modeRoot.add(cloth);
     });
     this.addFlames([new THREE.Vector3(-2.9, 2.9, -3.3), new THREE.Vector3(2.9, 2.9, -3.3)], 8);
+  }
 
-    this.addActor({ culture, clothColor: tint, helmetStyle: 'winged', weaponKind: 'sword_1h', armorTier: 5, skinToneIdx: 1, detailedPortrait: true }, 0, 0, 0, 0.06);
-    [-1.45, 1.45].forEach((gx, i) => {
-      this.addActor({ culture, clothColor: tint, helmetStyle: 'spangen', weaponKind: 'spear', armorTier: 4, skinToneIdx: i, detailedPortrait: true }, gx, 0, -1.35, gx > 0 ? -0.25 : 0.25);
-    });
+  // ==================== 3b. ON FOOT IN A SETTLEMENT ====================
+  private walk: WalkState | null = null;
+  public onStroll: ((w: WalkFeed) => void) | null = null;
+  /** True while a window is open: people go on with their day, the hero stands still. */
+  public walkHold = false;
+  /** The same for help and settings, which live above the street. */
+  public walkPause = false;
 
-    this.camera.position.set(0, 1.62, 2.75);
-    this.camera.lookAt(0, 1.32, 0);
-    this.addMotes(80, 9, 0xffd9a0, 0.6);
+  public buildWalkScene(o: WalkStart): void {
+    const { plan, style } = o;
+    this.beginScene('walk', !plan.indoor, plan.indoor ? 0.25 : 0.45);
+    this.camera.fov = 55;
+    this.camera.updateProjectionMatrix();
+    const biome = style.biome === 'sea' ? 'coast' : style.biome;
+    const set = buildStreet(this.kit, plan, style);
+    bakeOcclusion(set.root);
+    if (plan.indoor) {
+      const cell = plan.id === 'dungeon';
+      this.setMood(cell ? 'night' : 'golden', 1);
+      this.lighting.useInterior(cell ? 0x0d0c0e : 0x1a120c, cell ? 0.035 : 0.015, cell ? 0.4 : 0.62);
+      this.lighting.setSun(cell ? 0x8fa2c4 : 0xffc98a, cell ? 0.5 : 1.1, [4, 12, 7]);
+      this.lighting.hemi.intensity = cell ? 0.75 : 1.15;
+      this.lighting.rim.intensity = 0.5;
+    } else {
+      this.setMood(o.mood, plan.id === 'alley' ? 1.5 : 1);
+      const look = lookOf(biome);
+      const green = plan.id === 'green';
+      const { x: hx, z: hz } = plan.half;
+      // Trodden earth and paving inside, open country beyond the roofs
+      const trod = (x: number, z: number): number => {
+        const edge = Math.max(Math.abs(x) - hx, Math.abs(z) - hz);
+        if (!green) return 1 - smoothstep(4, 16, edge);
+        return Math.max(1 - smoothstep(0.8, 2.8, Math.abs(x + Math.sin(z * 0.2))), 1 - smoothstep(3, 7, Math.hypot(x, z)), 1 - smoothstep(0.8, 2.4, Math.abs(z + 1)) * 1) * (1 - smoothstep(4, 30, edge));
+      };
+      const height = (x: number, z: number): number => { const d = Math.max(Math.abs(x) - hx - 12, Math.abs(z) - hz - 12, 0); return d ? (fbm(x * 0.03 + 4, z * 0.03 + 4, 3, 5) - 0.3) * Math.min(7, d * 0.12) : 0; };
+      const ground = new THREE.Mesh(
+        buildTerrainGeometry(130, this.spec.richTerrain ? 120 : 80, 1.6, (x, z) => (set.water && x > hx + 0.4 ? -3 : height(x, z)), (x, z, _y, out) => {
+          out[0] = biome === 'desert' ? 1 : biome === 'coast' ? 0.35 : 0;
+          out[1] = biome === 'snow' ? 1 - trod(x, z) * 0.55 : 0;
+          out[2] = 0;
+          out[3] = trod(x, z);
+        }),
+        createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.3, grassTint: look.tint })
+      );
+      ground.receiveShadow = true;
+      this.modeRoot.add(ground);
+      if (green) this.setGrass({ half: 40, height, density: (x, z) => (blocked(plan, x, z, 0) && Math.abs(x) < hx && Math.abs(z) < hz ? 0 : look.grass.density * (1 - trod(x, z)) * 0.8), base: look.grass.base, tip: look.grass.tip, blade: look.grass.blade * 0.8 });
+      const far = (seed: number, count: number, lo: number, hi: number): Placement[] => scatter({ half: 100, count: Math.round(count * this.spec.treeCount), seed, clump: 0.03, minScale: lo, maxScale: hi }, (x, z) => (Math.max(Math.abs(x) - hx, Math.abs(z) - hz) > (green ? 5 : 16) && !(set.water && x > hx) ? height(x, z) : null));
+      this.addPines(far(61, look.pines, 0.9, 1.6), { snow: biome === 'snow' });
+      this.foliage.addTrees(this.modeRoot, 'oak', far(62, look.oaks, 0.8, 1.3));
+      if (green) this.foliage.addBushes(this.modeRoot, far(63, look.bushes, 0.6, 1.3), look.bush);
+      if (style.rank === 'town' && plan.id !== 'gate') { const keep = buildCitadel(this.kit); keep.position.set(set.water ? -16 : 8, 0, -hz - 34); this.modeRoot.add(keep); }
+      if (set.water) { this.water = new WaterSurface({ half: 180, segments: 1, level: -1.1, normalMap: this.textures.waterNormal, ripple: 0.16 }); this.water.mesh.position.x = 180 + hx + 0.6; this.water.setReflection(this.spec.reflectionScale, this.spec.reflectionInterval); this.scene.add(this.water.mesh); }
+    }
+    this.modeRoot.add(set.root);
+    this.addFlames(set.torches, plan.indoor ? 15 : 12);
+    const from = o.at ?? plan.spawn;
+    const hero = this.addActor(o.hero, from.x, 0, from.z, from.yaw);
+    const people = o.people.map((p): Walker => ({
+      key: p.key, home: p.spot, route: p.route === undefined ? undefined : plan.routes[p.route], leg: 1, guard: !!p.guard, still: !!p.still, swing: Math.random() * 2, spar: p.mood === 'spar',
+      actor: this.addActor(p.look, p.spot.x, 0, p.spot.z, p.spot.yaw),
+    }));
+    this.walk = { start: o, hero, people, x: from.x, z: from.z, yaw: from.yaw, speed: 0, alarm: 0, feedIn: 0, cones: [] };
+    if (o.stealth) {
+      const fan = new THREE.CircleGeometry(WATCH_REACH, 14, -WATCH_ANGLE - Math.PI / 2, WATCH_ANGLE * 2);
+      fan.rotateX(-Math.PI / 2);
+      this.walk.cones = people.filter((p) => p.guard).map((p) => {
+        const m = new THREE.Mesh(fan, new THREE.MeshBasicMaterial({ color: 0xe8b04a, transparent: true, opacity: 0.16, depthWrite: false }));
+        m.position.y = 0.04;
+        p.actor.rig.root.add(m);
+        return m;
+      });
+    }
+    this.battleCamYaw = from.yaw;
+    this.battleCamPitch = 0.16;
+    this.walkHold = false;
+    this.addMotes(plan.indoor ? 120 : 60, plan.indoor ? 16 : 26, 0xffd9a0, 0.6);
     this.finishScene();
-    this.flames.forEach((f) => { f.base = 7; });
+    this.tickWalkCamera(1);
+  }
+
+  public walkPose(): Spot | null { const w = this.walk; return w ? { x: w.x, z: w.z, yaw: w.yaw } : null; }
+  public walkOutfit(look: SoldierOptions): void { const w = this.walk; if (w) { w.hero.rig.outfit(look); this.lighting.adopt(w.hero.rig.root); } }
+  /** Takes somebody off the floor: a captive who slipped away behind the hero. */
+  public walkHide(key: string): void {
+    const w = this.walk;
+    const p = w?.people.find((q) => q.key === key);
+    if (!w || !p) return;
+    p.actor.rig.root.visible = false;
+    w.people = w.people.filter((q) => q !== p);
+  }
+  /** Sets the hero down elsewhere on the same floor, such as before a door. */
+  public walkTo(key: string): void {
+    const w = this.walk;
+    const p = w?.people.find((q) => q.key === key);
+    if (!w || !p) return;
+    const r = p.actor.rig.root;
+    for (const reach of [1.6, 2.2, 2.6]) for (let i = 0; i < 12; i++) {
+      const a = r.rotation.y + ((i % 2 ? -1 : 1) * Math.ceil(i / 2) * Math.PI) / 6;
+      const x = r.position.x + Math.sin(a) * reach;
+      const z = r.position.z + Math.cos(a) * reach;
+      if (blocked(w.start.plan, x, z)) continue;
+      w.x = x; w.z = z; w.yaw = a + Math.PI; this.battleCamYaw = w.yaw;
+      return;
+    }
+  }
+
+  private tickWalk(dt: number, inp: UnifiedInputState): void {
+    const w = this.walk;
+    if (!w) return;
+    const { plan } = w.start;
+    const held = this.walkHold || this.walkPause;
+    const push = held ? 0 : Math.min(1, Math.hypot(inp.moveX, inp.moveZ));
+    const soft = inp.crouch || !!w.start.stealth;
+    const want = push * (inp.sprint && !soft ? 5.2 : soft ? (inp.sprint ? 3 : 1.7) : 2.9);
+    w.speed = THREE.MathUtils.damp(w.speed, want, 10, dt);
+    if (push > 0.05) {
+      // Screen up is away from the lens; the hero turns into the way he goes
+      const go = this.battleCamYaw - Math.atan2(inp.moveX, inp.moveZ);
+      w.yaw += Math.atan2(Math.sin(go - w.yaw), Math.cos(go - w.yaw)) * (1 - Math.exp(-dt * 11));
+    }
+    if (w.speed > 0.05) {
+      const to = slide(plan, w.x, w.z, Math.sin(w.yaw) * w.speed * dt, Math.cos(w.yaw) * w.speed * dt);
+      const block = w.people.some((p) => { const r = p.actor.rig.root.position; const d = Math.hypot(r.x - to.x, r.z - to.z); return d < 0.62 && d < Math.hypot(r.x - w.x, r.z - w.z); });
+      if (!block) { w.x = to.x; w.z = to.z; } else w.speed *= 0.5;
+    }
+    const hero = w.hero.rig.root;
+    hero.position.set(w.x, 0, w.z);
+    hero.rotation.y = w.yaw;
+    w.hero.motion.speed = w.speed;
+    w.hero.motion.crouching = soft;
+
+    let near: string | null = null;
+    let best = TALK_REACH;
+    let seen = 0;
+    w.people.forEach((p, i) => {
+      const r = p.actor.rig.root;
+      const dx = w.x - r.position.x;
+      const dz = w.z - r.position.z;
+      const d = Math.hypot(dx, dz);
+      let face = p.home.yaw;
+      let speed = 0;
+      if (p.route) {
+        const goal = p.route[p.leg % p.route.length];
+        const gx = goal.x - r.position.x;
+        const gz = goal.z - r.position.z;
+        const gd = Math.hypot(gx, gz);
+        face = Math.atan2(gx, gz);
+        if (gd < 0.25) p.leg++;
+        // Nobody walks through the hero, nor on while being spoken to
+        const ahead = d < 1.3 && (dx * gx + dz * gz) / Math.max(0.01, gd * d) > 0.2;
+        if (!ahead && !(held && d < 3)) speed = w.start.stealth ? 1.5 : 1.15 + (i % 3) * 0.15;
+        r.position.x += (gx / Math.max(gd, 0.01)) * Math.min(gd, speed * dt);
+        r.position.z += (gz / Math.max(gd, 0.01)) * Math.min(gd, speed * dt);
+      } else if (!p.still && !p.spar && d < 3.4 && !w.start.stealth) face = Math.atan2(dx, dz);
+      const turn = Math.atan2(Math.sin(face - r.rotation.y), Math.cos(face - r.rotation.y));
+      r.rotation.y += turn * (1 - Math.exp(-dt * 5));
+      p.actor.motion.speed = THREE.MathUtils.damp(p.actor.motion.speed, speed, 8, dt);
+      if (p.spar) { p.swing -= dt; if (p.swing <= 0) { p.swing = 1.5 + Math.random() * 1.8; p.actor.rig.strike((['left', 'right', 'up'] as const)[Math.floor(Math.random() * 3)], 0.9); } }
+      if (d < best) { best = d; near = p.key; }
+      if (w.start.stealth && p.guard && !held && d < WATCH_REACH) {
+        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - r.rotation.y), Math.cos(Math.atan2(dx, dz) - r.rotation.y)));
+        if ((off < WATCH_ANGLE || d < 1.2) && sees(plan, r.position.x, r.position.z, w.x, w.z)) seen = Math.max(seen, (1.5 - d / WATCH_REACH) * (w.speed > 2 ? 1.5 : 1));
+      }
+    });
+    if (w.start.stealth && !held) {
+      w.alarm = THREE.MathUtils.clamp(w.alarm + (seen ? seen * w.start.stealth * 0.95 : -0.35) * dt, 0, 1);
+      w.cones.forEach((c) => { const m = c.material as THREE.MeshBasicMaterial; m.color.setHex(w.alarm > 0.55 ? 0xe0584a : 0xe8b04a); m.opacity = 0.13 + w.alarm * 0.2; });
+    }
+    this.tickWalkCamera(dt);
+    w.feedIn -= dt;
+    if (w.feedIn > 0 || !this.onStroll) return;
+    w.feedIn = 0.05;
+    const door = plan.doors.find((q) => Math.hypot(q.x - w.x, q.z - w.z) < 2.3);
+    const cw = this.container.clientWidth;
+    const ch = this.container.clientHeight;
+    const tags: WalkFeed['tags'] = [];
+    const tag = (key: string, x: number, y: number, z: number, reach: number): void => {
+      const d = Math.hypot(x - w.x, z - w.z);
+      if (d > reach) return;
+      _v1.set(x, y, z).project(this.camera);
+      if (_v1.z > 1 || Math.abs(_v1.x) > 1 || Math.abs(_v1.y) > 1) return;
+      tags.push({ key, x: ((_v1.x + 1) / 2) * cw, y: ((1 - _v1.y) / 2) * ch, d });
+    };
+    w.people.forEach((p) => { const r = p.actor.rig.root.position; tag(p.key, r.x, 2.12, r.z, 12); });
+    plan.doors.forEach((q) => tag(`@${q.to}`, q.x, 2.7, q.z, 40));
+    this.onStroll({ near, door: door ? door.to : null, tags, alarm: w.alarm, watched: w.people.some((p) => p.guard && Math.hypot(p.actor.rig.root.position.x - w.x, p.actor.rig.root.position.z - w.z) < 12) });
+  }
+
+  /** Over the shoulder, pulled in whenever a wall or a stack of goods would come between. */
+  private tickWalkCamera(dt: number): void {
+    const w = this.walk;
+    if (!w) return;
+    const { plan } = w.start;
+    const pitch = THREE.MathUtils.clamp(this.battleCamPitch, plan.indoor ? -0.25 : -0.3, plan.indoor ? 0.6 : 0.8);
+    const yaw = this.battleCamYaw;
+    const dx = Math.sin(yaw) * Math.cos(pitch);
+    const dy = -Math.sin(pitch);
+    const dz = Math.cos(yaw) * Math.cos(pitch);
+    const side = 0.45;
+    const tx = w.x - Math.cos(yaw) * side;
+    const tz = w.z + Math.sin(yaw) * side;
+    const ty = 1.66;
+    const roof = plan.id === 'keep' ? 7 : plan.id === 'tavern' ? 3.7 : plan.id === 'dungeon' ? 3.3 : 40;
+    const full = plan.indoor ? 3.1 : 3.9;
+    let dist = 0.5;
+    for (let k = 0.5; k <= full; k += 0.2) {
+      const x = tx - dx * k;
+      const y = ty - dy * k;
+      const z = tz - dz * k;
+      if (Math.abs(x) > plan.half.x - 0.12 || Math.abs(z) > plan.half.z - 0.12 || y > roof || y < 0.25) break;
+      if (plan.boxes.some((b) => (b.tall || y < 1.4) && Math.abs(x - b.x) < b.w / 2 + 0.2 && Math.abs(z - b.z) < b.d / 2 + 0.2)) break;
+      dist = k;
+    }
+    const cam = this.camera.position;
+    const g = 1 - Math.exp(-dt * 13);
+    cam.x += (tx - dx * dist - cam.x) * g;
+    cam.y += (ty - dy * dist - cam.y) * g;
+    cam.z += (tz - dz * dist - cam.z) * g;
+    if (dt >= 1) cam.set(tx - dx * dist, ty - dy * dist, tz - dz * dist);
+    this.camera.lookAt(cam.x + dx * 10, cam.y + dy * 10, cam.z + dz * 10);
   }
 
   // ==================== 4. 3D SMITHING FORGE ====================
-  public buildForgeScene(sizeScale = 1.0): void {
+  public buildForgeScene(design: { blade: string; guard: string; grip: string; pommel: string; size?: number }): void {
     this.beginScene('forge', false, 0.2);
-    audio.setAmbientMode('forge');
     this.setMood('sunset', 1);
     this.lighting.useInterior(0x140e0a, 0.035, 0.42);
     // Cool window light rakes the blade, the hearth warms everything else
@@ -817,37 +1474,45 @@ export class SolmarEngine {
     this.forgeEmberLight = emberLight;
     this.modeRoot.add(buildSmithyInterior(this.kit));
 
-    const blade = buildSmithyWeaponPreview(this.kit, sizeScale * 1.15);
-    blade.position.set(-0.35, 0.2, 0.5);
-    blade.rotation.set(0.08, 0.35, -0.78);
-    this.forgeWeaponGroup = blade;
-    this.modeRoot.add(blade);
+    this.setForgeDesign(design);
 
     this.addMotes(160, 9, 0xff8a34, 2.2);
     this.camera.position.set(0, 0.35, 5.2);
     this.camera.lookAt(-0.2, 0.1, 0);
     this.finishScene();
+    this.applyStage();
   }
 
-  public setForgeWeaponScale(scale: number): void {
-    if (this.forgeWeaponGroup) {
-      this.forgeWeaponGroup.scale.setScalar(scale * 1.15);
+  /** Rebuilds the blade on the anvil from its four parts, keeping the turn the player gave it. */
+  public setForgeDesign(design: { blade: string; guard: string; grip: string; pommel: string; size?: number }): void {
+    if (this.mode !== 'forge') return;
+    const old = this.forgeWeaponGroup;
+    const blade = buildSmithyWeaponPreview(this.kit, 1.15, design);
+    blade.position.set(-0.35, 0.2, 0.5);
+    blade.rotation.set(0.08, 0.35, -0.78);
+    if (old) {
+      blade.rotation.copy(old.rotation);
+      this.disposeTree(old);
+      old.removeFromParent();
     }
+    this.forgeWeaponGroup = blade;
+    this.modeRoot.add(blade);
+    this.lighting.adopt(blade);
   }
 
   // ==================== 5. CAMPAIGN 3D WORLD MAP ====================
   public buildCampaignScene(state: CampaignState): void {
     this.beginScene('campaign', true, 1.5);
     this.campaignState = state;
-    this.setMood(this.settings.timeMood, 0.65);
-    audio.setAmbientMode('wind');
+    this.setMapSky(state, true);
 
     // Splat-mapped continent
     const terrain = new THREE.Mesh(
-      buildTerrainGeometry(WORLD_HALF_SIZE, this.spec.richTerrain ? 190 : 120, 1, getCampaignHeight, (x, z, y, out) => {
+      buildTerrainGeometry(WORLD_HALF_SIZE, this.spec.richTerrain ? 280 : 180, 1, getCampaignHeight, (x, z, y, out) => {
         const biome = getCampaignBiome(x, z);
         const road = Math.abs(Math.sin(x * 0.045 + z * 0.02)) < 0.09 || Math.abs(Math.cos(z * 0.05 - x * 0.015)) < 0.08;
-        out[0] = biome === 'sea' || biome === 'coast' || biome === 'desert' ? 1 : 0;
+        const ford = y < SEA_LEVEL + 0.12 && biome !== 'sea';
+        out[0] = biome === 'sea' || biome === 'coast' || biome === 'desert' || ford ? 1 : biome === 'steppe' ? 0.38 : 0;
         out[1] = biome === 'snow' ? 1 : 0;
         out[2] = biome === 'forest' ? 1 : 0;
         out[3] = biome === 'meadow' && road ? 0.9 : biome === 'mountain' ? 0.35 + (y > 5 ? 0.1 : 0) : 0;
@@ -861,8 +1526,9 @@ export class SolmarEngine {
     this.modeRoot.add(terrain);
 
     this.water = new WaterSurface({
+      rings: false,
       half: WORLD_HALF_SIZE * 1.5,
-      segments: 150,
+      segments: 200,
       level: SEA_LEVEL,
       normalMap: this.textures.waterNormal,
       ripple: 0.2,
@@ -876,40 +1542,26 @@ export class SolmarEngine {
       scatter({ half: WORLD_HALF_SIZE - 6, count: Math.round(count * this.spec.treeCount), seed, clump: 0.05, minScale: lo, maxScale: hi }, (x, z) => {
         const b = getCampaignBiome(x, z);
         if (!wants(b, x, z)) return null;
-        if (state.settlements.some((s) => Math.hypot(s.x - x, s.z - z) < 7.5)) return null;
+        if (state.settlements.some((s) => Math.abs(s.x - x) < 6.5 && Math.abs(s.z - z) < 6.5)) return null;
         const y = getCampaignHeight(x, z);
         return y > SEA_LEVEL + 0.25 ? y : null;
       });
-    this.addPines(grove(31, 900, 0.34, 0.62, (b) => b === 'forest'), { cell: 70 });
-    this.addPines(grove(32, 180, 0.34, 0.6, (b) => b === 'snow'), { snow: true, cell: 90 });
-    this.addPines(grove(33, 110, 0.3, 0.5, (b) => b === 'mountain'), { cell: 90 });
-    this.foliage.addTrees(this.modeRoot, 'oak', grove(34, 330, 0.32, 0.55, (b) => b === 'meadow'), { cell: 70 });
-    this.foliage.addRocks(this.modeRoot, grove(35, 160, 0.4, 1.2, (b) => b === 'mountain' || b === 'desert' || b === 'coast'), 0x9c9484);
+    this.addPines(grove(31, 2600, 0.34, 0.62, (b) => b === 'forest'), { cell: 70 });
+    this.addPines(grove(32, 620, 0.34, 0.6, (b) => b === 'snow'), { snow: true, cell: 90 });
+    this.addPines(grove(33, 260, 0.3, 0.5, (b) => b === 'mountain'), { cell: 90 });
+    this.foliage.addTrees(this.modeRoot, 'oak', grove(34, 1100, 0.32, 0.55, (b) => b === 'meadow'), { cell: 70 });
+    this.foliage.addRocks(this.modeRoot, grove(35, 460, 0.4, 1.2, (b) => b === 'mountain' || b === 'desert' || b === 'coast' || b === 'steppe'), 0x9c9484);
+    this.foliage.addBushes(this.modeRoot, grove(36, 700, 0.3, 0.6, (b) => b === 'steppe' || b === 'meadow'), 0x8f8a4a);
 
-    // Miniature walled towns, castles, ports and villages with faction banners
-    state.settlements.forEach((s) => {
-      const k = state.kingdoms.find((kg) => kg.id === s.ownerKingdom);
-      const banner = k?.banner || state.hero.banner;
-      const mini = buildSettlementMiniature(this.kit, s, banner);
-      const y = Math.max(SEA_LEVEL + 0.15, getCampaignHeight(s.x, s.z));
-      mini.position.set(s.x, y, s.z);
-      mini.userData = { settlementId: s.id };
-      this.campaignSettlementGroups.set(s.id, mini);
-      this.modeRoot.add(mini);
-    });
+    // Distant places are drawn as one shared set of blocks; the detailed miniatures are raised as the party nears
+    this.raiseFarTowns(state);
+    this.stockAt = -1;
 
     // Player pawn (mounted commander) + coastal ship pawn
-    this.campaignPlayerPawn = this.addActor({
-      culture: state.hero.culture,
-      clothColor: state.hero.banner.primaryColor,
-      helmetStyle: 'winged',
-      mounted: true,
-      armorTier: 5,
-      scale: 1.55,
-      skinToneIdx: 1,
-    }, state.partyX, 0, state.partyZ, 0);
+    this.campaignPlayerPawn = this.addActor(this.pawnLook(state), state.partyX, 0, state.partyZ, 0);
+    this.pawnKey = this.pawnSignature(state);
 
-    const pShip = buildShipMesh(this.kit, state.currentShipType === 'none' ? 'roundship' : state.currentShipType, state.hero.banner.primaryColor);
+    const pShip = buildShipMesh(this.kit, shipOf(state.currentShipType).model, state.hero.banner.primaryColor);
     pShip.scale.setScalar(0.52);
     pShip.visible = state.partyOnShip;
     this.campaignPlayerShip = pShip;
@@ -925,6 +1577,8 @@ export class SolmarEngine {
     this.campaignTargetMarker = ring;
     this.modeRoot.add(ring);
 
+    this.campaignCamFocus.set(state.partyX, 1.5, state.partyZ);
+    this.stockTowns(99);
     this.syncCampaignState(state);
     this.actors.forEach((a) => { if (a.goal) a.rig.root.position.copy(a.goal); });
     this.campaignCamFocus.set(state.partyX, 1.5, state.partyZ);
@@ -933,9 +1587,125 @@ export class SolmarEngine {
     this.finishScene();
   }
 
+  // ---- Settlements on the map ----
+  private farTowns: THREE.InstancedMesh | null = null;
+  private farIndex: CampaignState['settlements'] = [];
+  private stockAt = -1;
+  private raiseFarTowns(state: CampaignState): void {
+    const body = new THREE.BoxGeometry(1, 1, 1);
+    body.translate(0, 0.5, 0);
+    const far = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ roughness: 0.95 }), state.settlements.length * 3);
+    far.frustumCulled = false;
+    this.farIndex = state.settlements;
+    this.farTowns = far;
+    this.modeRoot.add(far);
+  }
+  /** Raises up to `most` miniatures near the camera, lowers those left behind, and redraws the far blocks. */
+  private stockTowns(most: number): void {
+    const s = this.campaignState;
+    const far = this.farTowns;
+    if (!s || !far) return;
+    const R = this.spec.tier === 'low' ? 62 : 86;
+    const { x: cx, z: cz } = this.campaignCamFocus;
+    const near = s.settlements.map((f) => ({ f, d: Math.hypot(f.x - cx, f.z - cz) })).filter((x) => x.d < R).sort((a, b) => a.d - b.d);
+    const keep = new Set(near.map((x) => x.f.id));
+    let changed = this.stockAt < 0;
+    this.campaignSettlementGroups.forEach((g, id) => {
+      if (keep.has(id)) return;
+      const f = this.farIndex.find((x) => x.id === id);
+      if (f && Math.hypot(f.x - cx, f.z - cz) < R + 14) return;
+      this.disposeTree(g);
+      this.modeRoot.remove(g);
+      this.campaignSettlementGroups.delete(id);
+      changed = true;
+    });
+    for (const { f } of near) {
+      const has = this.campaignSettlementGroups.get(f.id);
+      if (has && has.userData.owner === f.ownerKingdom) continue;
+      if (most-- <= 0) break;
+      if (has) { this.disposeTree(has); this.modeRoot.remove(has); }
+      const mini = buildSettlementMiniature(this.kit, f, s.kingdoms.find((k) => k.id === f.ownerKingdom)?.banner ?? s.hero.banner);
+      mini.position.set(f.x, Math.max(SEA_LEVEL + 0.15, getCampaignHeight(f.x, f.z)), f.z);
+      mini.userData = { settlementId: f.id, owner: f.ownerKingdom };
+      this.campaignSettlementGroups.set(f.id, mini);
+      this.modeRoot.add(mini);
+      this.lighting.adopt(mini);
+      changed = true;
+    }
+    if (!changed) return;
+    let n = 0;
+    const c = new THREE.Color();
+    s.settlements.forEach((f) => {
+      if (this.campaignSettlementGroups.has(f.id)) return;
+      const y = Math.max(SEA_LEVEL + 0.1, getCampaignHeight(f.x, f.z));
+      const town = f.type === 'village' ? 0 : f.type === 'castle' ? 1 : 2;
+      const block = (dx: number, dz: number, w: number, h: number, hex: number | string): void => { _m1.makeScale(w, h, w).setPosition(f.x + dx, y, f.z + dz); far.setMatrixAt(n, _m1); far.setColorAt(n++, c.set(hex)); };
+      const wall = f.biome === 'desert' ? 0xc9ab78 : 0x9a9284;
+      if (town) block(0, 0, town === 2 ? 6 : 4.4, 1.7, wall);
+      block(0, town ? -0.4 : 0, town ? 1.9 : 1.5, town ? 4.2 : 0.9, town ? wall : 0x8a6a4c);
+      block(1.5, 1.2, 1.1, town ? 2 : 0.7, f.biome === 'snow' ? 0x8a96a2 : 0xa85c42);
+    });
+    far.count = n;
+    far.instanceMatrix.needsUpdate = true;
+    if (far.instanceColor) far.instanceColor.needsUpdate = true;
+    this.stockAt = this.elapsed;
+    this.setLamps(this.sceneMood);
+  }
+
+  private pawnLook(state: CampaignState): SoldierOptions {
+    const find = (id: string): ItemDef | undefined => ITEMS[id] ?? state.customItems[id];
+    return { ...heroLook(state.hero, find, { colors: { cloth: state.hero.banner.primaryColor, trim: state.hero.banner.secondaryColor } }), scale: 1.55 };
+  }
+  private pawnKey = '';
+  private pawnSignature(s: CampaignState): string {
+    return JSON.stringify([s.hero.loadouts[s.hero.activeLoadout], s.hero.banner.primaryColor, s.hero.appearance]);
+  }
+
+  /** Sun and air follow the calendar: dawn, noon, dusk and night, thicker in rain or snow. */
+  private setMapSky(state: CampaignState, force = false): void {
+    const h = state.clock.hour;
+    const mood: TimeMood = !this.settings.autoTimeCycle ? this.settings.timeMood : h < 5 || h >= 21 ? 'night' : h < 7.5 ? 'dawn' : h < 16 ? 'daylight' : h < 19 ? 'golden' : 'sunset';
+    const fog = 0.65 * ({ clear: 1, rain: 1.9, storm: 2.6, snow: 2.1 } as const)[state.weather];
+    if (force || mood !== this.sceneMood || fog !== this.fogScale) this.setMood(mood, fog);
+  }
+
+  private emitMarkers(): void {
+    const s = this.campaignState;
+    if (!this.onMarkers || !s) return;
+    const out: ProjectedMarker[] = [];
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    const put = (m: Omit<ProjectedMarker, 'x' | 'y' | 'visible'>, x: number, y: number, z: number): void => {
+      _v1.set(x, y, z).project(this.camera);
+      if (_v1.z > 1 || Math.abs(_v1.x) > 1.05 || Math.abs(_v1.y) > 1.05) return;
+      out.push({ ...m, x: ((_v1.x + 1) / 2) * w, y: ((1 - _v1.y) / 2) * h, visible: true });
+    };
+    s.settlements.forEach((f) => {
+      const g = this.campaignSettlementGroups.get(f.id);
+      if (g) put({ id: f.id, kind: f.type, label: f.name, kingdom: f.ownerClanId === 'player' ? 'player' : f.ownerKingdom, siege: !!f.siege, raided: (f.raidedHours ?? 0) > 0, banditNearby: f.hasBanditHideoutNearby }, f.x, g.position.y + (f.type === 'village' ? 2.6 : 5.6), f.z);
+    });
+    this.campaignPartyMeshes.forEach((m, id) => {
+      const p = s.mapParties.find((x) => x.id === id);
+      if (p && m.root.visible) put({ id, kind: 'party', label: p.hideout ? `@lair.${p.factionId}` : p.factionId ? `@bandit.${p.factionId}` : p.kind === 'caravan' ? '@party.caravan' : lordLabel(s, p), count: p.size, kingdom: p.kingdom }, m.root.position.x, m.root.position.y + 4.2, m.root.position.z);
+    });
+    s.fieldBattles.forEach((b) => {
+      if (Math.hypot(b.x - s.partyX, b.z - s.partyZ) > sightRadius(s) + 10) return;
+      put({ id: b.id, kind: 'battle', count: b.a.concat(b.b).reduce((v, id) => v + (s.mapParties.find((p) => p.id === id)?.size ?? 0), 0) }, b.x, getCampaignHeight(b.x, b.z) + 6, b.z);
+    });
+    questTargets(s).forEach(({ x, z, q }) => put({ id: q.id, kind: 'quest', isEnemy: !q.ready }, x, Math.max(0, getCampaignHeight(x, z)) + 8.5, z));
+    this.onMarkers(out);
+  }
+
   public syncCampaignState(state: CampaignState): void {
     this.campaignState = state;
     if (this.mode !== 'campaign') return;
+    this.setMapSky(state);
+    const key = this.pawnSignature(state);
+    if (this.campaignPlayerPawn && key !== this.pawnKey) {
+      this.pawnKey = key;
+      this.campaignPlayerPawn.rig.outfit(this.pawnLook(state));
+      this.lighting.adopt(this.campaignPlayerPawn.rig.root);
+    }
 
     const py = state.partyOnShip ? SEA_LEVEL + 0.15 : Math.max(SEA_LEVEL + 0.2, getCampaignHeight(state.partyX, state.partyZ));
     if (this.campaignPlayerPawn) {
@@ -960,8 +1730,10 @@ export class SolmarEngine {
       }
     }
 
+    const sight = sightRadius(state);
     // Sync AI party pawns (lords, bandits, naval corsairs)
-    const activeIds = new Set(state.mapParties.map((p) => p.id));
+    const seen = (p: { x: number; z: number }, slack = 0): boolean => Math.hypot(p.x - state.partyX, p.z - state.partyZ) < sight + slack;
+    const activeIds = new Set(state.mapParties.filter((p) => seen(p, 12)).map((p) => p.id));
     for (const [id, party] of this.campaignPartyMeshes.entries()) {
       if (activeIds.has(id)) continue;
       if (party.actor) {
@@ -978,6 +1750,7 @@ export class SolmarEngine {
     state.mapParties.forEach((p) => {
       const y = p.isNaval ? SEA_LEVEL - 0.05 : Math.max(SEA_LEVEL + 0.2, getCampaignHeight(p.x, p.z));
       let party = this.campaignPartyMeshes.get(p.id);
+      if (!party && !seen(p)) return;
       if (!party) {
         if (p.isNaval) {
           const root = buildShipMesh(this.kit, 'ghurab', '#4A2424');
@@ -986,22 +1759,29 @@ export class SolmarEngine {
           this.modeRoot.add(root);
           this.lighting.adopt(root);
           party = { root, actor: null };
+        } else if (p.hideout) {
+          const root = buildHideout(this.kit, p.factionId === 'bnd_karavan');
+          root.position.set(p.x, y, p.z);
+          this.modeRoot.add(root);
+          this.lighting.adopt(root);
+          party = { root, actor: null };
         } else {
           const isLord = p.kind === 'lord';
           const k = state.kingdoms.find((kg) => kg.id === p.kingdom);
-          const actor = this.addActor({
-            culture: k?.culture || 'aurelia',
-            clothColor: isLord ? k?.banner.primaryColor : '#3A2D28',
-            helmetStyle: isLord ? 'spangen' : 'hood',
-            mounted: isLord,
-            armorTier: isLord ? 4 : 2,
-            scale: isLord ? 1.35 : 1.15,
-          }, p.x, y, p.z, 0);
+          const lord = isLord ? state.heroes.find((h) => h.id === p.heroId) : undefined;
+          const troop = TROOPS[p.troops[0]?.troopId ?? ''];
+          const actor = this.addActor(
+            lord
+              ? { ...npcLook(lord, k ? { cloth: k.banner.primaryColor, trim: k.banner.secondaryColor } : undefined), unarmed: false, weaponKind: 'sword_1h', mounted: true, breed: 'destrier', tack: 'barding', scale: 1.35 }
+              : { culture: k?.culture ?? troop?.culture ?? 'aurelia', clothColor: p.kind === 'caravan' ? k?.banner.primaryColor : '#3A2D28', helmetStyle: troop?.helmetStyle ?? 'hood', weaponKind: troop?.weaponKind, hasShield: troop?.hasShield, mounted: p.kind === 'caravan' || troop?.mounted, breed: p.kind === 'caravan' ? 'mule' : undefined, armorTier: Math.min(3, troop?.tier ?? 1), scale: 1.15 },
+            p.x, y, p.z, 0,
+          );
           party = { root: actor.rig.root, actor };
         }
         party.root.userData = { partyId: p.id };
         this.campaignPartyMeshes.set(p.id, party);
       }
+      party.root.visible = seen(p);
       if (party.actor) {
         (party.actor.goal ??= new THREE.Vector3()).set(p.x, y, p.z);
       } else {
@@ -1012,114 +1792,180 @@ export class SolmarEngine {
   }
 
   // ==================== 6. BATTLE / SIEGE / ARENA / NAVAL ====================
-  public startBattleScene(setup: ActiveBattleSetup, heroCulture: CultureId, heroBanner: BannerConfig): void {
+  public startBattleScene(start: BattleStart): void {
+    const { setup, hero, rules } = start;
     this.battleSetup = setup;
+    this.battleStart = start;
     this.beginScene('battle', true, 1);
+    this.input.setMode('battle');
     this.battleOutcome = 'ongoing';
     this.battleKillFeed = [];
     this.battleTelemetry = [];
     this.damagePopups = [];
     this.playerKills = 0;
-    this.captivesTaken = 0;
-    this.lootGold = 0;
-    this.xpEarned = 0;
+    this.hostDown = 0;
+    this.downed = { own: new Map(), enemy: new Map() };
+    this.blunted = 0;
+    this.deeds = {};
+    this.heroHp = hero.hp;
+    this.heroDown = false;
     this.slowMo = false;
+    const blow = Math.random() * Math.PI * 2;
+    const gale = (0.3 + Math.random() * 1.1) * this.settings.windStrength * (setup.type === 'arena' ? 0.1 : 1);
+    this.windX = Math.sin(blow) * gale;
+    this.windZ = Math.cos(blow) * gale;
+    this.paused = false;
+    this.commanding = false;
+    this.timeScale = 1;
+    this.drag = null;
+    this.previewForm = null;
+    this.footprints = null;
+    this.camBlend = 1;
     this.hitstopTimer = 0;
     this.jumpTimer = 0;
+    this.battleTime = 0;
+    this.lastContact = 0;
+    this.phase = 'setup';
+    this.broken = { ally: false, enemy: false };
+    this.drawTime = 0;
+    this.riposteUntil = 0;
     this.lastAttackDir = null;
     this.navalBoarded = false;
     this.navalSailMode = 'half';
     this.navalShipSpeed = 0;
-    this.navalPlayerHp = 320;
+    this.navalPlayerMax = Math.round((start.ship?.hull ?? 420) * 0.75);
+    this.navalPlayerHp = Math.max(40, Math.round((this.navalPlayerMax * (start.ship?.hp ?? 100)) / 100));
     this.navalEnemyHp = 300;
-    this.siegeGateHp = 500;
+    this.navalVolley = 5;
+    const prep = start.prep;
+    const walls = setup.type === 'siege' && (setup.stage ?? 'walls') === 'walls';
+    const storming = setup.isSiegeAttacker !== false;
+    this.home = walls && !storming ? { ally: -1, enemy: 1 } : { ally: 1, enemy: -1 };
+    const face = (side: Side): number => (this.home[side] > 0 ? Math.PI : 0);
     this.siegeGateMaxHp = 500;
-    this.siegeRamZ = 34;
+    // Walls already battered in the bombardment give way sooner
+    this.siegeGateHp = walls ? Math.round(500 * Math.max(0.3, storming ? (prep?.wallHp ?? 100) / 100 : 1)) : 0;
+    this.innerHp = walls ? 340 : 0;
+    this.siegeRamZ = 25;
+    const pass = (x: number, half: number, climb: boolean, every = 0): Pass => ({ x, half, climb, every, ready: 0 });
+    this.passes = [[], []];
+    if (walls) {
+      const towers = storming ? Math.min(2, prep?.towers ?? 0) : 2;
+      this.passes[0] = [
+        pass(-LADDER_X, 1.2, true, 1.5), pass(LADDER_X, 1.2, true, 1.5), ...Array.from({ length: towers }, (_, i) => pass(i ? -TOWER_X : TOWER_X, 1.6, true, 0.35)),
+        ...((prep?.wallHp ?? 100) < 45 ? [pass(-BREACH_X, 3, false)] : []), ...((prep?.wallHp ?? 100) < 15 ? [pass(BREACH_X, 3, false)] : []),
+      ];
+    }
+    this.ramSwung = false;
     this.selectedSquad = 'all';
-    this.currentOrder = setup.type === 'siege' ? 'advance' : 'charge';
-    this.currentFormation = 'line';
+    this.picked.clear();
+    this.delegated.clear();
+    this.lockId = null;
+    this.sheathed = false;
+    this.showNames = this.settings.showSquadBanners;
+    this.fast = false;
+    this.loot = [];
+    this.pieces = [];
+    this.serving = null;
+    this.stonesReady = 0;
+    this.input.walking = false;
+    this.input.touchCrouch = false;
+    this.fireHeld = false;
     this.battleCamMode = '3p';
-    this.battleCamYaw = Math.PI;
-    this.battleCamPitch = 0.22;
+    this.battleCamYaw = face('ally');
+    this.battleCamPitch = 0.16;
 
-    this.setMood(setup.type === 'arena' ? 'golden' : this.settings.timeMood, setup.type === 'naval' ? 0.55 : 0.9);
-    audio.setAmbientMode('battle');
+    this.setMood(setup.type === 'arena' && !setup.ground ? 'golden' : start.mood ?? this.settings.timeMood, (setup.type === 'naval' ? 0.55 : 0.9) * (start.fog ?? 1));
     audio.playHorn();
 
-    // Build terrain / arena / siege / naval environment
     if (setup.type === 'naval') {
-      this.buildNavalEnvironment(setup, heroBanner.primaryColor);
+      this.buildNavalEnvironment(setup, hero.banner.primaryColor);
+    } else if (setup.stage === 'keep') {
+      this.buildHallEnvironment(start.enemyColor ?? '#4A2622');
     } else if (setup.type === 'arena') {
-      this.buildArenaEnvironment();
+      if (setup.ground) this.buildScuffleGround(setup, hero.banner);
+      else this.buildArenaEnvironment();
     } else {
-      this.buildFieldTerrain(setup.biome, setup.type === 'siege');
-      if (setup.type === 'siege') this.buildSiegeEnvironment(setup.biome);
-      else {
+      this.buildFieldTerrain(setup.biome, walls);
+      if (walls) {
+        this.buildSiegeEnvironment(setup.biome, start.enemyColor);
+        if (this.siegeRamMesh) this.siegeRamMesh.visible = !storming || !!prep?.ramBuilt;
+        this.placeEngines(storming, prep);
+      } else {
         const y = (x: number, z: number): number => getBattleTerrainHeight(x, z, setup.biome);
         this.addLanternPosts([[-7, 24], [8, 17], [-9, -8], [9, -20]], y);
-        const standard = buildStandard(this.kit, heroBanner, 5.4, 1.7);
+        const standard = buildStandard(this.kit, hero.banner, 5.4, 1.7);
         standard.position.set(-4.5, y(-4.5, 33) - 0.1, 33);
         this.modeRoot.add(standard);
       }
     }
-    this.particles.setSoil(setup.type === 'naval' ? 0xcfdcdc : setup.type === 'arena' ? 0xcbb17d : lookOf(setup.biome).soil);
+    this.particles.setSoil(setup.type === 'naval' ? 0xcfdcdc : setup.type === 'arena' && !setup.ground ? 0xcbb17d : lookOf(setup.biome).soil);
     this.addMotes(setup.type === 'naval' ? 140 : 420, 34);
     this.buildArrows();
 
-    // Build unit queues for reinforcement waves respecting Quality cap
-    this.allyQueue = [];
-    setup.playerTroops.forEach((stack) => {
-      const td = TROOPS[stack.troopId] || TROOPS.aurelia_t2_inf;
-      const cnt = Math.max(0, stack.count - stack.wounded);
-      for (let i = 0; i < cnt; i++) this.allyQueue.push(td);
-    });
-    this.enemyQueue = [];
-    setup.enemyTroops.forEach((stack) => {
-      const td = TROOPS[stack.troopId] || TROOPS.bandit_looter;
-      const cnt = Math.max(0, stack.count - stack.wounded);
-      for (let i = 0; i < cnt; i++) this.enemyQueue.push(td);
-    });
+    const small = setup.type === 'naval' || setup.type === 'arena' || setup.stage === 'keep';
+    const wanted = this.settings.battleSize || defaultBattleSize(isMobileViewport());
+    const size = Math.max(2, setup.type === 'naval' ? 36 : setup.stage === 'keep' ? 60 : wanted);
+    const hosts = hostsOf(setup);
+    const captains = (start.captains ?? []).slice(0, Math.max(0, size - 2));
+    this.waves = new WaveEngine(muster(hosts.ally), muster(hosts.enemy), size, this.settings.waveRule, this.settings.spawnPriority, 1 + captains.length);
+    const { ally, enemy } = this.waves.sides;
+    this.startCount = { ally: ally.total + 1 + captains.length, enemy: enemy.total };
+    this.half = small ? 65 : fieldHalf(Math.min(size, ally.total + enemy.total));
+    this.grids = { ally: new SpatialGrid(this.half + 6, 4), enemy: new SpatialGrid(this.half + 6, 4) };
+    this.seats = { ally: {}, enemy: {} };
+    this.power.at = -1;
+    this.wave = null;
+    this.heart = { ally: 0, enemy: 0 };
+    this.losses = new Map();
+    this.divisions = new Map();
+    this.captains = {};
+    this.deploying = false;
+    this.crowd = new CrowdRenderer(this.modeRoot, this.surfaces, this.lighting.castsShadows, SILHOUETTE_AT, (o) => this.lighting.adopt(o));
 
-    // Spawn player commander unit
-    const playerDef: TroopDef = {
-      id: 'hero',
-      name: 'Commander',
-      culture: heroCulture,
-      tier: 5,
-      branch: 'noble',
-      role: setup.type === 'arena' ? 'infantry' : 'cavalry',
-      isMariner: setup.type === 'naval',
-      requiresHorse: false,
-      hp: 150,
-      armor: 52,
-      weaponName: 'Solmar Spathion',
-      weaponKind: 'sword_1h',
-      damage: 46,
-      damageType: 'cut',
-      hasShield: true,
-      shieldHp: 160,
-      mounted: setup.type === 'field',
-      speed: setup.type === 'field' ? 8.8 : 5.6,
-      wage: 0,
-      upgradeCost: 0,
-      upgradeTo: [],
-      helmetStyle: 'winged',
+    const gap = walls ? 24 : Math.max(24, this.half * 0.4);
+    const startZ = setup.type === 'naval' ? 14 : setup.type === 'arena' ? 14 : setup.stage === 'keep' ? 15 : this.home.ally * (walls && !storming ? 19 : gap);
+    const foeZ = setup.type === 'naval' ? -19 : setup.type === 'arena' ? -12 : setup.stage === 'keep' ? -12 : this.home.enemy * (walls ? (storming ? 19 : 34) : gap);
+    const squad = (x: number, z: number, yaw: number, order: OrderType, width?: number): SquadState => ({ order, formation: 'line', x, z, yaw, holdFire: false, width });
+    const open: OrderType = small || !ally.total ? 'charge' : 'stop';
+    // Bowmen of the garrison line the wall-walk
+    const wing = Math.max(20, Math.min(this.half - 14, 12 + size * 0.04));
+    const line = (side: Side, z: number, order: OrderType): Record<Squad, SquadState> => {
+      const h = this.home[side];
+      const yaw = face(side);
+      const manned = walls && (side === 'ally') !== storming;
+      return {
+        infantry: squad(0, z, yaw, order, manned ? 22 : undefined), skirmishers: squad(0, manned ? z : z - h * 6, yaw, order, manned ? 22 : undefined), archers: squad(0, manned ? WALL_Z - 0.3 : z + h * 9, yaw, order, manned ? 60 : undefined),
+        cavalry: squad(manned ? 8 : -h * wing, z + h * 2, yaw, order), horse_archers: squad(manned ? -8 : h * wing, z + h * 2, yaw, order),
+        guard: squad(0, z + h * 13, yaw, order), left: squad(-h * wing * 0.6, z + h * 1, yaw, order), right: squad(h * wing * 0.6, z + h * 1, yaw, order),
+      };
     };
-    const pSpawnZ = setup.type === 'naval' ? 14 : setup.type === 'arena' ? 16 : setup.type === 'siege' ? 38 : 28;
-    const pUnit = this.spawnBattleUnit(playerDef, 'ally', true, 0, pSpawnZ, heroBanner.primaryColor);
-    this.playerUnitId = pUnit.id;
+    this.squads = { ally: line('ally', startZ, open), enemy: line('enemy', foeZ, 'stop') };
 
-    // Initial wave spawns up to quality cap
-    this.allyCloth = heroBanner.primaryColor;
-    this.enemyCloth = '#4A2622';
-    const halfCap = Math.max(8, Math.floor((this.spec.maxActiveUnits - 2) / 2));
-    this.spawnWave('ally', halfCap);
-    this.spawnWave('enemy', halfCap);
-    const behind = pUnit.troopDef.mounted ? 7.6 : 5.8;
-    this.camera.position.set(pUnit.x, pUnit.y + 4, pUnit.z + behind);
+    this.allyCloth = hero.banner.primaryColor;
+    this.enemyCloth = start.enemyColor ?? '#4A2622';
+    const mounted = setup.type === 'field';
+    const profile = seaLegs(heroProfile(hero, start.find, start.perk, mounted), start.sea ?? 1);
+    const pz = setup.type === 'naval' ? 14 : setup.type === 'arena' ? 12 : setup.stage === 'keep' ? 17 : walls ? (storming ? 36 : WALL_Z - 0.3) : this.home.ally * (gap + 3);
+    const first = profile.weapons.findIndex((w) => !w.ranged);
+    const player = this.spawnUnit({
+      name: hero.name, side: 'ally', isPlayer: true, isHero: true, def: null, own: true, host: 'player', profile, x: walls && !storming ? 14 : 0, z: pz, weapon: Math.max(0, first),
+      look: { ...heroLook(hero, start.find, { onFoot: !mounted, colors: { cloth: hero.banner.primaryColor, trim: hero.banner.secondaryColor } }), scale: 1 },
+    });
+    this.playerUnitId = player.id;
+    this.atop = walls && !storming;
+
+    this.raise(player);
+    captains.forEach((c, i) => this.spawnCaptain(c, (i % 2 ? -1 : 1) * (2 + Math.floor(i / 2) * 1.6), (this.atop ? -20 : pz) + this.home.ally * 0.5));
+    this.spawnWave('ally', this.waves.open('ally'));
+    this.spawnWave('enemy', this.waves.open('enemy'));
+    this.deploying = !!start.deploy && !small && ally.total >= 4;
+    if (this.deploying) this.commanding = true;
+    this.rankTimer = 0;
+    this.camera.position.set(player.x, player.y + 4, player.z + this.home.ally * (mounted ? 7.6 : 5.8));
 
     this.finishScene();
-    this.pushTelemetry(`Battle engaged: ${setup.title}. Orders ready (F1–F3).`, 'gold');
+    this.pushTelemetry(setup.title.k, setup.title.p, 'gold');
     this.emitBattleSnapshot();
   }
 
@@ -1140,7 +1986,7 @@ export class SolmarEngine {
     ground.receiveShadow = true;
     this.modeRoot.add(ground);
     this.setGrass({
-      half: 90,
+      half: Math.max(90, this.half + 20),
       height,
       density: (x, z) => {
         if (siege && z < -9 && Math.abs(x) < 38) return 0;
@@ -1160,15 +2006,63 @@ export class SolmarEngine {
     this.foliage.addRocks(this.modeRoot, place(54, look.rocks, 0.5, 2.2, 90), look.rock);
   }
 
-  private buildSiegeEnvironment(biome: BiomeType): void {
-    const defender: BannerConfig = { pattern: 'halved', primaryColor: '#4A2622', secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' };
-    const castle = buildSiegeCastle(this.kit, defender, biome === 'desert');
+  private buildSiegeEnvironment(biome: BiomeType, colour = '#4A2622'): void {
+    const defender: BannerConfig = { pattern: 'halved', primaryColor: colour, secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' };
+    const outer = this.passes[0];
+    const castle = buildSiegeCastle(this.kit, defender, biome === 'desert', { towers: outer.filter((p) => p.climb && Math.abs(p.x) === TOWER_X).map((p) => p.x), breaches: outer.filter((p) => !p.climb).map((p) => p.x), innerZ: INNER_Z });
+    this.innerGate = castle.innerGate;
     castle.ram.position.set(0, this.sampleBattleY(0, this.siegeRamZ), this.siegeRamZ);
     this.siegeGateMesh = castle.gate;
     this.siegeRamMesh = castle.ram;
     this.siegeRamLog = castle.log;
     this.modeRoot.add(castle.root);
     this.addFlames([...castle.torches, new THREE.Vector3(-9, 2.4, 22), new THREE.Vector3(9, 2.4, 22)], 20);
+  }
+
+  /** The garrison's last stand: indoors, by torchlight. */
+  private buildHallEnvironment(colour: string): void {
+    const hall = buildGreatHall(this.kit, { pattern: 'halved', primaryColor: colour, secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' }, HALL);
+    this.modeRoot.add(hall.root);
+    this.lighting.useInterior(0x140e0a, 0.02, 0.5);
+    this.lighting.hemi.intensity = 1.1;
+    this.addFlames(hall.torches, 16);
+  }
+
+  /** A lane between houses, a castle yard, or an outlaw camp behind its palisade. */
+  private buildScuffleGround(setup: ActiveBattleSetup, banner: BannerConfig): void {
+    const lair = setup.ground === 'lair';
+    const look = lookOf(setup.biome);
+    const { x: hx, z: hz } = SCUFFLE;
+    const floor = new THREE.Mesh(
+      buildTerrainGeometry(60, 40, 1.4, (x, z) => (lair ? Math.max(0, Math.hypot(x, z) - 24) * 0.16 : 0), (x, z, _y, out) => {
+        out[0] = setup.biome === 'desert' ? 1 : 0;
+        out[1] = setup.biome === 'snow' ? 0.7 : 0;
+        out[2] = 0;
+        out[3] = lair ? 1 - smoothstep(9, 20, Math.hypot(x, z)) * 0.8 : 1;
+      }),
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.3, grassTint: look.tint })
+    );
+    floor.receiveShadow = true;
+    this.modeRoot.add(floor);
+    if (!lair) {
+      const set = buildStreet(this.kit, ringPlan(), { culture: setup.enemyTroops[0] ? TROOPS[setup.enemyTroops[0].troopId].culture : 'aurelia', biome: setup.biome, banner, seed: 71, port: false, rank: setup.ground === 'yard' ? 'castle' : 'town' });
+      bakeOcclusion(set.root);
+      this.modeRoot.add(set.root);
+      this.addFlames(set.torches, 12);
+      return;
+    }
+    const camp = new THREE.Group();
+    const { oak, darkOak, stone } = this.kit.mats;
+    for (let i = 0; i < 92; i++) {
+      const a = (i / 92) * Math.PI * 2;
+      const h = 2.7 + ((i * 7) % 5) * 0.13;
+      put(camp, cyl(0.08, 0.24, h, 7), i % 3 ? oak : darkOak, Math.sin(a) * (hx + 4), h / 2, Math.cos(a) * (hz + 4), Math.cos(a) * -0.06, 0, Math.sin(a) * 0.06);
+    }
+    [[-10.5, -11, 0.7], [10.5, -10, -0.8], [-11.5, 5, 1.5], [11.5, 6, -1.6]].forEach(([x, z, yaw]) => { const t = put(camp, gable(3, 2.1, 3.8), this.kit.roof(0x7a6244), x, 0, z); t.rotation.y = yaw; });
+    [-8, 8].forEach((x) => { for (let i = 0; i < 9; i++) put(camp, box(0.35, 0.24, 0.3), stone, x + Math.sin(i * 0.7) * 0.75, 0.1, -13.5 + Math.cos(i * 0.7) * 0.75, 0, i * 0.7); });
+    this.modeRoot.add(camp);
+    this.addFlames([new THREE.Vector3(-8, 0.4, -13.5), new THREE.Vector3(8, 0.4, -13.5)], 14);
+    this.addPines(scatter({ half: 55, count: Math.round((look.pines + 30) * this.spec.treeCount), seed: 88, clump: 0.03, minScale: 0.8, maxScale: 1.5 }, (x, z) => (Math.hypot(x, z) > 27 ? (Math.hypot(x, z) - 24) * 0.16 - 0.1 : null)), { snow: setup.biome === 'snow' });
   }
 
   private buildArenaEnvironment(): void {
@@ -1184,6 +2078,7 @@ export class SolmarEngine {
     sand.receiveShadow = true;
     this.modeRoot.add(sand);
     const arena = buildArenaStands(this.kit);
+    bakeOcclusion(arena.root);
     this.modeRoot.add(arena.root);
     this.foliage.addCrowd(this.modeRoot, arena.crowd);
     this.addFlames(arena.torches, 22);
@@ -1210,133 +2105,467 @@ export class SolmarEngine {
     this.foliage.addRocks(this.modeRoot, stacks, 0x7d7a70);
   }
 
-  private spawnWave(side: 'ally' | 'enemy', count: number): void {
-    const queue = side === 'ally' ? this.allyQueue : this.enemyQueue;
-    const toSpawn = Math.min(count, queue.length);
-    const isSiege = this.battleSetup?.type === 'siege';
-    const isNaval = this.battleSetup?.type === 'naval';
+  private lookFor(def: TroopDef, side: Side): SoldierOptions {
+    return {
+      culture: def.culture, clothColor: side === 'ally' ? this.allyCloth : this.enemyCloth, helmetStyle: def.helmetStyle, weaponKind: def.weaponKind, hasShield: def.hasShield,
+      mounted: def.mounted && this.battleSetup?.type === 'field', armorTier: Math.min(6, Math.max(1, def.tier)), scale: 0.97 + Math.random() * 0.06,
+    };
+  }
+  private divisionOf(def: TroopDef, side: Side): Squad { return (side === 'ally' && this.divisions.get(def.id)) || squadOf(def); }
 
-    for (let i = 0; i < toSpawn; i++) {
-      const def = queue.shift()!;
-      const col = (i % 8) - 3.5;
-      const row = Math.floor(i / 8);
-      const sx = col * (isNaval ? 0.9 : 2.1) + (Math.random() - 0.5) * 0.4;
-      const sz =
-        isNaval
-          ? side === 'ally' ? 14 + row * 1.1 : -18 - row * 1.1
-          : isSiege
-          ? side === 'ally' ? 28 + row * 2.2 : -18 - row * 2.2
-          : side === 'ally' ? 24 + row * 2.5 : -24 - row * 2.5;
-      this.spawnBattleUnit(def, side, false, sx, sz, side === 'ally' ? this.allyCloth : this.enemyCloth);
+  /** Puts men on the field: in their lines at the start, later in fresh ranks at the edge by the road they came. */
+  private spawnWave(side: Side, wave: ReserveMan[]): void {
+    const late = this.battleTime > 1;
+    const type = this.battleSetup?.type;
+    if (type === 'naval' || !late) {
+      const seat: Partial<Record<Squad, number>> = {};
+      const total: Partial<Record<Squad, number>> = {};
+      wave.forEach((r) => { const q = this.divisionOf(r.def, side); total[q] = (total[q] ?? 0) + 1; });
+      wave.forEach((r, i) => {
+        const squad = this.divisionOf(r.def, side);
+        const at = this.squads[side][squad];
+        const k = (seat[squad] = (seat[squad] ?? -1) + 1);
+        const p = type === 'naval'
+          ? { x: ((i % 3) - 1) * 0.9, z: side === 'ally' ? 14 + (Math.floor(i / 3) % 9) * 0.9 - 3 : -18 - (Math.floor(i / 3) % 9) * 0.9 + 3 }
+          : slotAt(at, slotOffset('line', k, total[squad]!, r.def.mounted, at.width));
+        this.spawnTroop(r, side, p.x, p.z);
+      });
+      return;
     }
+    // Each lord's men arrive together, along the bearing he marched from
+    const groups = new Map<number, ReserveMan[]>();
+    wave.forEach((r) => { const k = r.yaw ?? 0; groups.set(k, [...(groups.get(k) ?? []), r]); });
+    const inside = this.walls && (this.home[side] < 0);
+    const foes = this.battleUnits.filter((u) => u.alive && u.side !== side);
+    const me = this.playerUnit();
+    groups.forEach((men, bearing) => {
+      const home = (this.home[side] > 0 ? 0 : Math.PI) + THREE.MathUtils.clamp(bearing, -1.1, 1.1);
+      const at = inside ? { x: (this.waves.phase % 2 ? -1 : 1) * 3, z: INNER_Z - 9, yaw: 0 } : this.battleSetup?.stage === 'keep' ? { x: 0, z: this.home[side] * 19, yaw: this.home[side] > 0 ? Math.PI : 0 } : arrivalPoint(home, foes, this.half - 5, me?.alive ? me : null);
+      men.sort((a, b) => Number(b.def.hasShield) - Number(a.def.hasShield) || Number(a.def.mounted) - Number(b.def.mounted));
+      const front = inside ? 12 : Math.max(10, Math.min(34, Math.sqrt(men.length) * 2.6));
+      const on = this.battleSetup?.stage === 'keep' ? 4 : inside ? 6 : 16;
+      men.forEach((r, i) => {
+        const o = slotOffset('shield_wall', i, men.length, r.def.mounted && type === 'field', front);
+        const p = slotAt(at, o);
+        const u = this.spawnTroop(r, side, THREE.MathUtils.clamp(p.x, -this.half + 1, this.half - 1), THREE.MathUtils.clamp(p.z, -this.half + 1, this.half - 1));
+        const to = slotAt(at, { side: o.side, ahead: o.ahead + on });
+        u.yaw = u.lastYaw = at.yaw;
+        u.rally = { x: to.x, z: to.z, until: this.battleTime + 9 };
+      });
+    });
+  }
+  private spawnTroop(r: ReserveMan, side: Side, x: number, z: number): BattleUnit {
+    return this.spawnUnit({ name: `@troop.${r.def.id}`, side, isPlayer: false, isHero: false, def: r.def, own: r.own, host: r.host, profile: this.profileFor(r, side), x, z, weapon: 0, look: this.lookFor(r.def, side) });
+  }
+  /** Companions ride with the party and fight under their own names. */
+  private spawnCaptain(c: Captain, x: number, z: number): void {
+    const def = TROOPS[`${c.culture}_t5_shield`] ?? TROOPS[`${c.culture}_t4_shield`] ?? Object.values(TROOPS).find((d) => d.culture === c.culture && d.tier >= 4)!;
+    const u = this.spawnUnit({ name: c.name, side: 'ally', isPlayer: false, isHero: false, def, own: true, host: 'companion', profile: troopProfile(def), x, z, weapon: 0, look: this.lookFor(def, 'ally') });
+    u.captain = c.id;
   }
 
-  private spawnBattleUnit(
-    def: TroopDef,
-    side: 'ally' | 'enemy',
-    isPlayer: boolean,
-    x: number,
-    z: number,
-    clothColor: string
-  ): BattleUnit {
-    const squad: Exclude<SquadGroup, 'all'> =
-      def.role === 'archer' ? 'archers' :
-      def.role === 'cavalry' ? 'cavalry' :
-      def.role === 'horse_archer' ? 'horse_archers' :
-      'infantry';
+  private profileFor(r: Pick<ReserveMan, 'def' | 'own'>, side: Side): FighterProfile {
+    const base = troopProfile(r.def);
+    if (side !== 'ally' || !r.own || !this.battleStart) return base;
+    // The hero's perks teach the hero's own men; a captain adds what they know to the division they lead
+    const p = seaLegs(drillTroop(base, r.def.id, this.battleStart.perk, this.battleStart.ship), this.battleStart.sea ?? 1);
+    const c = this.battleStart.captains?.find((x) => x.id === this.captains[this.divisionOf(r.def, side)]);
+    return c ? captainDrill(p, c.skill, this.divisionOf(r.def, side)) : p;
+  }
 
+  private spawnUnit(o: { name: string; side: Side; isPlayer: boolean; isHero: boolean; def: TroopDef | null; own: boolean; host: string; profile: FighterProfile; look: SoldierOptions; x: number; z: number; weapon: number }): BattleUnit {
     const id = this.nextEventId++;
-    const rig = this.rigs.createSoldier({
-      culture: def.culture,
-      clothColor,
-      helmetStyle: def.helmetStyle,
-      weaponKind: def.weaponKind,
-      hasShield: def.hasShield,
-      mounted: def.mounted && this.battleSetup?.type !== 'naval',
-      armorTier: Math.min(5, Math.max(1, def.tier)),
-      scale: isPlayer ? 1.03 : 0.97 + Math.random() * 0.06,
-      skinToneIdx: isPlayer ? 1 : id % 3,
-    });
-    const y = this.sampleBattleY(x, z);
-    const yaw = side === 'ally' ? Math.PI : 0;
-    rig.root.position.set(x, y, z);
-    rig.root.rotation.y = yaw;
-    this.modeRoot.add(rig.root);
-
-    const shots = def.weaponKind === 'bow' || def.weaponKind === 'crossbow' ? 18 : def.weaponKind === 'javelin' ? 5 : 0;
+    const look = { skinToneIdx: id % 3, ...o.look };
+    const y = this.sampleBattleY(o.x, o.z);
+    const yaw = this.home[o.side] > 0 ? Math.PI : 0;
+    const p = o.profile;
+    const mounted = !!look.mounted;
     const unit: BattleUnit = {
-      id,
-      name: isPlayer ? 'You' : def.name,
-      side,
-      isPlayer,
-      troopDef: def,
-      squad,
-      rig,
-      motion: { ...AT_REST },
-      x,
-      y,
-      z,
-      vx: 0,
-      vz: 0,
-      yaw,
-      lastYaw: yaw,
-      hp: def.hp,
-      maxHp: def.hp,
-      mountHp: def.mounted ? 110 : 0,
-      mountMaxHp: def.mounted ? 110 : 0,
-      shieldHp: def.shieldHp,
-      shieldMaxHp: def.shieldHp,
-      ammo: shots,
-      maxAmmo: shots,
-      alive: true,
-      stunTimer: 0,
-      attackCooldown: 0,
-      pending: null,
-      guardTimer: 0,
-      pushX: 0,
-      pushZ: 0,
-      gaitPhase: 0,
-      fallTimer: 0,
-      order: side === 'ally' ? this.currentOrder : 'charge',
-      targetX: x,
-      targetZ: z,
-      targetUnitId: null,
+      id, name: o.name, side: o.side, isPlayer: o.isPlayer, isHero: o.isHero, own: o.own, host: o.host, act: null, lift: 0, seat: -1, rally: null, def: o.def, profile: p, look, squad: o.def ? this.divisionOf(o.def, o.side) : 'infantry', rig: null,
+      man: { def: (o.def ?? TROOPS[`${look.culture}_t3_shield`] ?? Object.values(TROOPS)[0]), mounted, seed: id, x: o.x, y, z: o.z, yaw, pitch: 0, scale: look.scale ?? 1, loco: 'Idle', phase: Math.random(), act: null, at: 0, weight: 0 }, motion: { ...AT_REST },
+      x: o.x, y, z: o.z, vx: 0, vz: 0, yaw, lastYaw: yaw, hp: p.hp, maxHp: o.isHero ? this.battleStart?.hero.maxHp ?? 100 : p.hp, mounted, mountHp: mounted ? p.mountHp : 0, mountMaxHp: p.mountHp, shieldHp: p.shieldHp, shieldMaxHp: p.shieldHp,
+      weapon: o.weapon, ammo: p.weapons.map((w) => w.ammo), alive: true, fled: false, fleeing: false, stunTimer: 0, attackCooldown: 0.4 + Math.random() * 0.9, pending: null, guardTimer: 0, guard: null, guardAt: 0, telegraph: null,
+      pushX: 0, pushZ: 0, gaitPhase: 0, fallTimer: 0, target: null, thinkAt: 0, pass: null, chargeAt: 0, sweep: null, rear: 0, power: o.def ? calculateUnitPower(o.def) : profilePower(p), crowd: 0, slotX: o.x, slotZ: o.z, slotYaw: yaw,
     };
     this.battleUnits.push(unit);
     return unit;
   }
 
+  // ---- Levels of detail: a few full rigs close by, instanced ranks for everyone else ----
+  private raise(u: BattleUnit): void {
+    if (u.rig) return;
+    u.rig = this.rigs.createSoldier(u.look);
+    u.rig.root.position.set(u.x, u.y, u.z);
+    u.rig.root.rotation.y = u.yaw;
+    this.modeRoot.add(u.rig.root);
+    this.lighting.adopt(u.rig.root);
+  }
+  /** Hands full rigs to the men nearest the lens, a few per frame so the change never costs a hitch. */
+  private pickRigs(dt: number): void {
+    this.rankTimer -= dt;
+    const cam = this.camera.position;
+    const cap = this.spec.maxActiveUnits;
+    const first = this.frameNo < 2;
+    if (this.rankTimer > 0 && !first) return;
+    this.rankTimer = 0.12;
+    const near: { u: BattleUnit; d: number }[] = [];
+    this.battleUnits.forEach((u) => {
+      if (!u.alive || u.isPlayer) return;
+      const d = Math.hypot(u.x - cam.x, u.z - cam.z, u.y - cam.y);
+      if (d < RIG_RANGE + 6) near.push({ u, d: d - (u.rig ? 3 : 0) });
+      else if (u.rig) { u.rig.dispose(); u.rig = null; }
+    });
+    near.sort((a, b) => a.d - b.d);
+    let budget = first ? cap : 5;
+    near.forEach(({ u, d }, i) => {
+      if (i < cap && d < RIG_RANGE) { if (!u.rig && budget > 0) { budget--; this.raise(u); } }
+      else if (u.rig) { u.rig.dispose(); u.rig = null; }
+    });
+  }
+  /** Starts an action on whichever body the man wears and returns the delay to its active moment. */
+  private perform(u: BattleUnit, name: Extract<CrowdAct, `Attack${string}` | 'Shoot' | 'Throw'> | 'ShieldBash', length: number, dir: AttackDir = 'up'): number {
+    u.act = { name: name === 'ShieldBash' ? 'ShieldBlock' : name, t: 0, len: length };
+    if (u.rig) { if (name === 'Shoot') u.rig.shoot(length); else if (name === 'ShieldBash') u.rig.bash(length); else u.rig.strike(dir, length, name === 'Throw'); }
+    return ACTION_TIMING[name].hit * length;
+  }
+  private strikeWith(u: BattleUnit, dir: AttackDir, length: number, throwing = false): number { return this.perform(u, throwing ? 'Throw' : (ATTACK_CLIP[dir] as 'AttackUp'), length, dir); }
+  private get walls(): boolean { return this.battleSetup?.type === 'siege' && (this.battleSetup.stage ?? 'walls') === 'walls'; }
+  private get stormer(): Side { return this.home.ally > 0 ? 'ally' : 'enemy'; }
+
   private sampleBattleY(x: number, z: number): number {
     if (!this.battleSetup) return 0;
     if (this.battleSetup.type === 'naval') return 1.35; // deck height
-    if (this.battleSetup.type === 'arena') return 0;
+    if (this.battleSetup.type === 'arena' || this.battleSetup.stage === 'keep') return 0;
     return getBattleTerrainHeight(x, z, this.battleSetup.biome);
   }
 
   // ==================== TACTICAL COMMANDS ====================
+  private commanded(): Squad[] {
+    return this.picked.size ? SQUADS.filter((q) => this.picked.has(q)) : SQUADS;
+  }
+
   public issueOrder(order: OrderType): void {
-    this.currentOrder = order;
-    audio.playHorn();
-    this.battleUnits.forEach((u) => {
-      if (u.side === 'ally' && !u.isPlayer && u.alive) {
-        if (this.selectedSquad === 'all' || u.squad === this.selectedSquad) {
-          u.order = order;
-        }
+    if (!this.battleRunning) return;
+    if (order === 'hold_fire' || order === 'fire_at_will') { this.setHoldFire(order === 'hold_fire'); return; }
+    const player = this.playerUnit();
+    this.commanded().forEach((q) => {
+      const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q);
+      const s = this.squads.ally[q];
+      this.delegated.delete(q);
+      if (order === 'mount' || order === 'dismount') {
+        men.forEach((u) => { if (order === 'dismount' ? u.mounted : !u.mounted && u.mountHp > 0) this.setMounted(u, order === 'mount'); });
+        return;
       }
+      if (order === 'face') { s.yaw = this.battleCamYaw; if (s.order === 'charge') s.order = 'stop'; return; }
+      if (men.length) {
+        s.x = men.reduce((v, u) => v + u.x, 0) / men.length;
+        s.z = men.reduce((v, u) => v + u.z, 0) / men.length;
+      }
+      s.yaw = this.battleCamYaw;
+      if (order === 'charge' || order === 'follow') s.width = undefined;
+      if (order === 'move' && player) {
+        // To the ground the commander is looking at
+        const lane = q === 'cavalry' ? 9 : q === 'horse_archers' ? -9 : 0;
+        const at = slotAt({ x: player.x, z: player.z, yaw: s.yaw }, { side: lane, ahead: q === 'archers' ? 12 : 18 });
+        s.x = THREE.MathUtils.clamp(at.x, -this.half + 5, this.half - 5);
+        s.z = THREE.MathUtils.clamp(at.z, -this.half + 5, this.half - 5);
+      }
+      s.order = order;
     });
-    this.pushTelemetry(`Order [${this.selectedSquad.toUpperCase()}]: ${order.replace('_', ' ')}`, 'gold');
+    audio.playHorn();
+    this.battleUnits.forEach((u) => { if (u.side === 'ally') u.pass = null; });
+    this.pushTelemetry('tel.order', { squad: `@squad.${this.selectedSquad}`, order: `@order.${order}` }, 'gold');
     this.emitBattleSnapshot();
   }
 
   public issueFormation(form: FormationType): void {
-    this.currentFormation = form;
+    if (!this.battleRunning) return;
+    this.commanded().forEach((q) => {
+      const s = this.squads.ally[q];
+      s.formation = form;
+      const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q);
+      if (s.order === 'charge' && men.length) {
+        // A formation is something men stand in: they draw up where they are
+        s.x = men.reduce((v, u) => v + u.x, 0) / men.length;
+        s.z = men.reduce((v, u) => v + u.z, 0) / men.length;
+        s.yaw = this.battleCamYaw;
+        s.order = 'stop';
+      }
+    });
     audio.playClick();
-    this.pushTelemetry(`Formation set: ${form.replace('_', ' ')}`, 'gold');
+    this.pushTelemetry('tel.form', { form: `@form.${form}` }, 'gold');
     this.emitBattleSnapshot();
   }
 
-  public selectSquad(squad: SquadGroup): void {
-    this.selectedSquad = squad;
+  public setHoldFire(on = !this.fireHeld): void {
+    this.fireHeld = on;
+    this.commanded().forEach((q) => { this.squads.ally[q].holdFire = on; });
+    audio.playClick();
+    this.pushTelemetry(on ? 'tel.hold' : 'tel.fire', undefined, 'gold');
+    this.emitBattleSnapshot();
+  }
+  /** The chosen divisions fight on their own captains' judgement until the next order. */
+  public delegate(): void {
+    if (!this.battleRunning) return;
+    const list = this.commanded();
+    const on = list.some((q) => !this.delegated.has(q));
+    list.forEach((q) => { if (on) this.delegated.add(q); else { this.delegated.delete(q); this.squads.ally[q].order = 'stop'; } });
+    this.commandTimer = 0;
+    audio.playHorn();
+    this.pushTelemetry(on ? 'tel.delegate' : 'tel.order', on ? { squad: `@squad.${this.selectedSquad}` } : { squad: `@squad.${this.selectedSquad}`, order: '@order.stop' }, 'gold');
+    this.emitBattleSnapshot();
+  }
+  /** Half the men of the chosen divisions march over to another one. */
+  public transfer(to: Squad): void {
+    if (!this.battleRunning) return;
+    let n = 0;
+    this.commanded().filter((q) => q !== to).forEach((q) => {
+      const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && !u.captain && u.squad === q);
+      men.forEach((u, i) => { if (i % 2 === 0) { u.squad = to; u.seat = -1; n++; } });
+    });
+    const s = this.squads.ally[to];
+    if (n && this.battleUnits.filter((u) => u.side === 'ally' && u.alive && u.squad === to).length === n) {
+      const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && u.squad === to);
+      Object.assign(s, { x: men.reduce((v, u) => v + u.x, 0) / n, z: men.reduce((v, u) => v + u.z, 0) / n, yaw: this.battleCamYaw, order: 'stop', width: undefined });
+    }
+    this.seats.ally = {};
+    audio.playClick();
+    this.pushTelemetry('tel.transfer', { n, squad: `@squad.${to}` }, 'gold');
+    this.emitBattleSnapshot();
+  }
+  public toggleNames(): void { this.showNames = !this.showNames; this.emitBattleSnapshot(); }
+  /** After the hero falls: watch at speed, or step into the next man's boots. */
+  public setFast(on: boolean): void { this.fast = on && this.heroDown; this.emitBattleSnapshot(); }
+  public swapSoldier(): void {
+    const now = this.playerUnit();
+    if (!this.battleRunning || !this.heroDown || !now) return;
+    const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.fleeing);
+    if (men.length < 2) return;
+    const next = men[(men.indexOf(now) + 1) % men.length];
+    now.isPlayer = false;
+    now.alt = null;
+    now.mode = undefined;
+    this.takeOver(next);
+  }
+
+  // ---- Grips, dropped arms and the locked eye ----
+  private grips(u: BattleUnit): GripMode[] {
+    const w = u.profile.weapons[u.weapon] ?? u.profile.weapons[0];
+    const it = w.itemId ? this.battleStart?.find(w.itemId) : undefined;
+    if (['javelin', 'throwing_axe', 'throwing_knife'].includes(w.kind)) return ['throw', 'melee'];
+    if (u.mounted && (it?.couchable ?? w.kind === 'lance')) return ['couch', 'thrust'];
+    if (it?.toggleableBastard) return ['1h', '2h'];
+    if (w.kind === 'spear' || w.kind === 'polearm_2h' || w.kind === 'lance') return (it?.braceable ?? w.kind !== 'lance') && !u.mounted ? ['thrust', 'swing', 'brace'] : ['thrust', 'swing'];
+    return ['swing'];
+  }
+  private gripOf(u: BattleUnit): GripMode { return u.mode ?? this.grips(u)[0]; }
+  private cycleGrip(u: BattleUnit): void {
+    const list = this.grips(u);
+    if (list.length < 2) return;
+    const mode = list[(list.indexOf(this.gripOf(u)) + 1) % list.length];
+    const w = u.profile.weapons[u.weapon];
+    u.mode = mode;
+    u.alt = mode === '2h' ? { ...w, twoHanded: true, raw: w.raw * 1.2, speed: w.speed * 0.95 }
+      : mode === 'melee' ? { ...w, ranged: false, raw: w.raw * 0.55, reach: w.kind === 'javelin' ? 2 : 1.4 }
+      : mode === 'swing' && list[0] !== 'swing' ? { ...w, raw: w.raw * 0.8, type: 'blunt', speed: w.speed * 1.05 } : null;
+    this.dress(u);
+    audio.playClick();
+    this.pushTelemetry('tel.mode', { mode: `@mode.${mode}` }, 'neutral');
+  }
+  private sheathe(u: BattleUnit, on = !this.sheathed): void {
+    this.sheathed = on;
+    u.attackCooldown = Math.max(u.attackCooldown, 0.35);
+    this.dress(u);
+  }
+  private dropWeapon(u: BattleUnit): void {
+    const w = u.profile.weapons[u.weapon];
+    if (u.profile.weapons.length < 2 || !w) return;
+    const name = this.weaponName(u, w);
+    this.layDown(u.x + Math.sin(u.yaw) * 0.9, u.z + Math.cos(u.yaw) * 0.9, w, u.ammo[u.weapon] ?? 0);
+    u.profile = { ...u.profile, weapons: u.profile.weapons.filter((_, i) => i !== u.weapon) };
+    u.ammo = u.ammo.filter((_, i) => i !== u.weapon);
+    u.weapon = 0;
+    u.alt = null;
+    u.mode = undefined;
+    this.dress(u);
+    this.pushTelemetry('tel.dropped', { name }, 'neutral');
+  }
+  private layDown(x: number, z: number, w: WeaponProfile, ammo: number): void {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, THREE.MathUtils.clamp(w.reach - 0.9, 0.4, 2.4)), this.kit.mats.steel);
+    mesh.position.set(x, this.sampleBattleY(x, z) + 0.05, z);
+    mesh.rotation.y = Math.random() * Math.PI;
+    this.modeRoot.add(mesh);
+    this.loot.push({ x, z, w, ammo, mesh });
+    if (this.loot.length > 24) { const old = this.loot.shift()!; this.modeRoot.remove(old.mesh); old.mesh.geometry.dispose(); }
+  }
+  /** What stands within arm's reach: a fallen weapon, an engine to serve, stones over the gate, or the horse. */
+  private useOf(u: BattleUnit): { what: Msg; run: () => void } | null {
+    if (this.serving) return { what: { k: 'use.leave' }, run: () => { this.serving = null; } };
+    const l = u.mounted ? undefined : this.loot.find((i) => Math.hypot(i.x - u.x, i.z - u.z) < 1.9);
+    if (l) return { what: { k: 'use.pick', p: { name: l.w.itemId ? this.weaponName(u, l.w) : `@wk.${l.w.kind}` } }, run: () => {
+      this.loot.splice(this.loot.indexOf(l), 1);
+      this.modeRoot.remove(l.mesh);
+      l.mesh.geometry.dispose();
+      u.profile = { ...u.profile, weapons: [...u.profile.weapons, l.w] };
+      u.ammo = [...u.ammo, l.ammo];
+      this.drawWeapon(u, u.profile.weapons.length - 1);
+    } };
+    const e = u.mounted ? undefined : this.pieces.find((i) => i.side === u.side && Math.hypot(i.x - u.x, i.z - u.z) < 3.4);
+    if (e) return { what: { k: 'use.serve', p: { name: `@siege.${e.kind}` } }, run: () => { this.serving = e; this.sheathed = false; u.vx = u.vz = 0; } };
+    if (this.walls && this.stormer !== u.side && this.siegeGateHp > 0 && Math.abs(u.x) < 5 && u.z < WALL_Z && u.z > WALL_Z - 6) return { what: { k: 'use.stones' }, run: () => this.dropStones() };
+    if (this.walls && this.stormer !== u.side && !u.mounted) {
+      if (this.onWalk(u)) return { what: { k: 'use.down' }, run: () => { this.atop = false; u.z = WALL_Z - 4.2; } };
+      if (u.z < WALL_Z && u.z > WALL_Z - 9 && Math.abs(u.x) < 30) return { what: { k: 'use.up' }, run: () => { this.atop = true; u.z = WALL_Z - 0.3; } };
+    }
+    if (u.mounted) return { what: { k: 'use.dismount' }, run: () => this.toggleMount(u) };
+    if (u.mountHp > 0 && this.battleSetup?.type === 'field') return { what: { k: 'use.mount' }, run: () => this.toggleMount(u) };
+    return null;
+  }
+  private useHere(u: BattleUnit): void {
+    const use = this.useOf(u);
+    if (use) use.run();
+    else this.toggleMount(u);
+  }
+  private toggleLock(u: BattleUnit): void {
+    if (this.lockId !== null) { this.lockId = null; return; }
+    let best: BattleUnit | null = null;
+    let low = Infinity;
+    this.grids.enemy.near(u.x, u.z, 26, (f) => {
+      if (!f.alive) return;
+      const d = Math.hypot(f.x - u.x, f.z - u.z);
+      const off = Math.abs(Math.atan2(Math.sin(Math.atan2(f.x - u.x, f.z - u.z) - this.battleCamYaw), Math.cos(Math.atan2(f.x - u.x, f.z - u.z) - this.battleCamYaw)));
+      const c = d + off * 14;
+      if (off < 1.2 && c < low) { low = c; best = f; }
+    });
+    if (!best) return;
+    this.lockId = (best as BattleUnit).id;
+    this.pushTelemetry('tel.lock', undefined, 'neutral');
+  }
+  /** The eye follows the chosen man until he falls or gets away. */
+  private trackLock(u: BattleUnit, dt: number): void {
+    if (this.lockId === null) return;
+    const f = this.battleUnits.find((i) => i.id === this.lockId);
+    const d = f ? Math.hypot(f.x - u.x, f.z - u.z) : Infinity;
+    if (!f?.alive || d > 34) { this.lockId = null; return; }
+    const want = Math.atan2(f.x - u.x, f.z - u.z);
+    this.battleCamYaw += Math.atan2(Math.sin(want - this.battleCamYaw), Math.cos(want - this.battleCamYaw)) * (1 - Math.exp(-dt * 9));
+    this.battleCamPitch = THREE.MathUtils.damp(this.battleCamPitch, 0.14, 4, dt);
+  }
+
+  // ---- War engines ----
+  private placeEngines(storming: boolean, prep: BattleStart['prep']): void {
+    const add = (side: Side, kind: SiegeEngineKind, x: number, y: number, z: number, yaw: number): void => {
+      const { root, arm } = buildWarEngine(this.kit, kind);
+      root.position.set(x, y, z);
+      root.rotation.y = yaw;
+      this.modeRoot.add(root);
+      this.pieces.push({ side, kind, x, y, z, ready: 4 + Math.random() * 6, mesh: root, arm });
+    };
+    const outside: Side = storming ? 'ally' : 'enemy';
+    const line: SiegeEngineKind[] = storming ? (prep?.engines ?? []).filter((e) => e.out && e.hp > 0).map((e) => e.kind) : ['onager', 'ballista'];
+    line.slice(0, 4).forEach((k, i) => { const x = [-15, 15, -24, 24][i]; add(outside, k, x, this.sampleBattleY(x, 33), 33, Math.PI); });
+    const guns = storming ? (prep?.guns ?? [100, 100]).filter((h) => h > 0).length : 2;
+    [-32, 32, -6.5].slice(0, guns).forEach((x) => add(storming ? 'enemy' : 'ally', 'ballista', x, 12.05, -14, 0));
+  }
+  private tickEngines(): void {
+    this.pieces.forEach((e) => {
+      const back = Math.max(0, Math.min(1, (e.ready - this.battleTime) / PIECE[e.kind]!.load));
+      e.arm.rotation.x = e.kind.endsWith('ballista') ? 0 : -1.15 + back * 0.95;
+      if (e === this.serving || this.battleTime < e.ready) return;
+      const spec = PIECE[e.kind]!;
+      const foes = this.grids[e.side === 'ally' ? 'enemy' : 'ally'];
+      const t = foes.best(e.x, e.z, 95, spec.near, (f) => Math.random() * 40 + (Math.hypot(f.x - e.x, f.z - e.z) < spec.near ? 999 : 0));
+      if (!t || Math.hypot(t.x - e.x, t.z - e.z) < spec.near) { e.ready = this.battleTime + 1.5; return; }
+      this.firePiece(e, new THREE.Vector3(t.x + (Math.random() - 0.5) * spec.scatter, t.y + 0.8, t.z + (Math.random() - 0.5) * spec.scatter));
+    });
+    // Whoever holds the gatehouse lets stones fall on the men at the ram
+    if (this.siegeGateHp > 0 && this.battleTime >= this.stonesReady && this.stormer !== 'enemy') this.dropStones();
+  }
+  private firePiece(e: Piece, at: THREE.Vector3): void {
+    if (this.battleTime < e.ready) return;
+    const spec = PIECE[e.kind]!;
+    e.ready = this.battleTime + spec.load;
+    this.launch({ owner: e === this.serving ? this.playerUnit() ?? null : null, side: e.side, x: e.x, y: e.y + spec.lift, z: e.z + (e.y > 6 ? 1.6 : -1.2), tx: at.x, ty: at.y, tz: at.z, speed: spec.speed, raw: spec.raw, type: spec.splash ? 'blunt' : 'pierce', kind: spec.splash ? 'stones' : 'crossbow', weapon: `@siege.${e.kind}`, headBonus: 0, shieldBonus: 4, splash: spec.splash || undefined });
+    if (e === this.serving) this.learn(this.playerUnit()!, 'engineering', 12);
+    audio.playGateThud();
+  }
+  private dropStones(): void {
+    if (this.battleTime < this.stonesReady) return;
+    this.stonesReady = this.battleTime + 7;
+    const foe: Side = this.stormer;
+    let near = 0;
+    this.grids[foe].near(0, WALL_Z + 3.5, 3.6, (t) => { if (t.alive) near++; });
+    if (!near) { this.stonesReady = this.battleTime + 1.5; return; }
+    this.shock({ owner: null, side: foe === 'ally' ? 'enemy' : 'ally', x: 0, y: 6, z: WALL_Z + 3.5, tx: 0, ty: 0, tz: 0, speed: 0, raw: 34, type: 'blunt', kind: 'stones', weapon: '@siege.stones', headBonus: 0, shieldBonus: 2, splash: 2.6 }, (Math.random() - 0.5) * 3, WALL_Z + 3.4);
+  }
+  /** A heavy stone lands: dust, and men thrown off their feet. */
+  private shock(s: Shot, x: number, z: number): void {
+    const r = s.splash ?? 2;
+    this.particles.puff(x, this.sampleBattleY(x, z) + 0.3, z, 1.8, 10);
+    audio.playGateThud();
+    const me = this.playerUnit();
+    if (me && Math.hypot(me.x - x, me.z - z) < 14) this.battleShake = Math.max(this.battleShake, 0.25);
+    const struck: BattleUnit[] = [];
+    this.grids[s.side === 'ally' ? 'enemy' : 'ally'].near(x, z, r, (t) => { if (t.alive && Math.hypot(t.x - x, t.z - z) < r && t.lift < 4) struck.push(t); });
+    struck.forEach((t) => {
+      const d = Math.max(0.2, Math.hypot(t.x - x, t.z - z));
+      this.applyBlow(s.owner, t, { raw: s.raw * (1 - (d / r) * 0.55), type: 'blunt', zone: 'body', extraArmor: 0, heavy: true }, s.weapon, x - t.x, z - t.z);
+      t.stunTimer = Math.max(t.stunTimer, 0.9);
+      t.pushX += ((t.x - x) / d) * 1.4;
+      t.pushZ += ((t.z - z) / d) * 1.4;
+    });
+  }
+
+  private squadSizes(): BattleSnapshot['squadSize'] {
+    const n: BattleSnapshot['squadSize'] = {};
+    this.battleUnits.forEach((u) => { if (u.side === 'ally' && u.alive && !u.isPlayer) n[u.squad] = (n[u.squad] ?? 0) + 1; });
+    return n;
+  }
+  /** Banners over the divisions, the names of the captains, and where the fight has to go next. */
+  private fieldMarks(player: BattleUnit | undefined): BattleSnapshot['marks'] {
+    const out: BattleSnapshot['marks'] = [];
+    if (!this.showNames || !player || this.battleSetup?.type === 'arena') return out;
+    const put = (id: string, kind: 'flag' | 'name' | 'goal', side: Side, text: Msg, x: number, y: number, z: number): void => {
+      _v1.set(x, y, z).project(this.camera);
+      if (_v1.z > 1 || Math.abs(_v1.x) > 0.96 || _v1.y > 0.66 || _v1.y < -0.8) return;
+      out.push({ id, kind, side, text, sx: _v1.x * 0.5 + 0.5, sy: 0.5 - _v1.y * 0.5, d: Math.round(Math.hypot(x - player.x, z - player.z)) });
+    };
+    (['ally', 'enemy'] as const).forEach((side) => SQUADS.forEach((q) => {
+      let n = 0; let x = 0; let z = 0; let y = 0;
+      this.battleUnits.forEach((u) => { if (u.side === side && u.alive && !u.isPlayer && u.squad === q) { n++; x += u.x; z += u.z; y += u.y; } });
+      if (n > 1) put(`${side}-${q}`, 'flag', side, { k: `squad.${q}`, p: { n } }, x / n, y / n + 4.2, z / n);
+    }));
+    this.battleUnits.forEach((u) => { if (u.captain && u.alive && !u.isPlayer) put(`c${u.id}`, 'name', 'ally', { k: 'ui.raw', p: { v: u.name } }, u.x, u.y + (u.mounted ? 3.1 : 2.3), u.z); });
+    if (this.walls) {
+      if (this.siegeGateHp > 0) put('gate', 'goal', 'enemy', { k: 'bhud.gate' }, 0, 7, WALL_Z);
+      else if (this.innerHp > 0) put('gate', 'goal', 'enemy', { k: 'bhud.inner' }, 0, 7, INNER_Z);
+    }
+    return out;
+  }
+
+  /** Turns the chosen divisions towards the enemy, or along the commander's own gaze. */
+  public face(to: 'foe' | 'look'): void {
+    if (to === 'look') { this.issueOrder('face'); return; }
+    const foes = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive);
+    if (!foes.length) return;
+    const x = foes.reduce((v, u) => v + u.x, 0) / foes.length;
+    const z = foes.reduce((v, u) => v + u.z, 0) / foes.length;
+    this.commanded().forEach((q) => { const s = this.squads.ally[q]; this.delegated.delete(q); s.yaw = Math.atan2(x - s.x, z - s.z); if (s.order === 'charge') s.order = 'stop'; });
+    this.pushTelemetry('tel.order', { squad: `@squad.${this.selectedSquad}`, order: '@cmd.faceFoe' }, 'gold');
+    this.emitBattleSnapshot();
+  }
+  /** F4: riders get down, or back up when they are already on foot. */
+  public toggleDismount(): void {
+    const riders = this.battleUnits.some((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.mounted && (this.selectedSquad === 'all' || u.squad === this.selectedSquad));
+    this.issueOrder(riders ? 'dismount' : 'mount');
+  }
+
+  /** Picks one division, or adds it to (and takes it from) those already chosen. */
+  public selectSquad(squad: SquadGroup, add = false): void {
+    if (squad === 'all') this.picked.clear();
+    else if (!add) { this.picked.clear(); this.picked.add(squad); }
+    else if (!this.picked.delete(squad)) this.picked.add(squad);
+    this.selectedSquad = this.picked.size === 1 ? [...this.picked][0] : 'all';
     audio.playClick();
     this.emitBattleSnapshot();
   }
@@ -1353,42 +2582,171 @@ export class SolmarEngine {
   }
 
   public fireNavalVolley(): void {
-    if (this.mode !== 'battle' || this.battleSetup?.type !== 'naval') return;
-    if (!this.navalPlayerShip || !this.navalEnemyShip) return;
-    audio.playBowTwang();
-    for (let i = 0; i < 6; i++) {
-      this.spawnProjectile(
-        this.navalPlayerShip.position.x + (i - 2.5) * 0.6,
-        3.2,
-        this.navalPlayerShip.position.z,
-        this.navalEnemyShip.position.x + (Math.random() - 0.5) * 4,
-        2.0,
-        this.navalEnemyShip.position.z + (Math.random() - 0.5) * 4,
-        'ally',
-        26,
-        'Deck Ballista'
-      );
-    }
-    this.navalEnemyHp = Math.max(0, this.navalEnemyHp - 24);
-    this.particles.sparks(this.navalEnemyShip.position.x, 2.2, this.navalEnemyShip.position.z, 10);
-    this.pushTelemetry('Deck ballista volley struck enemy hull (-24 HP).', 'positive');
+    if (!this.battleRunning || this.battleSetup?.type !== 'naval' || !this.navalPlayerShip || !this.navalEnemyShip || this.elapsed < this.volleyReady) return;
+    this.volleyReady = this.elapsed + 4;
+    this.deckVolley(this.navalPlayerShip, this.navalEnemyShip, 'ally');
+    const bite = Math.round(18 + (this.battleStart?.ship?.volley ?? 1) * 6);
+    this.navalEnemyHp = Math.max(0, this.navalEnemyHp - bite);
+    this.pushTelemetry('tel.ballista', { n: bite }, 'positive');
     if (this.navalEnemyHp <= 0 && !this.navalBoarded) {
       this.navalBoarded = true;
-      this.pushTelemetry('Enemy vessel disabled! Boarding crew charging!', 'gold');
+      this.pushTelemetry('tel.disabled', undefined, 'gold');
     }
     this.emitBattleSnapshot();
+  }
+  private deckVolley(from: THREE.Object3D, to: THREE.Object3D, side: Side): void {
+    audio.playBowTwang();
+    for (let i = 0; i < 5; i++) {
+      this.launch({ owner: null, side, x: from.position.x + (i - 2) * 0.6, y: 3.2, z: from.position.z, tx: to.position.x + (Math.random() - 0.5) * 4, ty: 1.9, tz: to.position.z + (Math.random() - 0.5) * 5, speed: 30, raw: 26, type: 'pierce', kind: 'crossbow', weapon: '@hud.ballista', headBonus: 0, shieldBonus: 1 });
+    }
+    this.particles.sparks(to.position.x, 2.2, to.position.z, 10);
   }
 
   public cycleBattleCamera(): void {
+    this.camFrom.p.copy(this.camera.position);
+    this.camFrom.q.copy(this.camera.quaternion);
+    this.camBlend = 0;
     this.battleCamMode = cycleCameraMode(this.battleCamMode);
+    this.onBattleAction?.('camera');
     this.emitBattleSnapshot();
   }
 
-  public retreatFromBattle(): void {
-    if (!this.battleRunning) return;
-    this.battleRunning = false;
-    this.battleOutcome = 'retreat';
+  /** Turns the view from a control outside the canvas, such as a held aim button. */
+  public look(dx: number, dy: number): void {
+    this.input.addLookDelta(dx, dy);
+    const k = 0.005 * this.settings.lookSensitivity;
+    this.battleCamYaw -= dx * k;
+    this.battleCamPitch = Math.max(-0.5, Math.min(0.85, this.battleCamPitch + dy * k * 0.8));
+  }
+
+  public setPaused(on: boolean): void {
+    this.paused = on;
+    if (on && document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
+    if (on) this.input.clearHeld();
+  }
+  /** Opens the commander's view: time crawls, the ground shows where men will stand, and a drag lays out the line. */
+  public setCommanding(on: boolean): void {
+    if (on === this.commanding || (this.deploying && !on)) return;
+    this.commanding = on;
+    this.input.menuOpen = on;
+    this.drag = null;
+    this.previewForm = null;
+    if (on && document.pointerLockElement === this.renderer.domElement) document.exitPointerLock?.();
     this.emitBattleSnapshot();
+  }
+  public previewFormation(form: FormationType | null): void { this.previewForm = form; }
+
+  /** Ground under a screen point, found by walking the ray over the real terrain. */
+  private groundAt(e: PointerEvent): { x: number; z: number } | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const { origin: o, direction: d } = this.raycaster.ray;
+    for (let r = 1; r < 260; r += r < 30 ? 0.5 : 1.5) {
+      const x = o.x + d.x * r;
+      const z = o.z + d.z * r;
+      if (o.y + d.y * r <= this.sampleBattleY(x, z)) {
+        const e = this.half - 5;
+        const own = this.home.ally;
+        // Before the horn nobody may be posted beyond the middle of the field
+        const cz = this.deploying ? own * THREE.MathUtils.clamp(z * own, 8, e) : THREE.MathUtils.clamp(z, -e, e);
+        return { x: THREE.MathUtils.clamp(x, -e, e), z: this.deploying && this.walls && own < 0 ? Math.min(cz, WALL_Z - 2) : cz };
+      }
+    }
+    return null;
+  }
+  /** Anchor, facing and width drawn by the current drag. */
+  private dragPlan(): { x: number; z: number; yaw: number; width?: number } | null {
+    const d = this.drag;
+    if (!d) return null;
+    const dx = d.bx - d.ax;
+    const dz = d.bz - d.az;
+    const len = Math.hypot(dx, dz);
+    if (len < 1.6) return { x: d.ax, z: d.az, yaw: this.battleCamYaw };
+    // The line faces away from the commander, whichever way it was drawn
+    let yaw = Math.atan2(dz, -dx);
+    if (Math.cos(yaw - this.battleCamYaw) < 0) yaw += Math.PI;
+    return { x: (d.ax + d.bx) / 2, z: (d.az + d.bz) / 2, yaw, width: len };
+  }
+  /** Lays each commanded squad on the drawn line: foot in the middle, shot behind, horse on the wings. */
+  private layOut(plan: { x: number; z: number; yaw: number; width?: number }): Partial<Record<Squad, { x: number; z: number; yaw: number; width?: number }>> {
+    const squads = this.commanded().filter((q) => this.battleUnits.some((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q));
+    const half = (plan.width ?? 14) / 2;
+    const spot: Record<Squad, { side: number; ahead: number }> = { infantry: { side: 0, ahead: 0 }, skirmishers: { side: 0, ahead: 6 }, archers: { side: 0, ahead: -7 }, cavalry: { side: half + 7, ahead: -1 }, horse_archers: { side: -half - 7, ahead: -1 }, guard: { side: 0, ahead: -12 }, left: { side: -half / 2, ahead: 1 }, right: { side: half / 2, ahead: 1 } };
+    return Object.fromEntries(squads.map((q) => [q, squads.length === 1 ? { ...plan } : { ...slotAt(plan, spot[q]), yaw: plan.yaw, width: q === 'infantry' || q === 'archers' || q === 'skirmishers' ? plan.width : undefined }]));
+  }
+  private commitDrag(): void {
+    const plan = this.dragPlan();
+    this.drag = null;
+    if (!plan) return;
+    Object.entries(this.layOut(plan)).forEach(([q, at]) => { Object.assign(this.squads.ally[q as Squad], at, { width: at!.width, order: 'move' }); if (this.previewForm) this.squads.ally[q as Squad].formation = this.previewForm; });
+    audio.playHorn();
+    this.battleUnits.forEach((u) => { if (u.side === 'ally') u.pass = null; });
+    this.pushTelemetry('tel.order', { squad: `@squad.${this.selectedSquad}`, order: '@order.move' }, 'gold');
+    this.emitBattleSnapshot();
+  }
+
+  /** Glowing marks on the grass, one per man, plus a wedge that shows the facing. */
+  private drawFootprints(): void {
+    if (!this.commanding || !this.battleRunning || this.battleSetup?.type === 'naval') { if (this.footprints) this.footprints.count = 0; return; }
+    if (!this.footprints) {
+      const ring = new THREE.RingGeometry(0.3, 0.46, 20);
+      ring.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffc95a, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false, side: THREE.DoubleSide });
+      this.footprints = new THREE.InstancedMesh(ring, mat, FOOTPRINTS);
+      this.footprints.frustumCulled = false;
+      this.footprints.renderOrder = 5;
+      this.modeRoot.add(this.footprints);
+    }
+    const mesh = this.footprints;
+    (mesh.material as THREE.MeshBasicMaterial).opacity = 0.7 + Math.sin(this.elapsed * 5) * 0.2;
+    const plan = this.dragPlan();
+    const drawn = plan ? this.layOut(plan) : null;
+    let n = 0;
+    const mark = (x: number, z: number, yaw: number, size: number): void => {
+      if (n >= FOOTPRINTS) return;
+      _m1.compose(_v2.set(x, this.sampleBattleY(x, z) + 0.09, z), _q1.setFromAxisAngle(_v1.set(0, 1, 0), yaw), _v1.set(size, 1, size));
+      mesh.setMatrixAt(n++, _m1);
+    };
+    this.commanded().forEach((q) => {
+      const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q);
+      if (!men.length) return;
+      const s = this.squads.ally[q];
+      const at = drawn?.[q] ?? (s.order === 'charge' ? { x: men.reduce((v, u) => v + u.x, 0) / men.length, z: men.reduce((v, u) => v + u.z, 0) / men.length, yaw: this.battleCamYaw, width: s.width } : s);
+      const form = this.previewForm ?? s.formation;
+      men.forEach((u, i) => { const o = slotAt(at, slotOffset(form, i, men.length, u.mounted, at.width)); mark(o.x, o.z, at.yaw, u.mounted ? 1.7 : 1); });
+      for (let i = 0; i < 6; i++) { const o = slotAt(at, { side: ((i % 3) - 1) * 0.55 * (i < 3 ? 0.5 : 1), ahead: 3.2 - Math.abs((i % 3) - 1) * 0.7 - (i < 3 ? 0 : 0.6) }); mark(o.x, o.z, at.yaw, 0.38); }
+    });
+    mesh.count = n;
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  public retreatFromBattle(): void {
+    if (this.battleRunning) this.endBattle('retreat');
+  }
+
+  private endBattle(outcome: BattleSnapshot['outcome']): void {
+    this.battleRunning = false;
+    this.battleOutcome = outcome;
+    this.input.setMode('none');
+    if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+    if (outcome === 'victory') audio.playVictoryFanfare();
+    this.emitBattleSnapshot();
+  }
+
+  private deeds: Partial<Record<SkillId, number>> = {};
+  private learn(u: BattleUnit | null | undefined, skill: SkillId, xp: number): void {
+    if (u?.isHero) this.deeds[skill] = (this.deeds[skill] ?? 0) + xp;
+  }
+
+  /** What the campaign needs to know once the field falls quiet. */
+  public fightResult(): FightResult {
+    const list = (m: Map<string, number>): PartyTroopStack[] => [...m].map(([troopId, count]) => ({ troopId, count, wounded: 0 }));
+    const enemyDown = [...this.downed.enemy.values()].reduce((a, b) => a + b, 0);
+    return {
+      outcome: this.battleOutcome === 'ongoing' ? 'retreat' : this.battleOutcome, allyDown: list(this.downed.own), allyHostDown: this.hostDown, enemyDown: list(this.downed.enemy), playerKills: this.playerKills,
+      losses: [...this.losses].map(([k, count]) => { const [side, host, troopId] = k.split('|'); return { side: side as Side, host, troopId, count }; }), playerHp: Math.max(0, Math.round(this.heroHp)), playerDown: this.heroDown, stunnedShare: enemyDown ? this.blunted / enemyDown : 0, auto: false, deeds: Object.fromEntries(Object.entries(this.deeds).map(([k, v]) => [k, Math.round(v ?? 0)])),
+    };
   }
 
   // ==================== PROJECTILES ====================
@@ -1403,53 +2761,91 @@ export class SolmarEngine {
     mesh.count = 0;
     this.arrowMesh = mesh;
     this.modeRoot.add(mesh);
-    for (let i = 0; i < PROJECTILES; i++) {
-      this.projectiles.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, side: 'ally', damage: 24, life: 0, ownerName: '' });
-    }
+    this.projectiles = Array.from({ length: PROJECTILES }, () => ({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, shot: null }));
   }
 
-  private spawnProjectile(sx: number, sy: number, sz: number, tx: number, ty: number, tz: number, side: 'ally' | 'enemy', dmg: number, ownerName: string): void {
-    const p = this.projectiles.find((pr) => !pr.active);
+  private launch(s: Shot): void {
+    let p: Projectile | null = null;
+    for (let i = 0; i < PROJECTILES && !p; i++) { this.shotCursor = (this.shotCursor + 1) % PROJECTILES; if (!this.projectiles[this.shotCursor].active) p = this.projectiles[this.shotCursor]; }
     if (!p) return;
-    const dx = tx - sx;
-    const dy = ty - sy;
-    const dz = tz - sz;
+    const dx = s.tx - s.x;
+    const dy = s.ty - s.y;
+    const dz = s.tz - s.z;
     const dist = Math.max(1, Math.hypot(dx, dy, dz));
-    const spd = 28;
     p.active = true;
-    p.x = sx; p.y = sy; p.z = sz;
-    p.vx = (dx / dist) * spd;
+    p.x = s.x; p.y = s.y; p.z = s.z;
+    p.vx = (dx / dist) * s.speed;
     // Lob enough to counter gravity over the flight time
-    p.vy = (dy / dist) * spd + (4.9 * dist) / spd;
-    p.vz = (dz / dist) * spd;
-    p.side = side;
-    p.damage = dmg;
-    p.life = 2.4;
-    p.ownerName = ownerName;
+    p.vy = (dy / dist) * s.speed + (4.9 * dist) / s.speed;
+    p.vz = (dz / dist) * s.speed;
+    p.life = s.splash ? 9 : 3;
+    p.shot = s;
   }
 
-  private tickProjectiles(dt: number, allies: BattleUnit[], enemies: BattleUnit[]): void {
+  /** Looses the active missile of `u` at a point, scattered by skill, movement and how steady the aim is. */
+  private shoot(u: BattleUnit, w: WeaponProfile, tx: number, ty: number, tz: number, steady = 1): void {
+    if (u.ammo[u.weapon] <= 0) return;
+    u.ammo[u.weapon] -= 1;
+    const speed = MISSILE_SPEED[w.kind] ?? 26;
+    const moving = Math.hypot(u.vx, u.vz) > 1.2;
+    const sigma = missileSpread(w.skill, moving, u.mounted) * steady;
+    const dist = Math.hypot(tx - u.x, tz - u.z);
+    const g = (): number => (Math.random() + Math.random() + Math.random() - 1.5) * 1.15;
+    const across = g() * sigma * dist;
+    const along = Math.atan2(tx - u.x, tz - u.z);
+    const boost = w.kind === 'crossbow' && u.isHero ? 1 + (this.battleStart?.perk('bolt_speed') ?? 0) : 1;
+    this.launch({
+      owner: u, side: u.side, x: u.x + Math.sin(along) * 0.6, y: u.y + (u.mounted ? 2.35 : 1.5), z: u.z + Math.cos(along) * 0.6, tx: tx + Math.cos(along) * across, ty: ty + g() * sigma * dist * 0.7, tz: tz - Math.sin(along) * across,
+      speed: speed * boost, raw: w.raw, type: w.type, kind: w.kind, weapon: this.weaponName(u, w), headBonus: w.kind === 'bow' && u.isHero ? this.battleStart?.perk('bow_head') ?? 0 : 0, shieldBonus: w.shieldBonus,
+    });
+    audio.playBowTwang();
+  }
+
+  private tickProjectiles(dt: number): void {
     let n = 0;
+    const ff = this.battleStart?.rules.friendlyFire ?? 0;
     this.projectiles.forEach((p) => {
-      if (!p.active) return;
+      if (!p.active || !p.shot) return;
+      const s = p.shot;
       p.life -= dt;
       p.vy -= 9.8 * dt;
+      const drift = s.kind === 'crossbow' ? 0.35 : s.kind === 'bow' ? 0.8 : 0.45;
+      p.vx += this.windX * drift * dt;
+      p.vz += this.windZ * drift * dt;
+      const ox = p.x;
+      const oy = p.y;
+      const oz = p.z;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
       if (p.y < this.sampleBattleY(p.x, p.z) - (this.battleSetup?.type === 'naval' ? 1.35 : 0) || p.life <= 0) {
         p.active = false;
-        if (p.life > 0) this.particles.puff(p.x, p.y + 0.1, p.z, 0.25);
+        if (p.life > 0) { if (s.splash) this.shock(s, p.x, p.z); else this.particles.puff(p.x, p.y + 0.1, p.z, 0.25); }
         return;
       }
-      const targets = p.side === 'ally' ? enemies : allies;
-      for (const t of targets) {
-        if (t.alive && Math.hypot(t.x - p.x, t.z - p.z) < 0.85 && Math.abs(t.y + 1.1 - p.y) < 1.2) {
-          this.applyDamage(t, p.damage, p.ownerName, 'Arrow', p.side, t.x - p.vx, t.z - p.vz);
-          p.active = false;
-          return;
-        }
-      }
+      const sx = p.x - ox;
+      const sz = p.z - oz;
+      const len2 = Math.max(1e-6, sx * sx + sz * sz);
+      const strike = (t: BattleUnit): boolean => {
+        if (!p.active || !t.alive || t === s.owner) return false;
+        const friend = t.side === s.side;
+        // Friends right beside the archer are shot past, and spared entirely when the rules say so
+        if (friend && (ff === 0 || !s.owner || Math.hypot(t.x - s.owner.x, t.z - s.owner.z) < 4)) return false;
+        const k = THREE.MathUtils.clamp(((t.x - ox) * sx + (t.z - oz) * sz) / len2, 0, 1);
+        const hx = ox + sx * k;
+        const hz = oz + sz * k;
+        if (Math.hypot(t.x - hx, t.z - hz) > (t.mounted ? 0.75 : 0.4)) return false;
+        const rel = oy + (p.y - oy) * k - t.y - (t.mounted ? 0.95 : 0);
+        if (rel > 1.95 || rel < (t.mounted ? -0.75 : 0)) return false;
+        p.active = false;
+        if (s.splash) { this.shock(s, t.x, t.z); return true; }
+        this.missileHit(s, t, rel, p.vx, p.vz, friend ? ff : 1);
+        return true;
+      };
+      const r = Math.sqrt(len2) / 2 + 0.8;
+      this.grids[s.side === 'ally' ? 'enemy' : 'ally'].near((ox + p.x) / 2, (oz + p.z) / 2, r, strike);
+      if (p.active && ff > 0 && s.owner) this.grids[s.side].near((ox + p.x) / 2, (oz + p.z) / 2, r, strike);
+      if (!p.active) return;
       _v1.set(p.vx, p.vy, p.vz).normalize();
       _m1.compose(_v2.set(p.x, p.y, p.z), _q1.setFromUnitVectors(_forward, _v1), _one);
       this.arrowMesh?.setMatrixAt(n++, _m1);
@@ -1460,45 +2856,122 @@ export class SolmarEngine {
     }
   }
 
+  private missileHit(s: Shot, t: BattleUnit, rel: number, vx: number, vz: number, scale: number): void {
+    const v = Math.max(0.1, Math.hypot(vx, vz));
+    const front = -(vx * Math.sin(t.yaw) + vz * Math.cos(t.yaw)) / v;
+    const owner = s.owner;
+    if (t.mounted && rel < 0.1) { this.hurtMount(t, s.raw * scale, s.type, owner, s.weapon); return; }
+    if (t.shieldHp > 0 && front > 0.3 && t.stunTimer <= 0) {
+      const raised = t.isPlayer ? this.playerBlocking : t.guardTimer > 0 || Math.random() < FORMATION_RULES[this.squads[t.side][t.squad].formation].cover;
+      if (raised) { this.shieldTakes(t, s.raw * scale * s.shieldBonus, owner, false); return; }
+    }
+    const zone: HitZone = rel > 1.5 ? 'head' : rel > 0.85 ? (Math.random() < 0.24 ? 'arms' : 'body') : 'legs';
+    // A shield slung on the back still turns some of it
+    const back = front < -0.3 && t.shieldMaxHp > 0 ? BACK_SHIELD_ARMOR : 0;
+    const closing = ((t.vx - 0) * -vx + (t.vz - 0) * -vz) / v;
+    this.applyBlow(owner, t, { raw: s.raw * scale * (1 - (t.profile.cover ?? 0)) * speedFactor(closing, 'missile') * (zone === 'head' ? 1 + s.headBonus : 1), type: s.type, zone, extraArmor: back, heavy: false }, s.weapon, -vx, -vz);
+  }
+
   // ==================== POINTER & RAYCAST ====================
   private handlePointerDown(e: PointerEvent): void {
     audio.unlock();
+    if (e.pointerType === 'touch') {
+      this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.fingers.size === 2) { this.spread = this.fingerSpread(); this.twist = this.fingerAngle(); return; }
+    }
     this.dragging = true;
     this.dragDist = 0;
     this.lastPx = e.clientX;
     this.lastPy = e.clientY;
+    if (this.mode === 'battle' && this.commanding) {
+      const g = this.groundAt(e);
+      if (g) this.drag = { ax: g.x, az: g.z, bx: g.x, bz: g.z };
+      return;
+    }
     if (this.mode === 'battle') {
+      // A mouse steers freely once captured; Escape gives the cursor back
+      if (e.pointerType === 'mouse' && this.battleRunning && document.pointerLockElement !== this.renderer.domElement) {
+        try { void Promise.resolve(this.renderer.domElement.requestPointerLock?.()).catch(() => undefined); } catch { /* drag to look instead */ }
+      }
       if (e.button === 0) this.input.setMouseAttack(true);
       if (e.button === 2) this.input.setRightBlock(true);
     }
   }
 
+  private twist = 0;
+  private fingerAngle(): number {
+    const [a, b] = [...this.fingers.values()];
+    return b ? Math.atan2(b.y - a.y, b.x - a.x) : 0;
+  }
+  private fingerSpread(): number {
+    const [a, b] = [...this.fingers.values()];
+    return b ? Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) : 0;
+  }
+
   private handlePointerMove(e: PointerEvent): void {
-    if (!this.dragging) return;
-    const dx = e.clientX - this.lastPx;
-    const dy = e.clientY - this.lastPy;
+    const finger = this.fingers.get(e.pointerId);
+    if (finger) { finger.x = e.clientX; finger.y = e.clientY; }
+    if (this.spread && this.fingers.size > 1 && this.mode !== 'battle') {
+      const now = this.fingerSpread();
+      const by = Math.log(this.spread / now);
+      this.spread = now;
+      const angle = this.fingerAngle();
+      const turn = Math.atan2(Math.sin(angle - this.twist), Math.cos(angle - this.twist));
+      this.twist = angle;
+      if (this.mode === 'campaign') this.orbitYaw += turn;
+      if (this.mode === 'campaign') this.orbitDist = Math.max(16, Math.min(110, this.orbitDist * Math.exp(by)));
+      if (this.mode === 'studio') this.zoomStudio(by * 1.2);
+      return;
+    }
+    const locked = this.mode === 'battle' && document.pointerLockElement === this.renderer.domElement;
+    if (!this.dragging && !locked) return;
+    // Browsers report one wild jump when the pointer is captured
+    const jump = locked && !this.wasLocked;
+    this.wasLocked = locked;
+    if (jump) { this.lastPx = e.clientX; this.lastPy = e.clientY; return; }
+    const cap = (v: number): number => Math.max(-160, Math.min(160, v));
+    const dx = locked ? cap(e.movementX) : e.clientX - this.lastPx;
+    const dy = locked ? cap(e.movementY) : e.clientY - this.lastPy;
     this.lastPx = e.clientX;
     this.lastPy = e.clientY;
     this.dragDist += Math.hypot(dx, dy);
+    if (this.mode === 'battle' && this.commanding) {
+      const g = this.drag ? this.groundAt(e) : null;
+      if (g && this.drag) { this.drag.bx = g.x; this.drag.bz = g.z; }
+      return;
+    }
 
     if (this.mode === 'studio') {
       this.studioYaw += dx * 0.012;
+      this.studioSpin = false;
     } else if (this.mode === 'forge' && this.forgeWeaponGroup) {
       this.forgeWeaponGroup.rotation.y += dx * 0.014;
       this.forgeWeaponGroup.rotation.x += dy * 0.008;
+    } else if (this.mode === 'dialogue') {
+      this.dialogueSway = THREE.MathUtils.clamp(this.dialogueSway + dx * 0.004, -0.5, 0.5);
     } else if (this.mode === 'campaign') {
       this.orbitYaw -= dx * 0.006;
       this.orbitPitch = Math.max(0.32, Math.min(1.22, this.orbitPitch + dy * 0.005));
+    } else if (this.mode === 'walk') {
+      const k = 0.0055 * this.settings.lookSensitivity;
+      this.battleCamYaw -= dx * k;
+      this.battleCamPitch = THREE.MathUtils.clamp(this.battleCamPitch + dy * k * 0.7, -0.3, 0.8);
     } else if (this.mode === 'battle') {
       this.input.addLookDelta(dx, dy);
-      this.battleCamYaw -= dx * 0.005;
-      this.battleCamPitch = Math.max(-0.1, Math.min(0.85, this.battleCamPitch + dy * 0.004));
+      const k = (locked ? 0.0026 : 0.005) * this.settings.lookSensitivity;
+      this.battleCamYaw -= dx * k;
+      this.battleCamPitch = Math.max(-0.5, Math.min(0.85, this.battleCamPitch + dy * k * 0.8));
     }
   }
 
   private handlePointerUp(e: PointerEvent): void {
-    const wasClick = this.dragDist < 8;
+    this.fingers.delete(e.pointerId);
+    const pinched = this.spread > 0;
+    if (!this.fingers.size) this.spread = 0;
+    // A press that began on a button or panel is never a click on the world
+    const wasClick = this.dragging && !pinched && this.dragDist < 8;
     this.dragging = false;
+    if (this.mode === 'battle' && this.commanding) { if (this.drag) this.commitDrag(); return; }
     if (this.mode === 'battle') {
       if (e.button === 0) this.input.setMouseAttack(false);
       if (e.button === 2) this.input.setRightBlock(false);
@@ -1524,7 +2997,7 @@ export class SolmarEngine {
       }
 
       // Check party pawn click
-      const partyRoots = Array.from(this.campaignPartyMeshes.values(), (p) => p.root);
+      const partyRoots = Array.from(this.campaignPartyMeshes.values(), (p) => p.root).filter((g) => g.visible);
       const pHits = this.raycaster.intersectObjects(partyRoots, true);
       if (pHits.length > 0) {
         let obj: THREE.Object3D | null = pHits[0].object;
@@ -1550,8 +3023,10 @@ export class SolmarEngine {
   }
 
   private handleWheel(e: WheelEvent): void {
+    if (this.mode === 'studio') this.zoomStudio(e.deltaY * 0.0011);
+    if (this.mode === 'battle') this.input.triggerCycleWeapon(e.deltaY > 0 ? 1 : -1);
     if (this.mode === 'campaign') {
-      this.orbitDist = Math.max(16, Math.min(92, this.orbitDist + e.deltaY * 0.035));
+      this.orbitDist = Math.max(16, Math.min(110, this.orbitDist + e.deltaY * 0.035));
     }
   }
 
@@ -1610,8 +3085,13 @@ export class SolmarEngine {
       this.camera.position.set(x, Math.max(3.8 + Math.sin(ang * 0.7) * 0.5, menuGround(x, z) + 1.2), z);
       this.camera.lookAt(0.5, 2.2, -3.5);
     } else if (this.mode === 'studio' && this.studioHeroGroup) {
-      if (!this.dragging) this.studioYaw += dt * 0.42;
+      if (!this.dragging && this.studioSpin) this.studioYaw += dt * 0.32;
       this.studioHeroGroup.rotation.y = this.studioYaw;
+      this.tickStudioCamera(dt);
+    } else if (this.mode === 'dialogue') {
+      this.tickDialogue(dt);
+    } else if (this.mode === 'walk') {
+      this.tickWalk(dt, inp);
     } else if (this.mode === 'forge') {
       if (this.forgeWeaponGroup && !this.dragging) {
         this.forgeWeaponGroup.rotation.y += dt * 0.28;
@@ -1623,12 +3103,17 @@ export class SolmarEngine {
         this.kit.ember.emissiveIntensity = 5 + flicker * 0.18;
       }
     } else if (this.mode === 'campaign' && this.campaignState) {
-      this.tickCampaignCamera(dt, inp.moveX, inp.moveZ, inp.camRotate);
+      this.tickCampaignCamera(dt, inp.moveX, inp.moveZ);
+      this.markerTimer -= dt;
+      if (this.markerTimer <= 0) { this.markerTimer = 0.05; this.emitMarkers(); }
     } else if (this.mode === 'battle') {
-      visualDt = this.hitstopTimer > 0 ? 0 : dt * (this.slowMo ? 0.15 : 1);
+      this.timeScale = THREE.MathUtils.damp(this.timeScale, this.paused ? 0 : this.slowMo || (this.commanding && !this.deploying) ? 0.15 : this.fast ? 3 : 1, this.paused ? 30 : 9, dt);
+      if (this.paused) this.timeScale = 0;
+      visualDt = this.hitstopTimer > 0 ? 0 : dt * this.timeScale;
       if (this.hitstopTimer > 0) this.hitstopTimer -= dt;
       if (this.battleRunning) this.tickBattle(visualDt, dt, inp);
-      else this.tickAftermath(dt);
+      else this.tickAftermath(visualDt);
+      this.drawFootprints();
     }
 
     this.tickActors(dt);
@@ -1674,7 +3159,7 @@ export class SolmarEngine {
     worldUniforms.uSunTint.value.copy(this.lighting.sunColor).multiplyScalar(sunK);
 
     const player = this.mode === 'battle' ? this.battleUnits.find((u) => u.id === this.playerUnitId) : undefined;
-    const focus = player ? _v1.set(player.x, player.y, player.z) : this.mode === 'campaign' ? _v1.copy(this.campaignCamFocus) : _v1.set(0, 0, 0);
+    const focus = player ? _v1.set(player.x, player.y, player.z) : this.mode === 'campaign' ? _v1.copy(this.campaignCamFocus) : this.walk ? _v1.set(this.walk.x, 0, this.walk.z) : _v1.set(0, 0, 0);
     this.lighting.update(this.elapsed, focus);
     if (this.grass) {
       const eye = this.battleCamMode === 'overhead' && this.mode === 'battle' ? focus : _v2.copy(cam.position);
@@ -1693,7 +3178,7 @@ export class SolmarEngine {
         cam,
         this.lighting.mood,
         { dir: this.lighting.sunDir, color: this.lighting.sunColor, outdoor: this.outdoor },
-        { bloom: this.settings.bloom, volumetric: this.settings.volumetricLight, grading: this.settings.colorGrading },
+        { bloom: this.settings.bloom, volumetric: this.settings.volumetricLight, grading: this.settings.colorGrading, tone: this.settings.toneCurve },
         this.elapsed
       );
     } else {
@@ -1728,20 +3213,20 @@ export class SolmarEngine {
   private updateBlobs(): void {
     if (!this.blobs) return;
     let n = 0;
-    const put = (root: THREE.Object3D, mounted: boolean): void => {
-      if (n >= 128 || !root.visible) return;
-      const s = root.scale.x;
-      _m1.compose(_v2.set(root.position.x, root.position.y + 0.03, root.position.z), _q1.setFromAxisAngle(_v1.set(0, 1, 0), root.rotation.y), _v1.set((mounted ? 1.5 : 1.15) * s, 1, (mounted ? 3 : 1.15) * s));
+    const put = (root: THREE.Object3D, mounted: boolean): void => { if (root.visible) shade(root.position.x, root.position.y, root.position.z, root.rotation.y, mounted, root.scale.x); };
+    const shade = (x: number, y: number, z: number, yaw: number, mounted: boolean, s: number): void => {
+      if (n >= 512) return;
+      _m1.compose(_v2.set(x, y + 0.03, z), _q1.setFromAxisAngle(_v1.set(0, 1, 0), yaw), _v1.set((mounted ? 1.5 : 1.15) * s, 1, (mounted ? 3 : 1.15) * s));
       this.blobs!.setMatrixAt(n++, _m1);
     };
     this.actors.forEach((a) => put(a.rig.root, a.rig.mounted));
-    this.battleUnits.forEach((u) => { if (u.alive && u.rig) put(u.rig.root, u.rig.mounted); });
+    this.battleUnits.forEach((u) => { if (u.alive && u.rig) put(u.rig.root, u.rig.mounted); else if (u.alive && u.motion.distance < 70) shade(u.x, u.y - u.lift, u.z, u.yaw, u.mounted, 1); });
     this.blobs.count = n;
     this.blobs.instanceMatrix.needsUpdate = true;
   }
 
-  private tickCampaignCamera(dt: number, mx: number, mz: number, rot: number): void {
-    this.orbitYaw += rot * dt * 1.6;
+  private stockTick = 0;
+  private tickCampaignCamera(dt: number, mx: number, mz: number): void {
     const fwdX = -Math.sin(this.orbitYaw);
     const fwdZ = -Math.cos(this.orbitYaw);
     const rightX = Math.cos(this.orbitYaw);
@@ -1756,6 +3241,9 @@ export class SolmarEngine {
       this.campaignCamFocus.z = THREE.MathUtils.damp(this.campaignCamFocus.z, this.campaignState.partyZ, 3.2, dt);
     }
 
+    const edge = WORLD_HALF_SIZE - 10;
+    this.campaignCamFocus.x = THREE.MathUtils.clamp(this.campaignCamFocus.x, -edge, edge);
+    this.campaignCamFocus.z = THREE.MathUtils.clamp(this.campaignCamFocus.z, -edge, edge);
     const horiz = Math.cos(this.orbitPitch) * this.orbitDist;
     const vert = Math.sin(this.orbitPitch) * this.orbitDist;
     const x = this.campaignCamFocus.x + Math.sin(this.orbitYaw) * horiz;
@@ -1763,6 +3251,7 @@ export class SolmarEngine {
     this.camera.position.set(x, Math.max(vert + 2, getCampaignHeight(x, z) + 1.5), z);
     this.camera.lookAt(this.campaignCamFocus.x, 0.8, this.campaignCamFocus.z);
 
+    if (this.elapsed - this.stockTick > 0.18) { this.stockTick = this.elapsed; this.stockTowns(1); }
     this.campaignSettlementGroups.forEach((grp) => {
       const fl = grp.getObjectByName('floatingBanner');
       if (fl) fl.rotation.y = this.orbitYaw + Math.sin(this.elapsed * 2 + grp.position.x) * 0.08;
@@ -1775,94 +3264,368 @@ export class SolmarEngine {
   }
 
   // ==================== BATTLE SIMULATION ====================
+  private playerUnit(): BattleUnit | undefined { return this.battleUnits.find((u) => u.id === this.playerUnitId); }
+  /** Summed worth of everyone still in the fight; counted at most three times a second. */
+  private powerOf(side: Side): number {
+    const p = this.power;
+    if (p.at < 0 || this.elapsed - p.at > 0.3) {
+      p.at = this.elapsed;
+      p.ally = this.waves.power('ally');
+      p.enemy = this.waves.power('enemy');
+      this.battleUnits.forEach((u) => { if (u.alive && !u.fleeing) p[u.side] += u.power * (0.4 + 0.6 * (u.hp / u.maxHp)); });
+    }
+    return p[side];
+  }
+  private weaponOf(u: BattleUnit): WeaponProfile { return u.alt ?? u.profile.weapons[u.weapon] ?? u.profile.weapons[0]; }
+  private weaponName(u: BattleUnit, w: WeaponProfile): string {
+    if (w.itemId) return this.battleStart?.find(w.itemId)?.customHeirloom ? this.battleStart.find(w.itemId)!.name : `@item.${w.itemId}`;
+    if (u.def && u.weapon === 0) return `@tweapon.${u.def.id}`;
+    return u.def ? '@hud.sidearm' : '@hud.fists';
+  }
+
   private tickBattle(simDt: number, realDt: number, inp: ReturnType<InputManager['consume']>): void {
+    this.frameNo++;
+    if (this.deploying) { this.tickDeploy(realDt, inp); return; }
+    this.battleTime += simDt;
     if (inp.justCycleCamera) this.cycleBattleCamera();
-    if (inp.justCommandWheel) this.toggleSlowMo();
-    if (inp.justSquad) this.selectSquad(inp.justSquad);
+    if (inp.justSquad) this.selectSquad(inp.justSquad, inp.addSquad);
+    if (inp.justNames) this.toggleNames();
     if (inp.justOrder) this.issueOrder(inp.justOrder);
     if (inp.justFormation) this.issueFormation(inp.justFormation);
-    if (inp.justToggleWeaponMode) {
-      this.weaponModeAlt = !this.weaponModeAlt;
-      this.pushTelemetry(`Weapon stance: ${this.weaponModeAlt ? 'Alternate (2H / Thrust)' : 'Standard'}`, 'neutral');
-    }
-    if (inp.justSlot !== null) {
-      this.activeWeaponSlot = inp.justSlot;
-    }
-
-    const player = this.battleUnits.find((u) => u.id === this.playerUnitId);
+    if (inp.justToggleFire) this.setHoldFire();
+    if (inp.justDismountOrder) this.toggleDismount();
+    if (inp.justMenu) this.onBattleMenu?.(inp.justMenu, null);
+    if (inp.justPick !== null) this.onBattleMenu?.(null, inp.justPick);
 
     if (this.battleSetup?.type === 'naval') this.tickNaval(simDt, inp.moveX);
-    if (this.battleSetup?.type === 'siege') this.tickRam(simDt);
+    if (this.walls) { this.tickGate(simDt); this.tickEngines(); }
 
     this.battleUnits.forEach((u) => {
       u.stunTimer = Math.max(0, u.stunTimer - simDt);
       u.attackCooldown = Math.max(0, u.attackCooldown - simDt);
       u.guardTimer = Math.max(0, u.guardTimer - simDt);
+      u.crowd = 0;
       if (u.pending && u.alive) {
         u.pending.t -= simDt;
         if (u.pending.t <= 0) {
           const { release } = u.pending;
           u.pending = null;
+          u.telegraph = null;
           release();
         }
       }
     });
+    this.battleUnits.forEach((u) => { if (u.alive && u.target?.alive && Math.hypot(u.target.x - u.x, u.target.z - u.z) < 4) u.target.crowd++; });
+    this.fillGrids();
 
-    if (player && player.alive && player.isPlayer) this.tickPlayer(player, simDt, inp);
+    this.battleUnits.forEach((u) => { if (u.sweep) this.tickSweep(u, simDt); });
 
-    const aliveAllies = this.battleUnits.filter((u) => u.side === 'ally' && u.alive);
-    const aliveEnemies = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive);
+    const player = this.playerUnit();
+    if (player?.alive && player.isPlayer) this.tickPlayer(player, simDt, realDt, inp);
 
+    const allies = this.battleUnits.filter((u) => u.side === 'ally' && u.alive);
+    const enemies = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive);
+    this.tickCommand(simDt, allies, enemies, player);
+    this.placeSquads('ally', allies);
+    this.placeSquads('enemy', enemies);
+    // Men near the player decide every frame; far ones about ten times a second, and only walk in between
+    const stride = Math.max(1, Math.min(6, Math.round(0.1 / Math.max(0.008, simDt))));
     this.battleUnits.forEach((u) => {
       if (!u.alive || u.isPlayer) return;
-      this.tickTroop(u, u.side === 'ally' ? aliveEnemies : aliveAllies, simDt);
+      if (stride > 1 && !u.pending && !u.sweep && (u.id + this.frameNo) % stride && player && Math.hypot(u.x - player.x, u.z - player.z) > 32) { this.advance(u, simDt); return; }
+      const far = stride > 1 && !!player && Math.hypot(u.x - player.x, u.z - player.z) > 32;
+      this.tickTroop(u, far ? simDt * stride : simDt, simDt);
     });
-    this.separate(aliveAllies, simDt);
-    this.separate(aliveEnemies, simDt);
-    this.battleUnits.forEach((u) => this.poseUnit(u, simDt));
+    this.fillGrids();
+    this.separate(simDt);
+    this.poseAll(simDt);
     this.tickFallen(simDt);
-    this.tickProjectiles(simDt, aliveAllies, aliveEnemies);
+    this.tickProjectiles(simDt);
+    this.reinforce('ally', allies.length);
+    this.reinforce('enemy', enemies.length);
+    this.passCommand(allies);
+    this.checkEnd();
 
-    // Automatic reinforcement waves when casualties drop active crowd
-    if (aliveAllies.length < 8 && this.allyQueue.length > 0) {
-      this.spawnWave('ally', 4);
-      this.pushTelemetry('Allied reinforcement wave arrived!', 'positive');
-    }
-    if (aliveEnemies.length < 8 && this.enemyQueue.length > 0) {
-      this.spawnWave('enemy', 4);
-    }
-
-    // Troop Take-Over if player is knocked unconscious
-    if (player && !player.alive) {
-      const nextHost = aliveAllies.find((u) => u.alive);
-      if (nextHost) {
-        this.playerUnitId = nextHost.id;
-        this.pushTelemetry(`Taking command over ${nextHost.name} (Troop Take-Over)!`, 'gold');
-      }
-    }
-
-    // Check victory / defeat
-    const remAllies = this.battleUnits.filter((u) => u.side === 'ally' && u.alive).length + this.allyQueue.length;
-    const remEnemies = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive).length + this.enemyQueue.length;
-    if (remEnemies === 0) {
-      this.battleRunning = false;
-      this.battleOutcome = 'victory';
-      this.lootGold = Math.round(180 + this.playerKills * 45 + this.captivesTaken * 30);
-      audio.playVictoryFanfare();
-      this.emitBattleSnapshot();
-    } else if (remAllies === 0) {
-      this.battleRunning = false;
-      this.battleOutcome = 'defeat';
-      this.emitBattleSnapshot();
-    }
-
-    this.updateBattleCamera(realDt, player);
-
+    this.updateBattleCamera(realDt, this.playerUnit());
     this.snapshotTimer += realDt;
-    if (this.snapshotTimer >= 0.14) {
+    if (this.snapshotTimer >= 0.12) {
       this.snapshotTimer = 0;
       this.emitBattleSnapshot();
     }
+  }
+
+  private fillGrids(): void {
+    const live: Record<Side, BattleUnit[]> = { ally: [], enemy: [] };
+    this.battleUnits.forEach((u) => { if (u.alive) live[u.side].push(u); });
+    this.grids.ally.rebuild(live.ally);
+    this.grids.enemy.rebuild(live.enemy);
+  }
+
+  private poseAll(dt: number, winner: Side | null = null): void {
+    this.pickRigs(dt || 0.016);
+    this.crowd?.begin();
+    _m1.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(_m1);
+    this.battleUnits.forEach((u) => this.poseUnit(u, dt, !!winner && u.side === winner));
+    for (const c of this.corpses) {
+      if (c.t < 1) { c.t = Math.min(1, c.t + dt / 0.95); c.man.fall!.at = c.t; }
+      this.drawMan(c.man, c.cloth);
+    }
+    this.crowd?.commit();
+  }
+  private drawMan(m: CrowdMan, cloth: string): void {
+    _ball.center.set(m.x, m.y + 1.1, m.z);
+    // A little slack keeps the shadows of men just out of view
+    if (!this.frustum.intersectsSphere(_ball)) return;
+    const c = this.camera.position;
+    this.crowd!.add(m, cloth, Math.hypot(m.x - c.x, m.y - c.y, m.z - c.z));
+  }
+
+  /** The next phase of the battle: a horn, a banner, and fresh men on the road they came by. */
+  private reinforce(side: Side, alive: number): void {
+    let actors = 0;
+    if (this.waves.waiting(side)) this.battleUnits.forEach((u) => { if (u.alive && u.side === side) actors += u.mounted ? 2 : 1; });
+    const men = this.waves.next(side, alive, actors);
+    if (!men) return;
+    this.spawnWave(side, men);
+    this.power.at = -1;
+    // Fresh banners on the ridge put heart into everyone who sees them
+    this.heart[side] = Math.min(16, this.heart[side] + 7);
+    const was = this.wave && this.wave.until > this.elapsed && this.wave.phase === this.waves.phase ? this.wave : null;
+    this.wave = { phase: this.waves.phase, ally: (was?.ally ?? 0) + (side === 'ally' ? men.length : 0), enemy: (was?.enemy ?? 0) + (side === 'enemy' ? men.length : 0), until: this.elapsed + 5 };
+    audio.playHorn();
+    this.pushTelemetry(side === 'ally' ? 'tel.reinforce' : 'tel.foeWave', { n: men.length }, side === 'ally' ? 'positive' : 'negative');
+  }
+
+  // ---- Order of Battle ----
+  private tickDeploy(dt: number, inp: ReturnType<InputManager['consume']>): void {
+    if (inp.justSquad) this.selectSquad(inp.justSquad, inp.addSquad);
+    if (inp.justFormation) this.issueFormation(inp.justFormation);
+    const player = this.playerUnit();
+    this.placeSquads('ally', this.battleUnits.filter((u) => u.side === 'ally' && u.alive));
+    this.battleUnits.forEach((u) => {
+      if (u.isPlayer || u.side !== 'ally') return;
+      const dx = u.slotX - u.x;
+      const dz = u.slotZ - u.z;
+      const d = Math.hypot(dx, dz);
+      const v = Math.min(14, d * 5);
+      u.vx = d > 0.05 ? (dx / d) * v : 0;
+      u.vz = d > 0.05 ? (dz / d) * v : 0;
+      u.x += u.vx * dt;
+      u.z += u.vz * dt;
+      const want = d > 0.6 ? Math.atan2(dx, dz) : u.slotYaw;
+      u.yaw += Math.atan2(Math.sin(want - u.yaw), Math.cos(want - u.yaw)) * (1 - Math.exp(-dt * 9));
+    });
+    if (player && !this.atop) { const s = this.squads.ally.infantry; player.x = THREE.MathUtils.damp(player.x, s.x, 4, dt); player.z = THREE.MathUtils.damp(player.z, s.z + this.home.ally * 7, 4, dt); }
+    this.poseAll(dt);
+    this.updateDeployCamera(dt);
+    this.snapshotTimer += dt;
+    if (this.snapshotTimer >= 0.12) { this.snapshotTimer = 0; this.emitBattleSnapshot(); }
+  }
+  private updateDeployCamera(dt: number): void {
+    const h = this.home.ally;
+    const mid = this.squads.ally.infantry.z;
+    const cam = this.camera;
+    const far = Math.min(1.5, Math.max(1, 1.5 / cam.aspect + 0.15));
+    const k = this.frameNo < 3 ? 1 : 1 - Math.exp(-dt * 3);
+    cam.position.lerp(_v1.set(0, 40 * far + this.half * 0.1, mid * 0.85 + h * (36 * far)), k);
+    if (Math.abs(cam.fov - 50) > 0.1) { cam.fov = 50; cam.updateProjectionMatrix(); }
+    cam.lookAt(0, 0, mid * 0.85 + h * 5 * far);
+  }
+  /** Moves every man of one kind into another division. */
+  public assignDivision(troopId: string, squad: Squad): void {
+    if (!this.deploying) return;
+    this.divisions.set(troopId, squad);
+    this.battleUnits.forEach((u) => { if (u.side === 'ally' && u.def?.id === troopId && !u.isPlayer) u.squad = squad; });
+    this.seats.ally = {};
+    this.drillAll();
+    this.emitBattleSnapshot();
+  }
+  /** Puts a companion at the head of a division; what they know steadies everyone in it. */
+  public assignCaptain(squad: Squad, id: string | null): void {
+    if (!this.deploying) return;
+    SQUADS.forEach((q) => { if (id && this.captains[q] === id) delete this.captains[q]; });
+    if (id) this.captains[squad] = id;
+    else delete this.captains[squad];
+    this.battleUnits.forEach((u) => { if (id && u.captain === id) u.squad = squad; });
+    this.seats.ally = {};
+    this.drillAll();
+    audio.playClick();
+    this.emitBattleSnapshot();
+  }
+  private drillAll(): void {
+    this.battleUnits.forEach((u) => {
+      if (u.side !== 'ally' || !u.def || u.captain || !u.own) return;
+      const p = this.profileFor({ def: u.def, own: true }, 'ally');
+      u.profile = p; u.hp = u.maxHp = p.hp; u.shieldHp = u.shieldMaxHp = p.shieldHp;
+    });
+  }
+  public beginBattle(): void {
+    if (!this.deploying) return;
+    this.deploying = false;
+    this.setCommanding(false);
+    this.camFrom.p.copy(this.camera.position);
+    this.camFrom.q.copy(this.camera.quaternion);
+    this.camBlend = 0;
+    this.battleUnits.forEach((u) => { u.vx = u.vz = 0; });
+    audio.playHorn();
+    this.pushTelemetry('tel.begin', undefined, 'gold');
+    this.emitBattleSnapshot();
+  }
+
+  /** When the hero falls the nearest of their men steps up, fully under the player's hand. */
+  private passCommand(allies: BattleUnit[]): void {
+    const p = this.playerUnit();
+    if (p?.alive) return;
+    const next = allies.filter((u) => u.alive && !u.fleeing).sort((a, b) => Number(b.own) - Number(a.own) || b.power - a.power)[0];
+    if (!next || next.isPlayer) return;
+    this.takeOver(next);
+  }
+  private takeOver(next: BattleUnit): void {
+    this.serving = null;
+    this.sheathed = false;
+    this.lockId = null;
+    this.atop = this.onWalk(next);
+    next.isPlayer = true;
+    this.raise(next);
+    next.pending = null;
+    next.telegraph = null;
+    this.playerUnitId = next.id;
+    this.battleCamYaw = next.yaw;
+    this.pushTelemetry('tel.takeover', { name: next.name }, 'gold');
+  }
+
+  private checkEnd(): void {
+    const left = (side: Side): number => this.battleUnits.reduce((v, u) => v + (u.side === side && u.alive ? 1 : 0), 0) + this.waves.waiting(side);
+    if (left('enemy') === 0) this.endBattle('victory');
+    else if (left('ally') === 0) this.endBattle('defeat');
+  }
+
+  /** Morale, the phase of the fight, and the enemy commander's standing orders. */
+  private tickCommand(dt: number, allies: BattleUnit[], enemies: BattleUnit[], player: BattleUnit | undefined): void {
+    this.commandTimer -= dt;
+    if (this.commandTimer > 0 || !this.battleSetup || !this.battleStart) return;
+    this.commandTimer = 0.4;
+    const setup = this.battleSetup;
+    const pa = this.powerOf('ally');
+    const pe = this.powerOf('enemy');
+    const share = pa / Math.max(1, pa + pe);
+    const lost = (side: Side): number => {
+      const now = side === 'ally' ? allies.filter((u) => !u.fleeing).length + this.waves.waiting('ally') : enemies.filter((u) => !u.fleeing).length + this.waves.waiting('enemy');
+      return 1 - now / Math.max(1, this.startCount[side]);
+    };
+    const la = lost('ally');
+    const le = lost('enemy');
+    const start = this.battleStart.morale * (1 + this.battleStart.perk('battle_morale'));
+    this.heart.ally *= 0.985;
+    this.heart.enemy *= 0.985;
+    // Men behind a standing wall hold where men in the open would run
+    const nerve = (side: Side): number => (this.walls && this.stormer !== side ? (this.siegeGateHp > 0 ? 24 : this.innerHp > 0 ? 12 : 0) : 0) + (side === 'ally' ? this.battleStart!.perk('ban_nerve') * 100 : 0) + this.heart[side];
+    this.morale = { ally: Math.min(100, hostMorale(38 + start * 0.45, la, le, share) + nerve('ally')), enemy: Math.min(100, hostMorale(62, le, la, 1 - share) + nerve('enemy')) };
+    if (setup.type === 'field' || this.walls) {
+      (['ally', 'enemy'] as const).forEach((side) => {
+        if (this.broken[side] || this.morale[side] > ROUT_AT || this.startCount[side] < 3) return;
+        this.broken[side] = true;
+        this.waves.close(side);
+        this.power.at = -1;
+        this.battleUnits.forEach((u) => { if (u.side === side && u.alive && !u.isPlayer) { u.fleeing = true; u.pending = null; } });
+        this.pushTelemetry(side === 'ally' ? 'tel.selfRout' : 'tel.rout', undefined, side === 'ally' ? 'negative' : 'gold');
+      });
+    }
+
+    let gap = Infinity;
+    // A sample of the line is enough to know how far apart the hosts stand
+    const few = allies.length < enemies.length ? allies : enemies;
+    const other = this.grids[few === allies ? 'enemy' : 'ally'];
+    for (let i = 0; i < few.length; i += Math.max(1, Math.ceil(few.length / 40))) {
+      const a = few[i];
+      const e = other.best(a.x, a.z, this.half * 2.9, 0, (f) => Math.hypot(f.x - a.x, f.z - a.z));
+      if (e) gap = Math.min(gap, Math.hypot(e.x - a.x, e.z - a.z));
+    }
+    const quiet = this.battleTime - this.lastContact;
+    this.phase = this.lastContact === 0 && gap > 12 ? 'setup' : (share > 0.74 || share < 0.27) && this.lastContact > 0 ? 'dominance' : quiet > 9 ? 'standoff' : 'clash';
+
+    if (this.delegated.size && (setup.type === 'field' || this.walls)) {
+      const mine = {
+        gap, foePower: pe, myPower: pa, foeCount: enemies.length, myCount: allies.length,
+        foeArchers: enemies.filter((u) => u.profile.weapons[0].ranged).length, myArchers: allies.filter((u) => u.profile.weapons[0].ranged).length, myShields: allies.filter((u) => u.shieldHp > 0).length,
+      };
+      this.delegated.forEach((q) => { const plan = commanderPlan(q, mine, 'veteran', this.walls && this.stormer === 'enemy' && this.siegeGateHp > 0); Object.assign(this.squads.ally[q], { order: plan.order, formation: plan.formation, width: undefined }); });
+    }
+
+    // A man in sight of a drawn enemy does not stand and wait to be told
+    if (setup.type === 'arena' || setup.type === 'naval' || setup.stage === 'keep') {
+      SQUADS.forEach((q) => { this.squads.enemy[q].order = 'charge'; });
+      return;
+    }
+    const view = {
+      gap, foePower: pa, myPower: pe, foeCount: allies.length, myCount: enemies.length,
+      foeArchers: allies.filter((u) => u.profile.weapons[0].ranged).length, myArchers: enemies.filter((u) => u.profile.weapons[0].ranged).length, myShields: enemies.filter((u) => u.shieldHp > 0).length,
+    };
+    const manned = this.walls && this.stormer === 'ally';
+    const holdWalls = manned && this.siegeGateHp > 0 && !allies.some((u) => u.z < WALL_Z - 1);
+    if (this.walls && !manned) { SQUADS.forEach((q) => { Object.assign(this.squads.enemy[q], { order: q === 'archers' && gap > 7 ? 'advance' : 'charge', formation: 'line' }); }); return; }
+    // The gate is down: the defenders pack the breach shoulder to shoulder and let the attackers come to them
+    const plug = manned && this.siegeGateHp <= 0 && gap > 3.5 && enemies.length > 5;
+    if (plug) {
+      Object.assign(this.squads.enemy.infantry, { order: 'stop', formation: 'shield_wall', x: 0, z: WALL_Z - 5, yaw: 0, width: 7 });
+      return;
+    }
+    SQUADS.forEach((q) => {
+      const plan = commanderPlan(q, view, this.battleStart!.rules.combatAI, holdWalls);
+      const s = this.squads.enemy[q];
+      if (holdWalls) { s.order = 'stop'; s.formation = q === 'archers' ? 'line' : plan.formation; return; }
+      if (manned && q === 'archers' && this.innerHp > 0 && enemies.length > 12) return;
+      s.order = this.waves.waiting('enemy') + enemies.length < 7 ? 'charge' : plan.order;
+      s.formation = plan.formation;
+      this.flanking = plan.flank || this.flanking;
+      if (player) s.yaw = Math.atan2(player.x - s.x, player.z - s.z);
+    });
+  }
+
+  /** Moves each formation's anchor by its order and gives every man his place in it. */
+  private placeSquads(side: Side, units: BattleUnit[]): void {
+    const player = this.playerUnit();
+    const by: Record<Squad, BattleUnit[]> = { infantry: [], archers: [], cavalry: [], horse_archers: [], skirmishers: [], guard: [], left: [], right: [] };
+    units.forEach((u) => { if (!u.isPlayer) by[u.squad].push(u); });
+    let foe: { x: number; z: number } | null | undefined;
+    const middle = (list: BattleUnit[]): { x: number; z: number } => { let x = 0; let z = 0; for (const u of list) { x += u.x; z += u.z; } return { x: x / list.length, z: z / list.length }; };
+    SQUADS.forEach((q) => {
+      const s = this.squads[side][q];
+      const men = by[q];
+      if (!men.length) return;
+      if (side === 'ally' && s.order === 'follow' && player) {
+        const at = slotAt({ x: player.x, z: player.z, yaw: this.battleCamYaw }, { side: q === 'cavalry' ? 8 : q === 'horse_archers' ? -8 : 0, ahead: q === 'archers' ? -8 : q === 'skirmishers' ? -6 : -4 });
+        s.x = at.x; s.z = at.z; s.yaw = this.battleCamYaw;
+      }
+      if (s.order === 'advance' || s.order === 'fallback') {
+        if (foe === undefined) { const f = this.battleUnits.filter((u) => u.alive && u.side !== side); foe = f.length ? middle(f) : null; }
+        if (foe) {
+          const c = middle(men);
+          const d = Math.max(1, Math.hypot(foe.x - c.x, foe.z - c.z));
+          const step = s.order === 'advance' ? Math.min(4, d) : -4;
+          s.yaw = Math.atan2(foe.x - c.x, foe.z - c.z);
+          s.x = THREE.MathUtils.clamp(c.x + ((foe.x - c.x) / d) * step, -this.half + 5, this.half - 5);
+          s.z = THREE.MathUtils.clamp(c.z + ((foe.z - c.z) / d) * step, -this.half + 5, this.half - 5);
+        }
+      }
+      // Files close up only once gaps are worth closing, so one man down does not set the whole line shuffling
+      const key = `${s.formation}|${s.width ?? 0}`;
+      let hold = this.seats[side][q];
+      if (!hold || hold.key !== key || men.length < hold.n * 0.85 || men.some((u) => u.seat < 0)) {
+        hold = { n: men.length, key };
+        this.seats[side][q] = hold;
+        men.forEach((u, i) => { u.seat = i; });
+      }
+      const rule = FORMATION_RULES[s.formation];
+      const n = hold.n;
+      men.forEach((u) => {
+        const at = slotAt(s, slotOffset(s.formation, Math.min(u.seat, n - 1), n, u.mounted, s.width));
+        u.slotX = THREE.MathUtils.clamp(at.x, -this.half + 2, this.half - 2);
+        u.slotZ = THREE.MathUtils.clamp(at.z, -this.half + 2, this.half - 2);
+        u.slotYaw = rule.outward ? Math.atan2(at.x - s.x, at.z - s.z) : s.yaw;
+      });
+    });
   }
 
   /** After the last blow: bodies finish falling and the winners raise their arms. */
@@ -1872,153 +3635,763 @@ export class SolmarEngine {
       u.vx = 0;
       u.vz = 0;
       u.pending = null;
-      this.poseUnit(u, dt, u.side === won);
     });
+    this.poseAll(dt, won);
     this.tickFallen(dt);
-    this.tickProjectiles(dt, [], []);
-    this.updateBattleCamera(dt, this.battleUnits.find((u) => u.id === this.playerUnitId));
+    this.tickProjectiles(dt);
+    this.updateBattleCamera(dt, this.playerUnit());
   }
 
-  private tickPlayer(player: BattleUnit, dt: number, inp: ReturnType<InputManager['consume']>): void {
+  // ---- The player ----
+  private tickPlayer(player: BattleUnit, dt: number, realDt: number, inp: ReturnType<InputManager['consume']>): void {
     const fwdX = Math.sin(this.battleCamYaw);
     const fwdZ = Math.cos(this.battleCamYaw);
     const rightX = -Math.cos(this.battleCamYaw);
     const rightZ = Math.sin(this.battleCamYaw);
-    const mounted = !!player.rig?.mounted;
-    const crouch = inp.crouch && !mounted;
-    const moveSpd = player.troopDef.speed * (crouch ? 0.32 : inp.sprint ? 1.25 : 1.0);
+    const crouch = inp.crouch && !player.mounted;
+    this.crouching = crouch;
+    this.walking = inp.walk;
+    if (inp.justDrop) this.dropWeapon(player);
+    if (inp.justSheathe) this.sheathe(player);
+    if (inp.justToggleGrip) this.cycleGrip(player);
+    if (inp.justLock) this.toggleLock(player);
+    this.trackLock(player, realDt);
+    const weapon = this.weaponOf(player);
+    if (this.sheathed && (inp.justAttackDir || inp.aiming || inp.blocking)) this.sheathe(player, false);
+    this.playerBlocking = inp.blocking && player.stunTimer <= 0 && !(weapon.ranged && player.shieldHp <= 0);
+    if (this.playerBlocking) {
+      const auto = this.battleStart?.rules.blocking === 'auto';
+      const guard = auto ? null : inp.stance;
+      if (player.guard === null || guard !== this.playerGuard) player.guardAt = this.battleTime;
+      this.playerGuard = guard;
+      player.guard = guard ?? 'up';
+    } else {
+      player.guard = null;
+      this.playerGuard = null;
+    }
+    const base = player.mounted ? player.profile.mountSpeed : player.profile.footSpeed;
+    const spd = (this.serving ? 0 : base) * (this.sheathed ? 1.1 : 1) * (crouch ? 0.4 : this.playerBlocking ? 0.55 : inp.walk ? 0.42 : player.mode === 'brace' && !player.mounted ? 0.3 : inp.sprint ? 1.12 : player.mounted ? 1 : 0.92) * (player.stunTimer > 0 ? 0.25 : 1);
     // Weight: momentum builds and bleeds off instead of snapping
-    const grip = mounted ? 3.6 : 11;
-    player.vx = THREE.MathUtils.damp(player.vx, (fwdX * inp.moveZ + rightX * inp.moveX) * moveSpd, grip, dt);
-    player.vz = THREE.MathUtils.damp(player.vz, (fwdZ * inp.moveZ + rightZ * inp.moveX) * moveSpd, grip, dt);
-    player.x = THREE.MathUtils.clamp(player.x + player.vx * dt, -65, 65);
-    player.z = THREE.MathUtils.clamp(player.z + player.vz * dt, -65, 65);
-    this.confine(player);
+    if (player.mounted) this.rideTowards(player, fwdX * inp.moveZ + rightX * inp.moveX, fwdZ * inp.moveZ + rightZ * inp.moveX, spd, inp.moveZ < -0.5, dt);
+    else {
+      player.vx = THREE.MathUtils.damp(player.vx, (fwdX * inp.moveZ + rightX * inp.moveX) * spd, 11, dt);
+      player.vz = THREE.MathUtils.damp(player.vz, (fwdZ * inp.moveZ + rightZ * inp.moveX) * spd, 11, dt);
+      this.mountedHeading = this.battleCamYaw;
+    }
+    this.learn(player, player.mounted ? 'riding' : 'athletics', Math.hypot(player.vx, player.vz) * dt * (player.mounted ? 0.12 : 0.22));
+    this.advance(player, dt);
     if (inp.justJump && this.jumpTimer <= 0) this.jumpTimer = 0.72;
     this.jumpTimer = Math.max(0, this.jumpTimer - dt);
+    // On horseback the mount keeps its own heading while the rider looks and strikes elsewhere
     player.yaw = this.battleCamYaw;
     player.motion.crouching = crouch;
-    player.motion.aimPitch = this.battleCamPitch - 0.2;
-    this.playerBlocking = inp.blocking;
+    player.motion.aimPitch = this.battleCamPitch - 0.1;
+    const couch = (weapon.kind === 'lance' || weapon.kind === 'spear') && player.mounted && Math.hypot(player.vx, player.vz) > 5.5 && player.mode !== 'thrust';
+    player.motion.couched = couch && !player.pending;
+    if (couch) this.trample(player, true);
+    else if (player.mounted) this.trample(player, false);
 
-    if (inp.justMount) {
-      this.pushTelemetry(player.troopDef.mounted ? 'Spurs ready — charge momentum active.' : 'No mount nearby.', 'neutral');
+    if (inp.justMount) this.useHere(player);
+    if (inp.justSlot !== null) this.drawWeapon(player, inp.justSlot);
+    if (inp.justCycleWeapon) this.drawWeapon(player, (player.weapon + inp.justCycleWeapon + player.profile.weapons.length) % player.profile.weapons.length);
+    if (player.stunTimer > 0) { this.drawTime = 0; return; }
+    if (this.serving) {
+      this.drawTime = 0;
+      if (inp.justAttackDir || inp.justReleaseRanged) this.firePiece(this.serving, this.aimPoint(player));
+      return;
     }
 
     if (inp.justKick && player.attackCooldown <= 0) {
-      player.attackCooldown = 0.65;
+      player.attackCooldown = 0.9;
       audio.playShieldBlock();
-      const delay = player.rig?.bash(0.5) ?? 0;
-      player.pending = { t: delay, release: () => this.performPlayerBash(player) };
+      player.pending = { t: this.perform(player, 'ShieldBash', 0.5), release: () => this.performPlayerBash(player) };
     }
-
-    if (inp.justAttackDir && player.attackCooldown <= 0) {
-      this.performPlayerAttack(player, inp.justAttackDir);
+    if (weapon.ranged) {
+      const ready = player.attackCooldown <= 0 && player.ammo[player.weapon] > 0;
+      if (inp.aiming && ready) this.drawTime += realDt;
+      else if (this.drawTime > 0.18 && ready) {
+        const steady = this.aimSteady();
+        this.drawTime = 0;
+        player.attackCooldown = reloadTime(weapon.kind, weapon.skill) * 0.62;
+        const thrown = weapon.kind !== 'bow' && weapon.kind !== 'crossbow';
+        const delay = thrown ? this.strikeWith(player, 'up', 0.6, true) : this.perform(player, 'Shoot', 0.5);
+        player.pending = { t: delay * 0.6, release: () => { const a = this.aimPoint(player); this.shoot(player, weapon, a.x, a.y, a.z, steady); } };
+      } else if (!inp.aiming) this.drawTime = 0;
+      if (inp.justAttackDir && player.ammo[player.weapon] <= 0) this.pushTelemetry('tel.noAmmo', undefined, 'negative');
+    } else {
+      this.drawTime = 0;
+      if (inp.justAttackDir && player.attackCooldown <= 0) this.performPlayerAttack(player, weapon, inp.justAttackDir);
     }
     this.lastAttackTimer = Math.max(0, this.lastAttackTimer - dt);
   }
 
-  private tickTroop(u: BattleUnit, foes: BattleUnit[], dt: number): void {
-    if (u.stunTimer > 0) {
-      u.vx = THREE.MathUtils.damp(u.vx, 0, 8, dt);
-      u.vz = THREE.MathUtils.damp(u.vz, 0, 8, dt);
-      return;
+  /** Momentum on horseback: speed builds slowly, the turning circle widens with it, and a hard stop rears. */
+  private rideTowards(u: BattleUnit, wx: number, wz: number, top: number, brake: boolean, dt: number): void {
+    const want = Math.hypot(wx, wz);
+    const speed = Math.hypot(u.vx, u.vz);
+    if (speed > 0.6) this.mountedHeading = Math.atan2(u.vx, u.vz);
+    if (brake && speed > 5.5 && u.rear <= 0) {
+      u.rear = 0.85;
+      this.particles.puff(u.x, u.y, u.z, 0.9, 4);
+      this.kick.pitch -= 0.02;
     }
-    let nearest: BattleUnit | null = null;
-    let bestDist = Infinity;
-    for (const f of foes) {
-      if (!f.alive) continue;
-      const d = Math.hypot(f.x - u.x, f.z - u.z);
-      if (d < bestDist) {
-        bestDist = d;
-        nearest = f;
+    const hold = brake && speed > 0.8;
+    const v = THREE.MathUtils.damp(speed, hold || u.rear > 0 ? 0 : Math.min(1, want) * top, hold || u.rear > 0 ? 3.2 : want > 0.05 ? 1.15 : 0.9, dt);
+    let head = this.mountedHeading;
+    if (want > 0.05 && !hold) {
+      const aim = Math.atan2(wx, wz);
+      const turn = Math.atan2(Math.sin(aim - head), Math.cos(aim - head));
+      const rate = turnRate(speed) * dt;
+      head += THREE.MathUtils.clamp(turn, -rate, rate);
+    }
+    this.mountedHeading = head;
+    u.vx = Math.sin(head) * v;
+    u.vz = Math.cos(head) * v;
+  }
+
+  /** Spread multiplier while drawing: settles over a second, tires after three. */
+  private aimSteady(): number {
+    return this.drawTime < 0.9 ? 2.6 - this.drawTime * 1.8 : 1 + Math.max(0, this.drawTime - 3) * 0.6;
+  }
+  private aimPoint(player: BattleUnit): THREE.Vector3 {
+    const seen = this.enemyInSight(player);
+    const range = seen ? seen.distance + this.camera.position.distanceTo(_v2.set(player.x, player.y + 1.4, player.z)) * 0.6 : 45;
+    this.camera.getWorldDirection(_v1);
+    return new THREE.Vector3().copy(this.camera.position).addScaledVector(_v1, range);
+  }
+
+  private drawWeapon(u: BattleUnit, slot: number): void {
+    if (slot === u.weapon || !u.profile.weapons[slot]) return;
+    u.weapon = slot;
+    u.alt = null;
+    u.mode = undefined;
+    if (u.isPlayer) this.sheathed = false;
+    u.attackCooldown = Math.max(u.attackCooldown, 0.45);
+    u.pending = null;
+    this.dress(u);
+    if (u.isPlayer) { audio.playClick(); this.pushTelemetry('tel.weapon', { name: this.weaponName(u, this.weaponOf(u)) }, 'neutral'); }
+  }
+  /** Rebuilds the figure after a weapon, shield or horse changes. */
+  private dress(u: BattleUnit): void {
+    if (!u.rig) return;
+    const w = this.weaponOf(u);
+    if (u.isHero && this.battleStart) {
+      const { hero, find } = this.battleStart;
+      const kit = hero.loadouts[hero.activeLoadout];
+      const slot = (['weapon0', 'weapon1', 'weapon2', 'weapon3'] as const).findIndex((k) => kit[k] === w.itemId);
+      const look = heroLook(hero, find, { drawn: slot, onFoot: !u.mounted, colors: { cloth: hero.banner.primaryColor, trim: hero.banner.secondaryColor } });
+      if (u.shieldHp <= 0) { look.hasShield = false; if (look.look) look.look = { ...look.look, shieldOnBack: false }; }
+      if (u.isPlayer && this.sheathed) { look.unarmed = true; look.hasShield = false; }
+      u.look = { ...look, scale: 1 };
+    } else {
+      u.look = { ...u.look, weaponKind: w.kind, mounted: u.mounted, hasShield: u.shieldHp > 0 && !w.twoHanded };
+    }
+    u.rig.outfit(u.look);
+    this.lighting.adopt(u.rig.root);
+  }
+  private setMounted(u: BattleUnit, on: boolean): void {
+    u.mounted = on;
+    u.pass = null;
+    u.attackCooldown = Math.max(u.attackCooldown, 0.8);
+    this.dress(u);
+  }
+  private toggleMount(u: BattleUnit): void {
+    if (u.mounted) this.setMounted(u, false);
+    else if (u.mountHp > 0 && this.battleSetup?.type === 'field') { this.setMounted(u, true); this.pushTelemetry('tel.whistle', undefined, 'neutral'); }
+    else this.pushTelemetry('tel.noMount', undefined, 'neutral');
+  }
+
+  private performPlayerAttack(player: BattleUnit, w: WeaponProfile, dir: AttackDir): void {
+    const time = swingTime(w.speed, w.skill);
+    player.attackCooldown = time * 0.72;
+    this.lastAttackDir = dir;
+    this.lastAttackTimer = 0.5;
+    this.onBattleAction?.('swing', dir);
+    audio.playSwordSwing();
+    const riposte = this.elapsed < this.riposteUntil ? 1.25 : 1;
+    this.riposteUntil = 0;
+    // The crosshair picks the height: look up for the helm, down for the legs
+    const eye = player.mounted ? 2.05 : 1.18;
+    const lift = -Math.tan(this.battleCamPitch - 0.16) * 2;
+    const aimY = player.y + THREE.MathUtils.clamp(eye + (dir === 'up' ? 0.25 : 0) + lift + (player.mounted ? -0.65 : 0), 0.3, player.mounted ? 2.6 : 1.8);
+    player.pending = {
+      t: Math.max(0, this.strikeWith(player, dir, time * 0.72) - ACTIVE_WINDOW / 2),
+      release: () => {
+        player.sweep = { t: 0, dir, w, aimY, scale: riposte, left: (dir === 'left' || dir === 'right') ? (w.twoHanded ? 3 : 2) : 1, hit: new Set(), foe: null, landed: false, edge: false };
+      },
+    };
+  }
+
+  /** Carries the edge along its arc and lands it on whatever it really crosses. */
+  private tickSweep(u: BattleUnit, dt: number): void {
+    const s = u.sweep!;
+    // Time stands still during a hit-stop: the edge must not land again on the same instant
+    if (dt <= 0) return;
+    if (!u.alive || u.stunTimer > 0.4) { u.sweep = null; return; }
+    const k0 = s.t / ACTIVE_WINDOW;
+    s.t += dt;
+    const k1 = Math.min(1, s.t / ACTIVE_WINDOW);
+    const reach = s.w.reach + (u.mounted ? 0.9 : u.isPlayer ? 0.45 : 0.6);
+    const ff = this.battleStart?.rules.friendlyFire ?? 0;
+    const near: { t: BattleUnit; d: number; y: number; edge: boolean }[] = [];
+    const cross = (t: BattleUnit): void => {
+      if (!t.alive || t === u || s.hit.has(t.id)) return;
+      const friend = t.side === u.side;
+      const dx = t.x - u.x;
+      const dz = t.z - u.z;
+      const d = Math.hypot(dx, dz);
+      if (d > reach + 1 || (friend && d > 1.4)) return;
+      const bearing = Math.atan2(Math.sin(Math.atan2(dx, dz) - u.yaw), Math.cos(Math.atan2(dx, dz) - u.yaw));
+      const radius = t.mounted ? 0.72 : 0.42;
+      const hit = sweepHits(s.dir, k0, k1, s.aimY, reach, { bearing, d: Math.max(0.05, d), radius, base: t.y, height: t.mounted ? 2.85 : 1.9 });
+      if (hit) near.push({ t, d, y: hit.y, edge: Math.abs(bearing) > 0.24 && s.dir !== 'up' });
+    };
+    this.grids[u.side === 'ally' ? 'enemy' : 'ally'].near(u.x, u.z, reach + 1, cross);
+    // Men make room for their own; only a careless hero can clip a friend
+    if (u.isPlayer && ff > 0) this.grids[u.side].near(u.x, u.z, 1.4, cross);
+    near.sort((a, b) => a.d - b.d);
+    const before = s.left;
+    for (const h of near) {
+      if (s.left <= 0) break;
+      s.hit.add(h.t.id);
+      s.left--;
+      const first = !s.landed;
+      s.landed = true;
+      const rel = h.y - h.t.y - (h.t.mounted ? 0.95 : 0);
+      this.meleeHit(u, h.t, s.w, s.dir, s.scale * (first ? 1 : 0.6) * (h.t.side === u.side ? ff : 1), undefined, rel, h.edge);
+    }
+    if (s.left < before && u.isPlayer) {
+      const heavy = s.w.twoHanded || u.mounted;
+      this.hitstopTimer = heavy ? 0.055 : 0.04;
+      this.battleShake = heavy ? 0.26 : 0.16;
+      const side = s.dir === 'left' ? 1 : s.dir === 'right' ? -1 : 0;
+      this.kick.yaw += side * 0.022;
+      this.kick.pitch += s.dir === 'up' ? 0.028 : s.dir === 'down' ? -0.016 : 0;
+    }
+    if (s.t < ACTIVE_WINDOW) return;
+    if (!s.landed && this.walls && u.side === this.stormer) this.strikeGate(u, s.w);
+    u.sweep = null;
+  }
+
+  private performPlayerBash(player: BattleUnit): void {
+    const force = 1 + (this.battleStart?.perk('bash_force') ?? 0);
+    this.grids.enemy.near(player.x, player.z, 2.4, (t) => {
+      if (!t.alive || t.mounted) return;
+      const d = Math.hypot(t.x - player.x, t.z - player.z);
+      if (d > 2.3 || this.facing(player, t) < 0.6) return;
+      t.stunTimer = 0.95 * force;
+      t.pending = null;
+      t.telegraph = null;
+      t.pushX += ((t.x - player.x) / Math.max(0.1, d)) * 1.1 * force;
+      t.pushZ += ((t.z - player.z) / Math.max(0.1, d)) * 1.1 * force;
+      t.rig?.jolt(1);
+      this.lastContact = this.battleTime;
+      this.particles.shieldFlash(t.x, t.y + 1.2, t.z);
+      this.particles.puff(t.x, t.y, t.z, 0.6, 2);
+      this.pushTelemetry('tel.bash', { name: t.name }, 'positive');
+    });
+  }
+
+  // ---- Soldiers ----
+  private facing(a: BattleUnit, b: BattleUnit): number {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    return (dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw)) / Math.max(0.1, Math.hypot(dx, dz));
+  }
+
+  private advance(u: BattleUnit, dt: number): void {
+    const oz = u.z;
+    const ox = u.x;
+    const e = this.half;
+    u.x = THREE.MathUtils.clamp(u.x + u.vx * dt, -e, e);
+    u.z = THREE.MathUtils.clamp(u.z + u.vz * dt, -e, e);
+    if (this.walls) {
+      for (let i = 0; i < 2; i++) {
+        const line = i ? INNER_Z : WALL_Z;
+        const crosses = (oz - line) * (u.z - line) <= 0 || Math.abs(u.z - line) < 1;
+        if (!crosses) continue;
+        // The garrison comes and goes by its own inner gate
+        if (i && this.home[u.side] < 0 && Math.abs(u.x) < 3) { u.x = THREE.MathUtils.clamp(u.x, -2.4, 2.4); continue; }
+        if (!i && this.onWalk(u)) { if (Math.abs(u.z - WALL_Z) > 0.7) u.z = WALL_Z + Math.sign(u.z - WALL_Z) * 0.7; if (u.isPlayer) u.x = Math.sign(u.x || 1) * THREE.MathUtils.clamp(Math.abs(u.x), 9.7, 28.8); continue; }
+        const p = this.openings(i).find((o) => Math.abs(u.x - o.x) < o.half + 0.2 && (o.ready <= this.battleTime || Math.abs(oz - line) < 1.2 || u.isPlayer));
+        if (!p) { u.z = oz >= line ? Math.max(oz, line + 1) : Math.min(oz, line - 1); u.vz = 0; continue; }
+        if (p.every && Math.abs(oz - line) >= 1 && Math.abs(u.z - line) < 1) p.ready = this.battleTime + p.every;
+        u.x = p.climb && !u.isPlayer ? ox : THREE.MathUtils.clamp(u.x, p.x - p.half, p.x + p.half);
       }
     }
-    if (!nearest) {
-      u.vx = THREE.MathUtils.damp(u.vx, 0, 5, dt);
-      u.vz = THREE.MathUtils.damp(u.vz, 0, 5, dt);
+    this.confine(u);
+  }
+  /** The man under the player's hand stands on the wall-walk. */
+  private atop = false;
+  /** A defender on the wall-walk: a bowman at his post, or the player once up there. */
+  private onWalk(u: BattleUnit): boolean { return u.isPlayer ? this.atop && u.alive && Math.abs(u.z - WALL_Z) < 1.8 : u.squad === 'archers' && !u.fleeing && this.home[u.side] < 0 && this.squads[u.side].archers.order !== 'charge' && Math.abs(u.z - WALL_Z) < 1.8; }
+  /** Every way through a wall that is open now: the gate once down, breaches, towers and ladders. */
+  private openings(i: number): Pass[] {
+    const down = i ? this.innerHp <= 0 : this.siegeGateHp <= 0;
+    return down ? [GATEWAY, ...this.passes[i]] : this.passes[i];
+  }
+  /** Height above the ground from ladders, tower bridges and the wall-walk itself. */
+  private liftOf(u: BattleUnit): number {
+    if (!this.walls) return 0;
+    if (this.onWalk(u)) {
+      // Gate roof, tower tops and the plain walk between them stand at different heights
+      const ax = Math.abs(u.x);
+      return ax < 3.9 ? 9.95 : ax < 9.2 || ax > 29.3 ? 12.05 : WALK_Y;
+    }
+    const d = Math.abs(u.z - WALL_Z);
+    if (d > 6.5) return 0;
+    const p = this.passes[0].find((o) => o.climb && Math.abs(u.x - o.x) < o.half + 0.4);
+    return p ? WALK_Y * (1 - smoothstep(2.2, 6.4, d)) : 0;
+  }
+
+  /** `dt` is the time since his last decision, `walk` the time since he last moved. */
+  private tickTroop(u: BattleUnit, dt: number, walk = dt): void {
+    const others = this.grids[u.side === 'ally' ? 'enemy' : 'ally'];
+    const slow = (k: number): void => {
+      u.vx = THREE.MathUtils.damp(u.vx, 0, k, dt);
+      u.vz = THREE.MathUtils.damp(u.vz, 0, k, dt);
+      this.advance(u, walk);
+    };
+    const turn = (want: number, k = 9): void => { u.yaw += Math.atan2(Math.sin(want - u.yaw), Math.cos(want - u.yaw)) * (1 - Math.exp(-dt * k)); };
+    if (u.stunTimer > 0) { slow(8); return; }
+    const squad = this.squads[u.side][u.squad];
+    const rule = FORMATION_RULES[squad.formation];
+    const top = u.mounted ? u.profile.mountSpeed : u.profile.footSpeed;
+    const go = (tx: number, tz: number, pace: number): void => {
+      const dx = tx - u.x;
+      const dz = tz - u.z;
+      const d = Math.max(0.01, Math.hypot(dx, dz));
+      const v = top * pace * Math.min(1, d / (u.mounted ? 3 : 0.8));
+      if (u.mounted) {
+        const now = Math.hypot(u.vx, u.vz);
+        const head = now > 0.6 ? Math.atan2(u.vx, u.vz) : u.yaw;
+        const want = Math.atan2(dx, dz);
+        const rate = turnRate(now) * dt;
+        const h = head + THREE.MathUtils.clamp(Math.atan2(Math.sin(want - head), Math.cos(want - head)), -rate, rate);
+        const s = THREE.MathUtils.damp(now, v, 1.7, dt);
+        u.vx = Math.sin(h) * s;
+        u.vz = Math.cos(h) * s;
+      } else {
+        u.vx = THREE.MathUtils.damp(u.vx, (dx / d) * v, 7, dt);
+        u.vz = THREE.MathUtils.damp(u.vz, (dz / d) * v, 7, dt);
+      }
+      this.advance(u, walk);
+    };
+
+    if (u.fleeing || squad.order === 'retreat') {
+      // Off the field by the nearest edge on their own side; a garrison falls back into the keep
+      const h = this.home[u.side];
+      turn(h > 0 ? 0 : Math.PI, 5);
+      if (this.walls && h < 0) { go(Math.abs(u.z - INNER_Z) < 8 && u.z > INNER_Z ? THREE.MathUtils.clamp(u.x, -2, 2) : u.x, -44, 1.08); if (u.z < -41) { u.alive = false; u.fled = true; } return; }
+      go(u.x * 1.02, h * this.half, 1.08);
+      if (Math.abs(u.z) > this.half - 4 || Math.abs(u.x) > this.half - 2) { u.alive = false; u.fled = true; }
       return;
     }
 
-    const foe = nearest;
+    // Choose a foe a few times a second, and stay with him unless somebody is much closer
+    if (this.battleTime >= u.thinkAt || !u.target?.alive) {
+      u.thinkAt = this.battleTime + 0.45 + Math.random() * 0.3;
+      const flank = this.flanking && u.side === 'enemy' && u.squad === 'cavalry';
+      const level = this.walls && u.lift > 4;
+      u.target = others.best(u.x, u.z, this.half * 2.9, flank ? 16 : 2, (f) => Math.hypot(f.x - u.x, f.z - u.z) + f.crowd * 0.9 + (f === u.target ? -2 : 0) + (f.fleeing ? 6 : 0) - (flank && f.profile.weapons[0].ranged ? 14 : 0) + (this.walls && !u.profile.weapons[0].ranged && Math.abs(f.lift - u.lift) > 4 && !level ? 12 : 0));
+    }
+    const foe = u.target;
+    if (!foe) {
+      if (squad.order === 'charge') slow(5);
+      else { go(u.slotX, u.slotZ, 0.6); turn(u.slotYaw, 4); }
+      return;
+    }
+
     const dx = foe.x - u.x;
     const dz = foe.z - u.z;
     const dist = Math.max(0.01, Math.hypot(dx, dz));
-    const want = Math.atan2(dx, dz);
-    u.yaw += Math.atan2(Math.sin(want - u.yaw), Math.cos(want - u.yaw)) * (1 - Math.exp(-dt * 9));
-
-    const isRanged = u.troopDef.role === 'archer' || u.troopDef.role === 'horse_archer';
-    const engageRange = isRanged && u.ammo > 0 ? 22 : u.troopDef.mounted ? 3.2 : 2.3;
+    if (u.rally) {
+      if (this.battleTime > u.rally.until || dist < 13 || Math.hypot(u.rally.x - u.x, u.rally.z - u.z) < 1) u.rally = null;
+      else { go(u.rally.x, u.rally.z, 0.72); turn(Math.atan2(u.rally.x - u.x, u.rally.z - u.z), 5); return; }
+    }
+    const ai = this.battleStart!.rules.combatAI;
+    const missiles = u.profile.weapons.findIndex((w, i) => w.ranged && u.ammo[i] > 0);
+    const wantsBow = missiles >= 0 && !squad.holdFire && (dist > 4.5 || u.mounted);
+    const melee = u.profile.weapons.findIndex((w) => !w.ranged);
+    const slot = wantsBow ? missiles : melee >= 0 ? melee : 0;
+    if (slot !== u.weapon && !u.pending) this.drawWeapon(u, slot);
+    const w = this.weaponOf(u);
+    const free = squad.order === 'charge' || this.battleSetup?.type === 'arena';
     const heldAtSea = this.battleSetup?.type === 'naval' && !this.shipsLocked();
-    let tx = 0;
-    let tz = 0;
+    // The first wall between this man and his mark, if any
+    const outside = this.home[u.side] > 0;
+    const parted = (l: number): boolean => (u.z - l) * (foe.z - l) < 0;
+    const wallAt = !this.walls || this.onWalk(u) ? -1 : outside ? (parted(WALL_Z) ? 0 : parted(INNER_Z) ? 1 : -1) : parted(INNER_Z) ? 1 : parted(WALL_Z) ? 0 : -1;
+    const walled = wallAt >= 0;
+    const reach = w.reach + (u.mounted ? 0.8 : 0.35) + (foe.mounted ? 0.4 : 0);
+    turn(Math.atan2(dx, dz));
 
-    if (u.order === 'stop' || u.order === 'fallback') {
-      const mult = u.order === 'fallback' ? -0.7 : 0;
-      tx = (dx / dist) * u.troopDef.speed * mult;
-      tz = (dz / dist) * u.troopDef.speed * mult;
-    } else if (dist > engageRange) {
-      if (!heldAtSea) {
-        tx = (dx / dist) * u.troopDef.speed;
-        tz = (dz / dist) * u.troopDef.speed;
+    // --- Archery ---
+    if (w.ranged && u.ammo[u.weapon] > 0) {
+      const range = MISSILE_RANGE[w.kind] ?? 14;
+      if (dist < range && u.attackCooldown <= 0 && !u.pending) {
+        u.attackCooldown = reloadTime(w.kind, w.skill) * (0.95 + Math.random() * 0.25);
+        const thrown = w.kind !== 'bow' && w.kind !== 'crossbow';
+        u.pending = {
+          t: thrown ? this.strikeWith(u, 'up', 0.8, true) : this.perform(u, 'Shoot', 1.1),
+          release: () => {
+            // Better archers shoot where the man will be
+            const flight = Math.hypot(foe.x - u.x, foe.z - u.z) / (MISSILE_SPEED[w.kind] ?? 26);
+            const lead = AI_SKILL[ai].lead * flight;
+            this.shoot(u, w, foe.x + foe.vx * lead, foe.y + (foe.mounted ? 2 : 1.2), foe.z + foe.vz * lead);
+          },
+        };
       }
-    } else if (u.attackCooldown <= 0 && !u.pending) {
-      if (isRanged && u.ammo > 0) {
-        u.ammo -= 1;
-        u.attackCooldown = 2.1 + Math.random() * 0.8;
-        const throwing = u.troopDef.weaponKind === 'javelin';
-        const delay = (throwing ? u.rig?.strike('up', 0.8, true) : u.rig?.shoot(1.25)) ?? 0;
-        u.pending = {
-          t: delay,
-          release: () => {
-            this.spawnProjectile(u.x + Math.sin(u.yaw) * 0.6, u.y + (u.rig?.mounted ? 2.3 : 1.5), u.z + Math.cos(u.yaw) * 0.6, foe.x, foe.y + 1.1, foe.z, u.side, u.troopDef.damage, u.name);
-            audio.playBowTwang();
-          },
-        };
-      } else {
-        u.attackCooldown = 1.05 + Math.random() * 0.45;
-        const dirs: AttackDir[] = ['up', 'left', 'right', 'down'];
-        const delay = u.rig?.strike(dirs[Math.floor(Math.random() * 4)], 0.7) ?? 0;
-        u.pending = {
-          t: delay,
-          release: () => {
-            if (foe.alive && Math.hypot(foe.x - u.x, foe.z - u.z) < engageRange + 1.3) this.resolveMeleeHit(u, foe, u.troopDef.damage, 1.0);
-          },
-        };
+      if (heldAtSea) { slow(5); return; }
+      if (u.mounted && free) {
+        // Horse archers ride a ring around their mark
+        const a = Math.atan2(u.x - foe.x, u.z - foe.z) + 0.5;
+        go(foe.x + Math.sin(a) * 17, foe.z + Math.cos(a) * 17, 0.9);
+      } else if (!free) go(u.slotX, u.slotZ, rule.pace);
+      else if (dist > range * 0.85) go(foe.x, foe.z, 0.85);
+      // Skirmishers give ground to anything coming at them, while they still have arrows
+      else if (dist < 9 && !foe.profile.weapons[0].ranged && AI_SKILL[ai].flank > 0 && this.battleSetup?.type === 'field') go(u.x - (dx / dist) * 5 + (u.id % 2 ? 1.5 : -1.5), u.z - (dz / dist) * 5, 0.8);
+      else slow(7);
+      u.motion.couched = false;
+      return;
+    }
+
+    // --- Melee ---
+    const inReach = dist <= reach && !walled;
+    if (inReach && u.attackCooldown <= 0 && !u.pending && this.facing(u, foe) > 0.6) this.soldierStrike(u, foe, w, ai);
+    const lancer = u.mounted && (w.kind === 'lance' || w.kind === 'spear');
+    const speed = Math.hypot(u.vx, u.vz);
+    u.motion.couched = lancer && dist < 16 && dist > reach && speed > 4.5;
+    if (u.mounted) this.trample(u, u.motion.couched);
+    if (heldAtSea) { slow(5); return; }
+    if (walled) {
+      const line = wallAt ? INNER_Z : WALL_Z;
+      const from = u.z > line ? 1 : -1;
+      const ways = wallAt && !outside ? [GATEWAY] : this.openings(wallAt);
+      if (!free) { go(u.slotX, u.slotZ, rule.pace); return; }
+      // Spread the assault over everything that is open, nearest first
+      let way: Pass | null = null;
+      let low = Infinity;
+      ways.forEach((p, i) => { const c = Math.abs(p.x - u.x) + (p.ready > this.battleTime ? 6 : 0) + ((u.id + i) % 3) * 4; if (c < low) { low = c; way = p; } });
+      const gate = outside ? (wallAt ? this.innerHp > 0 : this.siegeGateHp > 0) : false;
+      const ram = !!this.siegeRamMesh?.visible;
+      if (way && (!gate || (u.id % 5 < 2 || !ways.length))) {
+        const p = way as Pass;
+        const lined = Math.abs(u.x - p.x) < p.half + 0.1;
+        go(lined ? p.x : p.x, lined ? line - from * 5 : line + from * (p.climb ? 6 : 3), 1);
+      } else if (gate && (!ram || wallAt) && Math.abs(u.id % 7) < 5) {
+        go((u.id % 5) - 2, line + 1.4, 1);
+        if (u.attackCooldown <= 0 && !u.pending && u.z < line + 2.6 && Math.abs(u.x) < 3) { u.attackCooldown = 1.4; u.pending = { t: this.strikeWith(u, 'up', 0.7), release: () => this.strikeGate(u, w) }; }
+      } else go(outside ? (u.id % 15) * 1.4 - 9.8 : u.slotX, outside ? line + 9 + (u.id % 6) : u.slotZ, 0.8);
+      return;
+    }
+    if (!free) {
+      // Men in formation strike what comes to them and never leave their place by more than a pace or two
+      const strayed = Math.hypot(u.slotX - u.x, u.slotZ - u.z);
+      if (this.battleTime >= (u.bait ?? 0)) {
+        // Two or three step out after a man who comes alone to tease the line; the rest hold
+        let friends = 0;
+        if (dist < 13 && squad.formation !== 'shield_wall' && u.seat % 5 === 0 && foe.crowd < 3) others.near(foe.x, foe.z, 7, (f) => { if (f !== foe && f.alive) friends++; return friends > 1; });
+        else friends = 9;
+        u.bait = this.battleTime + (friends <= 1 ? -1 : 1.5);
+      }
+      if ((u.bait ?? 0) < this.battleTime && dist < 15 && strayed < 14) { if (dist > reach * 0.85) go(foe.x, foe.z, 1); else slow(8); return; }
+      if (dist < reach + 1.6 && strayed < 3.5) { if (dist > reach * 0.85) go(foe.x, foe.z, 0.6); else slow(9); }
+      else { go(u.slotX, u.slotZ, strayed > 7 ? 1 : rule.pace); if (dist > 14) turn(u.slotYaw, 5); }
+      return;
+    }
+    if (u.mounted) {
+      // Horsemen ride through, wheel, and come again
+      if (u.pass) {
+        const left = Math.hypot(u.pass.x - u.x, u.pass.z - u.z);
+        turn(Math.atan2(u.pass.x - u.x, u.pass.z - u.z), 4);
+        go(u.pass.x, u.pass.z, 1);
+        if (left < 4 || this.battleTime > u.pass.until) u.pass = null;
+        return;
+      }
+      if (dist < reach * 0.9 && speed > 3) {
+        u.pass = { x: THREE.MathUtils.clamp(u.x + (u.vx / speed) * 17, -this.half + 7, this.half - 7), z: THREE.MathUtils.clamp(u.z + (u.vz / speed) * 17, -this.half + 7, this.half - 7), until: this.battleTime + 2.8 };
+        return;
+      }
+      const wide = this.flanking && u.side === 'enemy' && dist > 24 ? (u.id % 2 ? 24 : -24) : 0;
+      go(foe.x + wide, foe.z, 1);
+      return;
+    }
+    if (dist > reach * 0.85) go(foe.x, foe.z, dist > 14 ? 0.9 : 1);
+    else if (dist < reach * 0.45) go(u.x - dx, u.z - dz, 0.5);
+    else slow(8);
+  }
+
+  private soldierStrike(u: BattleUnit, foe: BattleUnit, w: WeaponProfile, ai: CampaignRules['combatAI']): void {
+    const time = swingTime(w.speed, w.skill);
+    u.attackCooldown = time + aiPause(w.skill, ai) * (0.8 + Math.random() * 0.4);
+    const thrusts = w.kind === 'spear' || w.kind === 'lance';
+    const roll = (): AttackDir => (thrusts && Math.random() < 0.7 ? 'down' : (['up', 'left', 'right', 'down'] as const)[Math.floor(Math.random() * 4)]);
+    const dir = roll();
+    const wind = Math.max(0.1, this.strikeWith(u, dir, time) - ACTIVE_WINDOW / 2) + 0.06;
+    // Skilled fighters show one side and strike the other
+    const feint = foe.isPlayer && Math.random() < AI_SKILL[ai].feint;
+    u.telegraph = feint ? roll() : dir;
+    if (feint) window.setTimeout(() => { if (u.pending) u.telegraph = dir; }, wind * 550);
+    u.pending = {
+      t: wind,
+      release: () => {
+        const zone = rollZone(dir, Math.random, (u.mounted ? 1 : 0) - (foe.mounted ? 1 : 0));
+        u.sweep = { t: 0, dir, w, aimY: foe.y + (foe.mounted ? (Math.random() < 0.38 && !u.mounted ? 0 : 0.95) : 0) + zoneHeight(zone), scale: 1, left: 1, hit: new Set(), foe, landed: false, edge: false };
+      },
+    };
+  }
+
+  /** Horses knock men down in passing; a levelled lance does far worse. Braced spears answer in kind. */
+  private trample(u: BattleUnit, couched: boolean): void {
+    const speed = Math.hypot(u.vx, u.vz);
+    if (speed < 4.5 || this.battleTime < u.chargeAt) return;
+    const w = this.weaponOf(u);
+    const shock = 1 + FORMATION_RULES[this.squads[u.side][u.squad].formation].shock;
+    let done = false;
+    this.grids[u.side === 'ally' ? 'enemy' : 'ally'].near(u.x, u.z, couched ? w.reach + 1 : 1.5, (t) => {
+      if (!t.alive || done) return;
+      const dx = t.x - u.x;
+      const dz = t.z - u.z;
+      const d = Math.max(0.1, Math.hypot(dx, dz));
+      const ahead = (dx * u.vx + dz * u.vz) / (d * speed);
+      if (ahead < 0.72 || d > (couched ? w.reach + 1 : 1.5)) return;
+      done = true;
+      const closing = speed - (t.vx * u.vx + t.vz * u.vz) / speed;
+      const spear = this.weaponOf(t);
+      const braced = !t.mounted && (!t.isPlayer || t.mode === 'brace') && t.stunTimer <= 0 && ['spear', 'polearm_2h'].includes(spear.kind) && this.facing(t, u) > 0.6 && this.squads[t.side][t.squad].order !== 'charge';
+      if (braced) {
+        const own = t.own ? 1 + (this.battleStart?.perk('anti_cav') ?? 0) : 1;
+        this.hurtMount(u, spear.raw * speedFactor(closing, 'couched') * own, 'pierce', t, this.weaponName(t, spear));
+        u.vx *= 0.25;
+        u.vz *= 0.25;
+        u.chargeAt = this.battleTime + 1.6;
+        return;
+      }
+      u.chargeAt = this.battleTime + (couched ? 1.5 : 0.9);
+      if (couched) this.meleeHit(u, t, w, 'down', shock, speedFactor(closing, 'couched'));
+      else if (!t.mounted) {
+        this.applyBlow(u, t, { raw: 7 * (speed / 6) * shock, type: 'blunt', zone: 'body', extraArmor: 0, heavy: true }, '@hud.trample', u.x - t.x, u.z - t.z);
+        if (t.alive) { t.stunTimer = Math.max(t.stunTimer, 0.7); t.pending = null; t.telegraph = null; }
+        t.pushX += (dx / d) * 1.1;
+        t.pushZ += (dz / d) * 1.1;
+        this.particles.puff(t.x, t.y, t.z, 0.7, 2);
+      }
+      return true;
+    });
+  }
+
+  // ---- Blows ----
+  private meleeHit(a: BattleUnit, t: BattleUnit, w: WeaponProfile, dir: AttackDir, scale: number, momentum?: number, rel?: number, edge = false): void {
+    this.lastContact = this.battleTime;
+    const dx = t.x - a.x;
+    const dz = t.z - a.z;
+    const d = Math.max(0.1, Math.hypot(dx, dz));
+    const closing = ((a.vx - t.vx) * dx + (a.vz - t.vz) * dz) / d;
+    const stab = w.kind === 'dagger' && !t.mounted && momentum === undefined && this.facing(t, a) < -0.3;
+    const raw = w.raw * scale * (momentum ?? speedFactor(closing)) * (stab ? BACKSTAB : 1);
+    if (stab && a.isPlayer) this.pushTelemetry('tel.backstab', { name: t.name }, 'gold');
+    if (this.defended(a, t, w, dir, raw)) return;
+    const height = (a.mounted ? 1 : 0) - (t.mounted ? 1 : 0);
+    if (t.mounted && momentum === undefined && rel !== undefined && rel < 0.12) { this.hurtMount(t, raw, w.type, a, this.weaponName(a, w)); return; }
+    this.applyBlow(a, t, { raw, type: w.type, zone: rel === undefined ? rollZone(dir, Math.random, height) : zoneAt(rel, edge), extraArmor: 0, heavy: w.twoHanded || w.kind === 'mace_1h' }, this.weaponName(a, w), a.x - t.x, a.z - t.z);
+  }
+
+  /** True when the blow was stopped by shield or steel. */
+  private defended(a: BattleUnit, t: BattleUnit, w: WeaponProfile, dir: AttackDir, raw: number): boolean {
+    if (t.stunTimer > 0 || this.facing(t, a) < 0.2) return false;
+    const mine = this.weaponOf(t);
+    const shield = t.shieldHp > 0 && !mine.twoHanded;
+    if (t.isPlayer) {
+      if (!this.playerBlocking) return false;
+      const right = this.playerGuard === null || guardStops(this.playerGuard, dir);
+      if (!shield && !right) return false;
+      const timed = right && this.battleTime - t.guardAt < PARRY_WINDOW;
+      if (timed) {
+        a.stunTimer = Math.max(a.stunTimer, 0.75);
+        a.pending = null;
+        this.riposteUntil = this.elapsed + 1.2;
+        this.hitmark = { kind: 'parry', until: this.elapsed + 0.3 };
+        this.pushTelemetry('tel.parry', undefined, 'gold');
+      } else if (!shield && w.twoHanded && dir === 'up' && Math.random() < 0.3) return false;
+      if (shield) this.shieldTakes(t, raw * w.shieldBonus * (right ? 1 : 1.6) * (timed ? 0 : 1), a, timed);
+      else this.clash(t, a);
+      this.learn(t, SKILL_OF(mine.kind), timed ? 8 : 4);
+      this.onBattleAction?.('block');
+      return true;
+    }
+    const ai = this.battleStart!.rules.combatAI;
+    const rule = FORMATION_RULES[this.squads[t.side][t.squad].formation];
+    const busy = t.pending ? 0.45 : 1;
+    const chance = (blockChance(mine.ranged ? 15 : mine.skill, w.skill, shield, t.crowd, ai) + (this.squads[t.side][t.squad].order === 'charge' ? 0 : rule.guard)) * busy;
+    if (Math.random() > chance) return false;
+    if (shield) this.shieldTakes(t, raw * w.shieldBonus, a, false);
+    else this.clash(t, a);
+    if (a.isPlayer) this.hitmark = { kind: 'block', until: this.elapsed + 0.25 };
+    this.recoil(a, shield ? 0.45 : 0.3);
+    return true;
+  }
+  /** Steel that stops dead throws the arm back and costs the striker a beat. */
+  private recoil(a: BattleUnit, power: number): void {
+    a.rig?.jolt(power);
+    a.attackCooldown += 0.12 + power * 0.25;
+    if (a.isPlayer) this.kick.pitch += power * 0.04;
+  }
+  private clash(t: BattleUnit, a: BattleUnit): void {
+    t.guardTimer = 0.4;
+    t.rig?.jolt(0.35);
+    audio.playMetalClang(0.7);
+    this.particles.sparks((t.x + a.x) / 2, t.y + (t.mounted ? 2 : 1.4), (t.z + a.z) / 2, 9);
+  }
+  private shieldTakes(t: BattleUnit, force: number, from: BattleUnit | null, clean: boolean): void {
+    this.lastContact = this.battleTime;
+    t.guardTimer = 0.55;
+    t.rig?.jolt(0.4);
+    audio.playShieldBlock();
+    const k = from ? 0.3 : 0;
+    this.particles.shieldFlash(t.x + ((from?.x ?? t.x) - t.x) * k, t.y + (t.mounted ? 2 : 1.3), t.z + ((from?.z ?? t.z) - t.z) * k);
+    if (clean) return;
+    const n = Math.max(1, force * 0.6);
+    t.shieldHp = Math.max(0, t.shieldHp - n);
+    if (t.isPlayer) this.pushTelemetry('tel.shield', { n: Math.round(n), left: Math.round(t.shieldHp) }, 'neutral');
+    if (t.shieldHp > 0) return;
+    this.particles.puff(t.x, t.y + 1.1, t.z, 0.7, 5);
+    audio.playGateThud();
+    this.dress(t);
+    if (t.isPlayer || from?.isPlayer) this.pushTelemetry(t.isPlayer ? 'tel.shieldLost' : 'tel.shieldBroke', { name: t.name }, t.isPlayer ? 'negative' : 'positive');
+  }
+
+  private hurtMount(t: BattleUnit, raw: number, type: DamageType, from: BattleUnit | null, weapon: string): void {
+    this.lastContact = this.battleTime;
+    const r = resolveBlow({ raw, type, zone: 'mount', armor: t.profile.mountArmor });
+    t.mountHp = Math.max(0, t.mountHp - this.eased(r.damage, t));
+    this.particles.sparks(t.x, t.y + 1.1, t.z, 5);
+    t.rig?.jolt(0.3);
+    if (from?.isPlayer) this.popup(t, r, type, 'mount');
+    if (t.mountHp > 0) return;
+    // Thrown, winded, and on foot for the rest of the fight
+    this.setMounted(t, false);
+    t.stunTimer = 1.2;
+    t.vx = t.vz = 0;
+    this.particles.puff(t.x, t.y, t.z, 1.1, 6);
+    this.feed(from, t, weapon, 'unhorsed');
+    if (t.isPlayer) this.pushTelemetry('tel.mountDown', undefined, 'negative');
+  }
+  private eased(damage: number, t: BattleUnit): number {
+    return applyDifficulty(damage, t.isPlayer ? 'player' : t.side === 'ally' ? 'friend' : 'other', this.battleStart!.rules);
+  }
+  /** Screen share, 0..1, of a point in the world. */
+  private project(x: number, y: number, z: number): { sx: number; sy: number } {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    return { sx: v.z < 1 ? THREE.MathUtils.clamp(v.x * 0.5 + 0.5, 0.08, 0.92) : 0.5, sy: v.z < 1 ? THREE.MathUtils.clamp(0.5 - v.y * 0.5, 0.12, 0.8) : 0.4 };
+  }
+  private popup(t: BattleUnit, r: BlowResult, type: DamageType, zone: HitZone): void {
+    this.damagePopups.push({ id: this.nextEventId++, amount: r.shown, type, absorbed: r.absorbed, zone, glancing: r.glancing, mine: true, until: this.elapsed + 1.1, ...this.project(t.x, t.y + (t.mounted ? 2.9 : 1.95), t.z) });
+    this.hitmark = { kind: r.glancing ? 'glance' : zone === 'head' ? 'head' : 'hit', until: this.elapsed + 0.25 };
+    this.pushTelemetry(r.glancing ? 'tel.glance' : 'tel.hit', { name: t.name, n: r.shown, type: `@dmg.${type}`, armor: r.absorbed, zone: `@zone.${zone}` }, r.glancing ? 'neutral' : 'positive');
+  }
+
+  private applyBlow(a: BattleUnit | null, t: BattleUnit, b: { raw: number; type: DamageType; zone: HitZone; extraArmor: number; heavy: boolean }, weapon: string, fromX: number, fromZ: number): void {
+    this.lastContact = this.battleTime;
+    const armor = (b.zone === 'mount' ? t.profile.mountArmor : t.profile.zones[b.zone]) + b.extraArmor;
+    const r = resolveBlow({ raw: b.raw, type: b.type, zone: b.zone, armor, heavy: b.heavy });
+    if (r.glancing && a && !['bow', 'crossbow'].includes(this.weaponOf(a).kind)) this.recoil(a, 0.35);
+    const dealt = this.eased(r.damage, t);
+    t.hp = Math.max(0, t.hp - dealt);
+    if (t.isHero) this.heroHp = t.hp;
+    audio.playMetalClang(r.glancing ? 0.5 : 0.8);
+    const d = Math.max(0.1, Math.hypot(fromX, fromZ));
+    const fx = fromX / d;
+    const fz = fromZ / d;
+    const front = fx * Math.sin(t.yaw) + fz * Math.cos(t.yaw);
+    const side01 = -(fx * Math.cos(t.yaw) - fz * Math.sin(t.yaw));
+    const y = t.y + (t.mounted ? 0.95 : 0) + (b.zone === 'head' ? 1.65 : b.zone === 'legs' ? 0.55 : 1.25);
+    this.particles.sparks(t.x + fx * 0.25, y, t.z + fz * 0.25, r.glancing ? 12 : 6);
+    if (r.stagger) {
+      t.stunTimer = Math.max(t.stunTimer, 0.3);
+      if (!t.isPlayer || dealt > 12) { t.pending = null; t.telegraph = null; }
+      t.rig?.jolt(0.5 + Math.min(0.5, r.damage / 60), side01);
+      if (!t.mounted) {
+        const kick = 0.2 * (a?.own ? 1 + (this.battleStart?.perk('inf_kb') ?? 0) * 2 : 1);
+        t.pushX -= fx * kick;
+        t.pushZ -= fz * kick;
+      }
+    } else t.rig?.jolt(0.18, side01);
+
+    if (a?.isHero && a.side !== t.side) {
+      this.learn(a, SKILL_OF(this.weaponOf(a).kind), 4 + r.damage * 0.5);
+      if (a.mounted) this.learn(a, 'riding', 3);
+    }
+    if (a?.isPlayer) this.popup(t, r, b.type, b.zone);
+    else if (t.isPlayer) this.pushTelemetry(r.glancing ? 'tel.hurtGlance' : 'tel.hurt', { n: Math.max(1, Math.round(dealt)), type: `@dmg.${b.type}`, armor: r.absorbed, zone: `@zone.${b.zone}` }, 'negative');
+    if (t.hp <= 0 && t.alive) this.knockOut(a, t, weapon, b.type === 'blunt', front > 0);
+  }
+
+  private knockOut(a: BattleUnit | null, t: BattleUnit, weapon: string, blunt: boolean, front: boolean): void {
+    t.alive = false;
+    t.pending = null;
+    t.telegraph = null;
+    if (t.isHero) this.heroDown = true;
+    if (t.rig) {
+      t.rig.root.position.set(t.x, t.y, t.z);
+      const { settle, horse } = t.rig.fall(front);
+      t.fallTimer = settle + 0.15;
+      if (this.battleSetup?.type !== 'naval') this.particles.puff(t.x, t.y, t.z, 0.8, 3);
+      if (horse) {
+        this.modeRoot.add(horse.root);
+        this.strays.push({ horse, yaw: horse.root.rotation.y, speed: Math.max(4, Math.hypot(t.vx, t.vz)), t: 0 });
       }
     }
-    // Lancers level their points for the last stretch of a charge
-    u.motion.couched = u.troopDef.weaponKind === 'lance' && !!u.rig?.mounted && dist < 16 && dist > engageRange && Math.hypot(u.vx, u.vz) > 4;
-    const grip = u.troopDef.mounted ? 3.2 : 7;
-    u.vx = THREE.MathUtils.damp(u.vx, tx, grip, dt);
-    u.vz = THREE.MathUtils.damp(u.vz, tz, grip, dt);
-    u.x += u.vx * dt;
-    u.z += u.vz * dt;
-    this.confine(u);
+    else {
+      Object.assign(t.man, { x: t.x, y: this.sampleBattleY(t.x, t.z), z: t.z, yaw: t.yaw, mounted: false, pitch: 0, act: null, weight: 0, fall: { back: front, at: 0 } });
+      this.corpses.push({ man: t.man, cloth: t.side === 'ally' ? this.allyCloth : this.enemyCloth, t: 0 });
+      if (this.corpses.length > CORPSES) this.corpses.shift();
+    }
+    if (t.def) {
+      const key = `${t.side}|${t.host}|${t.captain ?? t.def.id}`;
+      this.losses.set(key, (this.losses.get(key) ?? 0) + 1);
+      if (t.captain) { /* named: written down above, never counted as a rank-and-file loss */ }
+      else if (t.side === 'enemy') {
+        this.downed.enemy.set(t.def.id, (this.downed.enemy.get(t.def.id) ?? 0) + 1);
+        if (blunt) this.blunted++;
+      } else if (t.own) this.downed.own.set(t.def.id, (this.downed.own.get(t.def.id) ?? 0) + 1);
+      else this.hostDown++;
+    }
+    if (a?.isPlayer && t.side === 'enemy') this.playerKills += 1;
+    this.feed(a, t, weapon, blunt ? 'unconscious' : 'wounded');
+  }
+  private feed(a: BattleUnit | null, t: BattleUnit, weapon: string, outcome: BattleKillFeedItem['outcome']): void {
+    this.battleKillFeed.unshift({ id: this.nextEventId++, attacker: a?.name ?? '@hud.ballista', victim: t.name, weapon, side: t.side === 'enemy' ? 'ally' : 'enemy', outcome, byPlayer: !!a?.isPlayer });
+    if (this.battleKillFeed.length > 6) this.battleKillFeed.pop();
   }
 
   /** Mild separation so crowds never stack into one blob. */
-  private separate(units: BattleUnit[], dt: number): void {
+  private separate(dt: number): void {
     const k = Math.min(1, dt * 6);
-    for (let i = 0; i < units.length; i++) {
-      const a = units[i];
-      for (let j = i + 1; j < units.length; j++) {
-        const b = units[j];
-        const gap = (a.rig?.mounted ? 1.05 : 0.5) + (b.rig?.mounted ? 1.05 : 0.5);
+    for (const a of this.battleUnits) {
+      if (!a.alive) continue;
+      const push = (b: BattleUnit): void => {
+        if (b.id <= a.id || !b.alive || Math.abs(a.lift - b.lift) > 2.5) return;
+        const gap = (a.mounted ? 1.05 : 0.5) + (b.mounted ? 1.05 : 0.5);
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const d2 = dx * dx + dz * dz;
-        if (d2 > gap * gap || d2 < 1e-6) continue;
+        if (d2 > gap * gap || d2 < 1e-6) return;
         const d = Math.sqrt(d2);
-        const push = ((gap - d) / d) * 0.5 * k;
-        if (!a.isPlayer) { a.x -= dx * push; a.z -= dz * push; }
-        if (!b.isPlayer) { b.x += dx * push; b.z += dz * push; }
-      }
+        const f = ((gap - d) / d) * 0.5 * k;
+        if (!a.isPlayer) { a.x -= dx * f; a.z -= dz * f; }
+        if (!b.isPlayer) { b.x += dx * f; b.z += dz * f; }
+      };
+      const r = a.mounted ? 2.1 : 1.6;
+      this.grids.ally.near(a.x, a.z, r, push);
+      this.grids.enemy.near(a.x, a.z, r, push);
     }
   }
 
   /** Arena ring, or the decks the crews stand on. */
   private confine(u: BattleUnit): void {
+    if (this.battleSetup?.stage === 'keep') { u.x = THREE.MathUtils.clamp(u.x, -HALL.x + 1, HALL.x - 1); u.z = THREE.MathUtils.clamp(u.z, -HALL.z + 1, HALL.z - 1); return; }
+    if (this.battleSetup?.ground) { u.x = THREE.MathUtils.clamp(u.x, -SCUFFLE.x + 0.6, SCUFFLE.x - 0.6); u.z = THREE.MathUtils.clamp(u.z, -SCUFFLE.z + 0.6, SCUFFLE.z - 0.6); return; }
     if (this.battleSetup?.type === 'arena') {
       const r = Math.hypot(u.x, u.z);
       if (r > 28) {
@@ -2056,10 +4429,23 @@ export class SolmarEngine {
 
   /** Naval steering, hull ramming, and closing the gap for boarders. The crew rides along. */
   private tickNaval(dt: number, steer: number): void {
+    if (!this.navalBoarded && this.navalPlayerShip && this.navalEnemyShip) {
+      this.navalVolley -= dt;
+      if (this.navalVolley <= 0) {
+        this.navalVolley = 6;
+        this.deckVolley(this.navalEnemyShip, this.navalPlayerShip, 'enemy');
+        const hurt = Math.max(4, Math.round(16 * (this.battleStart?.ship?.damageTaken ?? 1)));
+        this.navalPlayerHp = Math.max(0, this.navalPlayerHp - hurt);
+        this.pushTelemetry('tel.hullHit', { n: hurt }, 'negative');
+        // A crippled hull cannot run: the enemy closes and boards
+        if (this.navalPlayerHp <= 0) { this.navalBoarded = true; this.pushTelemetry('tel.crippled', undefined, 'negative'); }
+      }
+    }
     const ship = this.navalPlayerShip;
     const foe = this.navalEnemyShip;
     if (!ship || !foe) return;
-    const targetSpd = this.navalSailMode === 'full' ? 8.5 : this.navalSailMode === 'half' ? 5.0 : this.navalSailMode === 'oars' ? 3.8 : 0;
+    const swift = THREE.MathUtils.clamp((this.battleStart?.ship?.speed ?? 6) / 6, 0.7, 1.5);
+    const targetSpd = (this.navalSailMode === 'full' ? 8.5 : this.navalSailMode === 'half' ? 5.0 : this.navalSailMode === 'oars' ? 3.8 : 0) * swift;
     this.navalShipSpeed = THREE.MathUtils.damp(this.navalShipSpeed, targetSpd, 1.8, dt);
     const px = ship.position.x;
     const pz = ship.position.z;
@@ -2070,7 +4456,8 @@ export class SolmarEngine {
       ship.position.x += Math.sin(ship.rotation.y) * this.navalShipSpeed * dt;
       ship.position.z += Math.cos(ship.rotation.y) * this.navalShipSpeed * dt;
       if (dist < RAM_DISTANCE && this.navalShipSpeed > 3.5) {
-        this.navalEnemyHp = Math.max(0, this.navalEnemyHp - 65);
+        const blow = Math.round(65 * (this.battleStart?.ship?.ram ?? 1));
+        this.navalEnemyHp = Math.max(0, this.navalEnemyHp - blow);
         this.navalShipSpeed = 0;
         this.navalBoarded = true;
         this.battleShake = 0.65;
@@ -2079,7 +4466,8 @@ export class SolmarEngine {
         const mz = (ship.position.z + foe.position.z) / 2;
         this.particles.sparks(mx, 1.6, mz, 18);
         this.particles.puff(mx, 0.6, mz, 1.6, 6);
-        this.pushTelemetry('Hull Ram Impact! (-65 enemy ship HP) Boarding underway!', 'gold');
+        this.lastContact = this.battleTime;
+        this.pushTelemetry('tel.ram', { n: blow }, 'gold');
       }
     } else {
       this.navalShipSpeed = 0;
@@ -2118,173 +4506,45 @@ export class SolmarEngine {
     }
   }
 
-  /** Siege battering ram advance toward gate */
-  private tickRam(dt: number): void {
-    if (!this.siegeRamMesh || !this.siegeGateMesh || this.siegeGateHp <= 0) return;
-    if (this.siegeRamZ > -9.2) {
-      this.siegeRamZ -= dt * 1.65;
+  /** The ram rolls to the gate and works it down; without one the gate falls only to axes and engines. */
+  private tickGate(dt: number): void {
+    if (!this.siegeRamMesh?.visible || (this.siegeGateHp <= 0 && this.innerHp <= 0)) return;
+    // Outer gate first, then on across the courtyard to the inner one
+    const stop = (this.siegeGateHp > 0 ? WALL_Z : INNER_Z) + 3.8;
+    if (this.siegeRamZ > stop) {
+      // It rolls only while there are men about to push it
+      const crew = this.battleUnits.some((u) => u.alive && u.side === this.stormer && !u.fleeing && Math.hypot(u.x, u.z - this.siegeRamZ) < 14) || this.siegeRamZ > 5;
+      if (crew) this.siegeRamZ -= dt * 1.65;
       this.siegeRamMesh.position.set(0, this.sampleBattleY(0, this.siegeRamZ), this.siegeRamZ);
       return;
     }
     const swing = Math.sin(this.elapsed * 2.5);
     if (this.siegeRamLog) this.siegeRamLog.position.z = -swing * 0.95;
-    if (swing > 0.96 && dt > 0) {
-      this.siegeGateHp = Math.max(0, this.siegeGateHp - 42);
-      this.battleShake = 0.35;
-      audio.playGateThud();
-      this.particles.sparks(0, 2.2, -13.0, 10);
-      this.particles.puff(0, 0.4, -13, 1.2, 2);
-      if (this.siegeGateHp <= 0) {
-        this.siegeGateMesh.visible = false;
-        this.particles.puff(0, 1.4, -13.4, 2, 14);
-        this.pushTelemetry('Castle Gate breached! All squads charge!', 'gold');
-      }
-    }
+    if (swing > 0.96 && !this.ramSwung) this.hurtGate(42 * (1 + (this.stormer === 'ally' ? this.battleStart?.perk('siege_hp') ?? 0 : 0)));
+    this.ramSwung = swing > 0.96;
   }
-
-  private performPlayerAttack(player: BattleUnit, dir: AttackDir): void {
-    player.attackCooldown = 0.42;
-    this.lastAttackDir = dir;
-    this.lastAttackTimer = 0.5;
-    const speedBonus = 1 + Math.min(0.65, Math.hypot(player.vx, player.vz) * 0.08);
-    const dirMult = dir === 'up' ? 1.15 : dir === 'down' ? 1.05 : 1.0;
-
-    // Ranged attack when slot 2
-    if (this.activeWeaponSlot === 2 && player.ammo > 0) {
-      player.ammo -= 1;
-      const delay = player.rig?.shoot(0.6) ?? 0;
-      player.pending = {
-        t: delay,
-        release: () => {
-          const fx = Math.sin(this.battleCamYaw);
-          const fz = Math.cos(this.battleCamYaw);
-          this.spawnProjectile(player.x, player.y + 1.55, player.z, player.x + fx * 30, player.y + 1.4, player.z + fz * 30, 'ally', 48, 'You');
-          audio.playBowTwang();
-        },
-      };
-      this.xpEarned += 14;
-      return;
-    }
-
-    audio.playSwordSwing();
-    const delay = player.rig?.strike(dir, 0.62) ?? 0;
-    player.pending = {
-      t: delay,
-      release: () => {
-        const reach = player.troopDef.mounted ? 3.8 : 3.2;
-        let hitAny = false;
-        this.battleUnits.forEach((t) => {
-          if (t.side === 'ally' || !t.alive) return;
-          const d = Math.hypot(t.x - player.x, t.z - player.z);
-          if (d <= reach) {
-            const dmg = Math.round(player.troopDef.damage * speedBonus * dirMult);
-            this.resolveMeleeHit(player, t, dmg, speedBonus);
-            hitAny = true;
-          }
-        });
-        if (hitAny) {
-          this.hitstopTimer = 0.045;
-          this.battleShake = 0.26;
-          this.xpEarned += 18;
-        }
-      },
-    };
+  private strikeGate(u: BattleUnit, w: WeaponProfile): void {
+    const line = this.siegeGateHp > 0 ? WALL_Z : INNER_Z;
+    if ((this.siegeGateHp <= 0 && this.innerHp <= 0) || Math.abs(u.x) > 3.4 || u.z > line + 3.4 || u.z < line) return;
+    this.hurtGate(w.raw * 0.12 * w.shieldBonus);
   }
-
-  private performPlayerBash(player: BattleUnit): void {
-    this.battleUnits.forEach((t) => {
-      if (t.side === 'ally' || !t.alive) return;
-      const d = Math.hypot(t.x - player.x, t.z - player.z);
-      if (d < 2.8) {
-        t.stunTimer = 1.1;
-        t.pending = null;
-        // Same 1.4 m shove as before, spread over a few frames
-        t.pushX += ((t.x - player.x) / Math.max(0.1, d)) * 1.4;
-        t.pushZ += ((t.z - player.z) / Math.max(0.1, d)) * 1.4;
-        t.rig?.jolt(1);
-        this.particles.shieldFlash(t.x, t.y + 1.2, t.z);
-        this.particles.puff(t.x, t.y, t.z, 0.6, 2);
-        this.pushTelemetry(`Shield Bash stunned ${t.name}!`, 'positive');
-      }
-    });
-  }
-
-  private resolveMeleeHit(attacker: BattleUnit, defender: BattleUnit, rawDmg: number, speedMult: number): void {
-    const blocked = defender.shieldHp > 0 && Math.random() < (defender.isPlayer && this.settings.autoBlockAssist ? 0.52 : 0.28);
-    if (blocked) {
-      defender.shieldHp = Math.max(0, defender.shieldHp - rawDmg * 0.65);
-      defender.guardTimer = 0.55;
-      defender.rig?.jolt(0.45);
-      audio.playShieldBlock();
-      this.particles.shieldFlash(
-        defender.x + (attacker.x - defender.x) * 0.3,
-        defender.y + (defender.rig?.mounted ? 2 : 1.3),
-        defender.z + (attacker.z - defender.z) * 0.3
-      );
-      if (attacker.isPlayer || defender.isPlayer) {
-        this.pushTelemetry(`Shield deflect! (${Math.round(rawDmg * 0.65)} absorbed) · Speed ${(speedMult * 4.5).toFixed(1)} m/s`, 'neutral');
-      }
-      return;
-    }
-    this.applyDamage(defender, rawDmg, attacker.name, attacker.troopDef.weaponName, attacker.side, attacker.x, attacker.z);
-  }
-
-  private applyDamage(target: BattleUnit, rawDmg: number, attackerName: string, weaponName: string, side: 'ally' | 'enemy', fromX: number, fromZ: number): void {
-    const absorbed = Math.min(rawDmg * 0.48, target.troopDef.armor * 0.35);
-    const finalDmg = Math.max(5, Math.round(rawDmg - absorbed));
-    target.hp = Math.max(0, target.hp - finalDmg);
-    target.stunTimer = Math.max(target.stunTimer, 0.16);
-    audio.playMetalClang(0.8);
-
-    const dx = target.x - fromX;
-    const dz = target.z - fromZ;
-    const d = Math.max(0.1, Math.hypot(dx, dz));
-    const front = -(dx * Math.sin(target.yaw) + dz * Math.cos(target.yaw)) / d;
-    const side01 = (dx * Math.cos(target.yaw) - dz * Math.sin(target.yaw)) / d;
-    const chestY = target.y + (target.rig?.mounted ? 2 : 1.25);
-    this.particles.sparks(target.x - (dx / d) * 0.25, chestY, target.z - (dz / d) * 0.25, 7);
-    target.rig?.jolt(0.5 + Math.min(0.5, finalDmg / 60), side01);
-    if (!target.rig?.mounted) {
-      target.pushX += (dx / d) * 0.22;
-      target.pushZ += (dz / d) * 0.22;
-    }
-
-    if (side === 'ally' && attackerName === 'You') {
-      this.pushTelemetry(`Hit ${target.name} for ${finalDmg} (${Math.round(absorbed)} absorbed by armor) +12 XP`, 'positive');
-      this.damagePopups.push({ id: this.nextEventId++, amount: finalDmg, label: target.hp <= 0 ? 'Knocked down' : 'Hit', isMount: !!target.rig?.mounted, until: this.elapsed + 1.1 });
-    } else if (target.isPlayer) {
-      this.pushTelemetry(`Glancing blow: -${finalDmg} HP (${Math.round(absorbed)} armor absorb)`, 'negative');
-    }
-
-    if (target.hp <= 0 && target.alive) {
-      target.alive = false;
-      target.pending = null;
-      if (target.rig) {
-        target.rig.root.position.set(target.x, target.y, target.z);
-        const { settle, horse } = target.rig.fall(front > 0);
-        target.fallTimer = settle + 0.15;
-        if (this.battleSetup?.type !== 'naval') this.particles.puff(target.x, target.y, target.z, 0.8, 3);
-        if (horse) {
-          this.modeRoot.add(horse.root);
-          this.strays.push({ horse, yaw: horse.root.rotation.y, speed: Math.max(4, Math.hypot(target.vx, target.vz)), t: 0 });
-        }
-      }
-      const isBlunt = weaponName.toLowerCase().includes('mace') || weaponName.toLowerCase().includes('club');
-      const outcome: BattleKillFeedItem['outcome'] = isBlunt ? 'Unconscious' : Math.random() < 0.45 ? 'Knocked Out' : 'Defeated';
-      if (side === 'ally') {
-        if (attackerName === 'You') this.playerKills += 1;
-        if (outcome === 'Unconscious' || outcome === 'Knocked Out') this.captivesTaken += 1;
-      }
-      this.battleKillFeed.unshift({
-        id: this.nextEventId++,
-        attacker: attackerName,
-        victim: target.name,
-        weapon: weaponName,
-        side,
-        outcome,
-      });
-      if (this.battleKillFeed.length > 6) this.battleKillFeed.pop();
-    }
+  private hurtGate(n: number): void {
+    const outer = this.siegeGateHp > 0;
+    if (!this.siegeGateMesh || (!outer && this.innerHp <= 0)) return;
+    this.lastContact = this.battleTime;
+    const dealt = n * (1 + (this.stormer === 'ally' ? this.battleStart?.perk('gate_dmg') ?? 0 : 0));
+    const z = outer ? WALL_Z : INNER_Z;
+    const left = Math.max(0, (outer ? this.siegeGateHp : this.innerHp) - dealt);
+    if (outer) this.siegeGateHp = left;
+    else this.innerHp = left;
+    this.battleShake = Math.max(this.battleShake, n > 20 ? 0.3 : 0.05);
+    audio.playGateThud();
+    this.particles.sparks(0, 2.2, z, n > 20 ? 10 : 3);
+    if (left > 0) return;
+    if (outer) this.siegeGateMesh.visible = false;
+    else if (this.innerGate) this.innerGate.visible = false;
+    this.particles.puff(0, 1.4, z, 2, 14);
+    this.pushTelemetry(outer ? 'tel.breach' : 'tel.innerDown', undefined, this.stormer === 'ally' ? 'gold' : 'negative');
   }
 
   // ==================== POSING ====================
@@ -2297,7 +4557,8 @@ export class SolmarEngine {
   /** Hands the simulated state to the rig: foot speed, facing, guard, slope and level of detail. */
   private poseUnit(u: BattleUnit, dt: number, cheering = false): void {
     const rig = u.rig;
-    if (!rig) return;
+    if (!rig && !u.alive) return;
+    if (u.act) { u.act.t += dt; if (u.act.t >= u.act.len) u.act = null; }
     if (u.pushX !== 0 || u.pushZ !== 0) {
       const k = 1 - Math.exp(-dt * 12);
       u.x += u.pushX * k;
@@ -2307,21 +4568,25 @@ export class SolmarEngine {
       if (Math.abs(u.pushX) + Math.abs(u.pushZ) < 0.01) { u.pushX = 0; u.pushZ = 0; }
       this.confine(u);
     }
-    const ground = this.sampleBattleY(u.x, u.z);
+    u.lift = THREE.MathUtils.damp(u.lift, u.alive ? this.liftOf(u) : u.lift > 1 ? 0 : u.lift, u.alive ? 7 : 3, dt || 0.016);
+    if (this.frameNo < 3) u.lift = this.liftOf(u);
+    const ground = this.sampleBattleY(u.x, u.z) + u.lift;
     const hop = u.isPlayer && this.jumpTimer > 0 ? this.jumpTimer / 0.72 : 0;
     u.y = ground;
     const m = u.motion;
     m.distance = Math.hypot(this.camera.position.x - u.x, this.camera.position.y - u.y, this.camera.position.z - u.z);
+    if (!rig) { this.poseRanker(u, dt, cheering); return; }
     if (u.alive) {
       rig.root.position.set(u.x, ground + 4 * hop * (1 - hop) * (rig.mounted ? 0.85 : 0.6), u.z);
-      rig.root.rotation.y = u.yaw;
+      u.rear = Math.max(0, u.rear - dt);
+      rig.root.rotation.set(rig.mounted ? -Math.sin(Math.min(1, u.rear / 0.85) * Math.PI) * 0.42 : 0, u.yaw, 0, 'YXZ');
       const fwd = u.vx * Math.sin(u.yaw) + u.vz * Math.cos(u.yaw);
       const left = u.vx * Math.cos(u.yaw) - u.vz * Math.sin(u.yaw);
       m.speed = Math.hypot(u.vx, u.vz) / rig.root.scale.x;
       m.angle = Math.atan2(left, fwd);
       if (dt > 0) m.yawRate = THREE.MathUtils.damp(m.yawRate, Math.atan2(Math.sin(u.yaw - u.lastYaw), Math.cos(u.yaw - u.lastYaw)) / dt, 12, dt);
       u.lastYaw = u.yaw;
-      m.blocking = (u.isPlayer && this.playerBlocking && this.battleRunning) || u.guardTimer > 0;
+      m.blocking = (u.isPlayer && this.playerBlocking && this.battleRunning) || u.guardTimer > 0 || (!u.isPlayer && this.battleRunning && !u.pending && u.shieldHp > 0 && this.squads[u.side][u.squad].formation === 'shield_wall' && this.squads[u.side][u.squad].order !== 'charge');
       m.stunned = u.stunTimer > 0.3;
       m.airborne = hop > 0;
       m.cheering = cheering;
@@ -2341,10 +4606,30 @@ export class SolmarEngine {
     }
   }
 
+  /** The same state, written for the instanced ranks. */
+  private poseRanker(u: BattleUnit, dt: number, cheering: boolean): void {
+    const m = u.man;
+    const speed = Math.hypot(u.vx, u.vz);
+    const far = u.motion.distance;
+    m.x = u.x; m.y = u.y; m.z = u.z; m.yaw = u.yaw;
+    m.mounted = u.mounted;
+    m.loco = crowdLoco(speed, u.mounted);
+    m.phase += gaitStep(m.loco, speed, dt) * (Math.cos(Math.atan2(u.vx, u.vz) - u.yaw) < -0.2 ? -1 : 1);
+    m.pitch = u.mounted && far < 60 ? -this.slopeAt(u.x, u.z, u.yaw) : 0;
+    const wall = u.shieldHp > 0 && this.squads[u.side][u.squad].formation === 'shield_wall' && this.squads[u.side][u.squad].order !== 'charge';
+    const act: CrowdAct | null = cheering ? 'Cheer' : u.act ? u.act.name : u.motion.couched ? 'Couch' : u.guardTimer > 0 || wall ? 'ShieldBlock' : null;
+    m.weight = THREE.MathUtils.damp(m.weight, act ? 1 : 0, act ? 16 : 9, dt);
+    if (act) { m.act = act; m.at = cheering ? this.elapsed * 0.9 + (u.id % 10) / 10 : u.act ? Math.min(1, u.act.t / u.act.len) : 0.5; }
+    else if (m.weight < 0.03) { m.act = null; m.weight = 0; }
+    this.drawMan(m, u.side === 'ally' ? this.allyCloth : this.enemyCloth);
+    if (u.mounted && speed > 3 && far < 70 && Math.random() < dt * 2.2) this.particles.puff(u.x, u.y, u.z, 0.6);
+  }
+
   /** Settled bodies become static meshes; loose horses run off, slow down and are frozen too. */
   private tickFallen(dt: number): void {
     this.battleUnits.forEach((u) => {
       if (u.alive || !u.rig) return;
+      if (u.fled) { u.rig.dispose(); u.rig = null; return; }
       u.fallTimer -= dt;
       if (u.fallTimer > 0) return;
       this.keepFallen(u.rig.bake());
@@ -2404,42 +4689,76 @@ export class SolmarEngine {
 
   private updateBattleCamera(dt: number, player?: BattleUnit): void {
     this.battleShake = Math.max(0, this.battleShake - dt * 2.2);
+    this.kick.yaw = THREE.MathUtils.damp(this.kick.yaw, 0, 9, dt);
+    this.kick.pitch = THREE.MathUtils.damp(this.kick.pitch, 0, 9, dt);
     const sx = (Math.random() - 0.5) * this.battleShake;
     const sy = (Math.random() - 0.5) * this.battleShake;
-
     if (!player) return;
     const firstPerson = this.battleCamMode === '1p' && player.alive;
-    this.battleUnits.forEach((u) => { if (u.rig && u.alive) u.rig.setFirstPerson(firstPerson && u === player); });
-    const yaw = player.isPlayer ? this.battleCamYaw : player.yaw;
+    // The head is hidden only once the glide into the eyes is nearly done
+    this.battleUnits.forEach((u) => { if (u.rig && u.alive) u.rig.setFirstPerson(firstPerson && u === player && this.camBlend > 0.75); });
+    const yaw = this.battleCamYaw + this.kick.yaw;
+    const pitch = this.battleCamPitch - this.kick.pitch;
+    const dx = Math.sin(yaw) * Math.cos(pitch);
+    const dy = -Math.sin(pitch);
+    const dz = Math.cos(yaw) * Math.cos(pitch);
+    const speed = Math.hypot(player.vx, player.vz);
+    const cam = this.camera;
+    const over = this.battleCamMode === 'overhead';
+    const want = over ? LENS.overhead : LENS.foot + (player.mounted ? LENS.saddle : 0) + Math.min(LENS.rushMax, Math.max(0, speed - 4) * LENS.rushGain) + (this.drawTime > 0 ? LENS.aim : 0);
+    if (Math.abs(cam.fov - want) > 0.05) { cam.fov = THREE.MathUtils.damp(cam.fov, want, LENS.damp, dt); cam.updateProjectionMatrix(); }
+    const settled = this.camBlend >= 1;
     if (firstPerson) {
-      const eyeH = player.rig?.mounted ? 2.55 : 1.72;
       if (player.rig) player.rig.headPosition(_v1);
-      else _v1.set(player.x, player.y + eyeH, player.z);
-      this.camera.position.set(_v1.x + Math.sin(yaw) * 0.12 + sx, _v1.y + 0.12 + sy, _v1.z + Math.cos(yaw) * 0.12);
-      this.camera.lookAt(
-        _v1.x + Math.sin(yaw) * 14,
-        _v1.y - Math.sin(this.battleCamPitch - 0.12) * 14,
-        _v1.z + Math.cos(yaw) * 14
-      );
-    } else if (this.battleCamMode === 'overhead') {
-      this.camera.position.set(player.x, player.y + 38, player.z + 24);
-      this.camera.lookAt(player.x, player.y, player.z - 4);
+      else _v1.set(player.x, player.y + 1.72, player.z);
+      cam.position.set(_v1.x + Math.sin(yaw) * 0.12 + sx, _v1.y + 0.12 + sy, _v1.z + Math.cos(yaw) * 0.12);
+      cam.lookAt(cam.position.x + dx * 10, cam.position.y + dy * 10, cam.position.z + dz * 10);
+    } else if (over) {
+      cam.position.set(player.x - Math.sin(yaw) * 24, player.y + 36, player.z - Math.cos(yaw) * 24);
+      cam.lookAt(player.x + Math.sin(yaw) * 6, player.y, player.z + Math.cos(yaw) * 6);
     } else {
-      const mounted = !!player.troopDef.mounted;
-      const dist = mounted ? 7.6 : 5.8;
-      const height = mounted ? 3.8 : 2.9;
-      const side = this.mastSidestep(player, yaw, dist);
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, player.x - Math.sin(yaw) * dist - Math.cos(yaw) * side + sx, 8, dt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, player.y + height + this.battleCamPitch * 4 + sy, 8, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, player.z - Math.cos(yaw) * dist + Math.sin(yaw) * side, 8, dt);
-      if (this.battleSetup?.type !== 'naval') this.camera.position.y = Math.max(this.camera.position.y, this.sampleBattleY(this.camera.position.x, this.camera.position.z) + 0.6);
-      this.camera.lookAt(player.x + Math.sin(yaw) * 3, player.y + 1.4, player.z + Math.cos(yaw) * 3);
+      // Over the right shoulder, so the crosshair stays clear of the hero's back
+      const side = 0.62 + this.mastSidestep(player, yaw, 3.9);
+      const ty = player.y + (player.mounted ? 2.75 : 1.95);
+      const full = (player.mounted ? 5.6 : 3.9) * (this.drawTime > 0 ? 0.72 : 1);
+      const at = (k: number): THREE.Vector3 => _v1.set(player.x - dx * k - Math.cos(yaw) * side + sx, ty - dy * k + sy, player.z - dz * k + Math.sin(yaw) * side);
+      const dist = this.clearDistance(player, at, full);
+      at(dist);
+      const k = settled ? 14 : 60;
+      cam.position.x = THREE.MathUtils.damp(cam.position.x, _v1.x, k, dt);
+      cam.position.y = THREE.MathUtils.damp(cam.position.y, _v1.y, k, dt);
+      cam.position.z = THREE.MathUtils.damp(cam.position.z, _v1.z, k, dt);
+      if (this.battleSetup?.type !== 'naval') cam.position.y = Math.max(cam.position.y, this.sampleBattleY(cam.position.x, cam.position.z) + 0.5);
+      cam.lookAt(cam.position.x + dx * 10, cam.position.y + dy * 10, cam.position.z + dz * 10);
     }
+    if (settled) return;
+    // Glide between viewpoints instead of cutting
+    this.camBlend = Math.min(1, this.camBlend + dt / 0.55);
+    const e = this.camBlend * this.camBlend * (3 - 2 * this.camBlend);
+    _v2.copy(cam.position);
+    _q1.copy(cam.quaternion);
+    cam.position.lerpVectors(this.camFrom.p, _v2, e);
+    cam.quaternion.slerpQuaternions(this.camFrom.q, _q1, e);
+  }
+  /** Shortens the boom until neither hill nor curtain wall stands between the lens and the player. */
+  private clearDistance(player: BattleUnit, at: (k: number) => THREE.Vector3, full: number): number {
+    const type = this.battleSetup?.type;
+    if (type === 'naval') return full;
+    const up = this.onWalk(player);
+    for (let k = 0.8; k <= full; k += 0.4) {
+      const p = at(k);
+      const hill = p.y < this.sampleBattleY(p.x, p.z) + 0.25;
+      const behind = (line: number): boolean => (player.z > line ? p.z < line + 1.3 : p.z > line - 1.3);
+      const wall = type === 'siege' && Math.abs(p.x) < 40 && !up && p.y < player.y + 7 && (behind(WALL_Z) || (this.home.ally < 0 && behind(INNER_Z)));
+      const ring = type === 'arena' && (this.battleSetup?.ground ? Math.abs(p.x) > SCUFFLE.x + 2.6 || Math.abs(p.z) > SCUFFLE.z + 2.6 : Math.hypot(p.x, p.z) > 30.5);
+      if (hill || wall || ring) return Math.max(0.7, k - 0.5);
+    }
+    return full;
   }
 
-  private pushTelemetry(text: string, tone: BattleTelemetryEvent['tone']): void {
-    this.battleTelemetry.unshift({ id: this.nextEventId++, text, tone });
-    if (this.battleTelemetry.length > 5) this.battleTelemetry.pop();
+  private pushTelemetry(k: string, p: Msg['p'], tone: BattleTelemetryEvent['tone']): void {
+    this.battleTelemetry.unshift({ id: this.nextEventId++, msg: { k, p }, tone });
+    if (this.battleTelemetry.length > 6) this.battleTelemetry.pop();
   }
 
   private emitBattleSnapshot(): void {
@@ -2449,70 +4768,58 @@ export class SolmarEngine {
     const aim = player ? this.enemyInSight(player) : null;
     const allyAlive = this.battleUnits.filter((u) => u.side === 'ally' && u.alive).length;
     const enemyAlive = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive).length;
+    const setup = this.battleSetup;
+    const naval = setup.type === 'naval';
+    const siege = setup.type === 'siege';
+    const w = player ? this.weaponOf(player) : null;
+    const lead = player ? this.squads.ally[this.selectedSquad === 'all' ? 'infantry' : this.selectedSquad] : null;
+    const incoming = player ? this.battleUnits.find((u) => u.alive && u.telegraph && u.target === player && Math.hypot(u.x - player.x, u.z - player.z) < 4.5) : undefined;
+    const list = (m: Map<string, number>): PartyTroopStack[] => [...m].map(([troopId, count]) => ({ troopId, count, wounded: 0 }));
     this.onBattleSnapshot({
-      running: this.battleRunning,
-      type: this.battleSetup.type,
-      title: this.battleSetup.title,
-      allyTotal: allyAlive + this.allyQueue.length,
-      allyAlive,
-      allyReserve: this.allyQueue.length,
-      enemyTotal: enemyAlive + this.enemyQueue.length,
-      enemyAlive,
-      enemyReserve: this.enemyQueue.length,
-      playerHp: player?.hp ?? 0,
-      playerMaxHp: player?.maxHp ?? 100,
-      mountHp: player?.mountHp ?? 0,
-      mountMaxHp: player?.mountMaxHp ?? 0,
-      isMounted: !!player?.troopDef.mounted && this.battleSetup.type !== 'naval',
-      shieldHp: player?.shieldHp ?? 0,
-      shieldMaxHp: player?.shieldMaxHp ?? 0,
-      ammo: player?.ammo ?? 0,
-      maxAmmo: player?.maxAmmo ?? 0,
-      activeWeaponSlot: this.activeWeaponSlot,
-      activeWeaponName: this.activeWeaponSlot === 2 ? 'Bow / Javelin' : (player?.troopDef.weaponName || 'Spathion'),
-      weaponMode: this.weaponModeAlt ? '2H / Alt' : 'Standard',
-      cameraMode: this.battleCamMode,
-      selectedSquad: this.selectedSquad,
-      currentOrder: this.currentOrder,
-      currentFormation: this.currentFormation,
-      slowMo: this.slowMo,
-      playerDown: !!player && !player.alive,
-      spectatingName: player?.name || 'Commander',
-      gateHp: this.battleSetup.type === 'siege' ? this.siegeGateHp : undefined,
-      gateMaxHp: this.battleSetup.type === 'siege' ? this.siegeGateMaxHp : undefined,
-      shipSpeedPct: this.battleSetup.type === 'naval' ? Math.round((this.navalShipSpeed / 8.5) * 100) : undefined,
-      shipSailMode: this.battleSetup.type === 'naval' ? this.navalSailMode : undefined,
-      enemyShipHp: this.battleSetup.type === 'naval' ? this.navalEnemyHp : undefined,
-      playerShipHp: this.battleSetup.type === 'naval' ? this.navalPlayerHp : undefined,
-      killFeed: [...this.battleKillFeed],
-      telemetry: [...this.battleTelemetry],
-      outcome: this.battleOutcome,
-      playerKills: this.playerKills,
-      captivesTaken: this.captivesTaken,
-      lootGold: this.lootGold,
-      renownEarned: this.battleOutcome === 'victory' ? 12 + this.playerKills * 2 : 0,
-      xpEarned: this.xpEarned,
-      activeUnitCount: allyAlive + enemyAlive,
-      fps: Math.round(this.liveFps),
-      drawCalls: this.drawCalls,
-      attackDir: this.lastAttackTimer > 0 ? this.lastAttackDir ?? undefined : undefined,
-      isBlocking: !!player?.isPlayer && this.playerBlocking,
-      targetName: aim?.name,
-      targetDistance: aim?.distance,
-      damagePopups: this.damagePopups.map(({ until: _until, ...d }) => d),
+      running: this.battleRunning, type: setup.type, title: setup.title, outcome: this.battleOutcome,
+      allyPower: Math.round(this.powerOf('ally')), enemyPower: Math.round(this.powerOf('enemy')), phase: this.phase, allyMorale: Math.round(this.morale.ally), enemyMorale: Math.round(this.morale.enemy),
+      weapons: player ? player.profile.weapons.map((x, i) => ({ name: this.weaponName({ ...player, weapon: i }, x), ammo: player.ammo[i], maxAmmo: x.ammo, kind: x.kind })) : [],
+      heading: this.battleCamYaw,
+      blips: this.battleUnits.filter((u, i, l) => u.alive && u !== player && (l.length < 260 || i % Math.ceil(l.length / 200) === 0)).map((u) => ({ x: u.x - (player?.x ?? 0), z: u.z - (player?.z ?? 0), side: u.side })),
+      casualties: { ally: list(this.downed.own), enemy: list(this.downed.enemy) },
+      allyTotal: allyAlive + this.waves.waiting('ally'), allyAlive, allyReserve: this.waves.waiting('ally'), enemyTotal: enemyAlive + this.waves.waiting('enemy'), enemyAlive, enemyReserve: this.waves.waiting('enemy'),
+      stagePhase: this.waves.phase, battleSize: this.waves.size, wave: this.wave && this.wave.until > this.elapsed ? this.wave : null, deploying: this.deploying, stage: setup.type === 'siege' ? setup.stage ?? 'walls' : setup.stage,
+      divisions: this.deploying ? this.divisionTable() : undefined, innerHp: this.walls ? Math.round(this.innerHp) : undefined, gateMine: this.walls && this.stormer === 'enemy',
+      playerHp: player?.hp ?? 0, playerMaxHp: player?.maxHp ?? 100, mountHp: player?.mountHp ?? 0, mountMaxHp: player?.mountMaxHp ?? 0, isMounted: !!player?.mounted, shieldHp: player?.shieldHp ?? 0, shieldMaxHp: player?.shieldMaxHp ?? 0,
+      ammo: player ? player.ammo[player.weapon] ?? 0 : 0, maxAmmo: w?.ammo ?? 0, activeWeaponSlot: player?.weapon ?? 0, activeWeaponName: player && w ? this.weaponName(player, w) : '', weaponMode: w?.twoHanded ? '2h' : '1h',
+      cameraMode: this.battleCamMode, selectedSquad: this.selectedSquad, currentOrder: lead?.order ?? 'charge', currentFormation: lead?.formation ?? 'line', slowMo: this.slowMo, wind: { x: this.windX, z: this.windZ }, commanding: this.commanding, paused: this.paused,
+      picked: [...this.picked], delegated: [...this.delegated], squadSize: this.squadSizes(), mode: player ? this.gripOf(player) : 'swing', modes: player ? this.grips(player).length : 1, locked: this.lockId !== null, walking: this.walking, crouching: this.crouching, sheathed: this.sheathed, fast: this.fast,
+      names: this.showNames, use: player?.alive ? this.useOf(player)?.what ?? null : null, serving: this.serving ? Math.max(0, this.serving.ready - this.battleTime) : undefined, marks: this.fieldMarks(player),
+      playerDown: this.heroDown, spectatingName: player?.name ?? '', holdFire: this.fireHeld,
+      gateHp: siege ? Math.round(this.siegeGateHp) : undefined, gateMaxHp: siege ? this.siegeGateMaxHp : undefined,
+      shipSpeedPct: naval ? Math.round((this.navalShipSpeed / 8.5) * 100) : undefined, shipSailMode: naval ? this.navalSailMode : undefined, enemyShipHp: naval ? this.navalEnemyHp : undefined, playerShipHp: naval ? this.navalPlayerHp : undefined, playerShipMax: naval ? this.navalPlayerMax : undefined, volleyIn: naval ? Math.max(0, this.volleyReady - this.elapsed) : undefined,
+      killFeed: [...this.battleKillFeed], telemetry: [...this.battleTelemetry], playerKills: this.playerKills, activeUnitCount: allyAlive + enemyAlive, fps: Math.round(this.liveFps), drawCalls: this.drawCalls,
+      attackDir: this.lastAttackTimer > 0 ? this.lastAttackDir ?? undefined : undefined, isBlocking: this.playerBlocking, blockDir: this.playerBlocking ? this.playerGuard ?? 'up' : undefined, incomingDir: incoming?.telegraph ?? undefined,
+      crosshairHit: this.hitmark && this.hitmark.until > this.elapsed ? this.hitmark.kind : undefined, isCouchedLance: !!player?.motion.couched,
+      isDrawingRanged: this.drawTime > 0, rangedSpread: w?.ranged && player ? missileSpread(w.skill, Math.hypot(player.vx, player.vz) > 1.2, player.mounted) * (this.drawTime > 0 ? this.aimSteady() : 2.6) : undefined,
+      targetName: aim?.name, targetDistance: aim?.distance, targetHp: aim?.hp, damagePopups: this.damagePopups.map(({ until: _until, ...d }) => d),
+    });
+  }
+
+  private divisionTable(): NonNullable<BattleSnapshot['divisions']> {
+    const all = [...this.battleUnits.filter((u) => u.side === 'ally' && u.def && !u.isPlayer && !u.captain).map((u) => u.def!), ...this.waves.sides.ally.queue.map((m) => m.def)];
+    return SQUADS.map((q) => {
+      const troops = new Map<string, number>();
+      all.forEach((d) => { if (this.divisionOf(d, 'ally') === q) troops.set(d.id, (troops.get(d.id) ?? 0) + 1); });
+      return { squad: q, count: [...troops.values()].reduce((a, b) => a + b, 0), formation: this.squads.ally[q].formation, captain: this.captains[q] ?? null, troops: [...troops].map(([troopId, count]) => ({ troopId, count })) };
     });
   }
 
   /** Closest living enemy inside a narrow cone ahead of the camera. */
-  private enemyInSight(player: BattleUnit): { name: string; distance: number } | null {
-    let best: { name: string; distance: number } | null = null;
+  private enemyInSight(player: BattleUnit): { name: string; distance: number; hp: number } | null {
+    let best: { name: string; distance: number; hp: number } | null = null;
     this.battleUnits.forEach((u) => {
       if (u.side === 'ally' || !u.alive) return;
       const dx = u.x - player.x;
       const dz = u.z - player.z;
       const d = Math.hypot(dx, dz);
       const facing = (dx * Math.sin(this.battleCamYaw) + dz * Math.cos(this.battleCamYaw)) / Math.max(0.1, d);
-      if (d < 40 && facing > 0.94 && (!best || d < best.distance)) best = { name: u.name, distance: d };
+      if (d < 40 && facing > 0.965 && (!best || d < best.distance)) best = { name: u.name, distance: d, hp: u.hp / u.maxHp };
     });
     return best;
   }
@@ -2527,6 +4834,7 @@ export class SolmarEngine {
     dom.removeEventListener('pointerdown', this.onPointerDownB);
     window.removeEventListener('pointermove', this.onPointerMoveB);
     window.removeEventListener('pointerup', this.onPointerUpB);
+    window.removeEventListener('pointercancel', this.onPointerUpB);
     dom.removeEventListener('wheel', this.onWheelB);
     dom.removeEventListener('contextmenu', this.onContextMenuB);
     dom.removeEventListener('webglcontextlost', this.onContextLostB);

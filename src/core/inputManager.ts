@@ -9,24 +9,42 @@ export interface UnifiedInputState {
   aiming: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
+  /** Last direction the pointer was pushed: side of the next blow or guard. */
+  stance: AttackDir;
   // Edge-triggered actions
   justAttackDir: AttackDir | null;
   justReleaseRanged: boolean;
   justJump: boolean;
   justKick: boolean;
-  justToggleWeaponMode: boolean;
+  /** Steps through the carried weapons. */
+  justCycleWeapon: number;
+  justToggleGrip: boolean;
   justMount: boolean;
   justCycleCamera: boolean;
-  justLockOn: boolean;
+  justLock: boolean;
+  justDrop: boolean;
+  justSheathe: boolean;
+  justNames: boolean;
+  /** Hold to the end of the walk toggle: a slow, quiet pace. */
+  walk: boolean;
+  /** Adds the chosen division to the others instead of replacing them. */
+  addSquad: boolean;
   justSlot: number | null; // 0..3
-  justCommandWheel: boolean;
+  justMenu: 'order' | 'formation' | null;
+  /** Number pressed while a command menu is open. */
+  justPick: number | null;
+  justToggleFire: boolean;
+  justDismountOrder: boolean;
   justSquad: SquadGroup | null;
   justOrder: OrderType | null;
   justFormation: FormationType | null;
-  justToggleBanners: boolean;
-  camRotate: number; // Q/E for campaign map
-  mapSpeedRequest: 0 | 1 | 2 | null;
+  camRotate: number;
 }
+
+/** Where key presses go: the map and the battlefield share physical keys but not meanings. */
+export type InputMode = 'none' | 'map' | 'walk' | 'battle';
+
+const SQUAD_KEYS: Record<string, SquadGroup> = { Digit1: 'infantry', Digit2: 'archers', Digit3: 'cavalry', Digit4: 'horse_archers', Digit5: 'skirmishers', Digit6: 'guard', Digit7: 'left', Digit8: 'right', Digit0: 'all' };
 
 export class InputManager {
   public keys = new Set<string>();
@@ -36,12 +54,16 @@ export class InputManager {
   public touchAiming = false;
   public touchCrouch = false;
   public touchSprint = false;
+  public walking = false;
   private lookX = 0;
   private lookY = 0;
   private mouseAttackDir: AttackDir = 'right';
   private mouseDown = false;
   private rightMouseDown = false;
   private pending: Partial<UnifiedInputState> = {};
+  private mode: InputMode = 'none';
+  /** Set by the battle HUD while its command menu is showing. */
+  public menuOpen = false;
 
   private onKeyDownBound: (e: KeyboardEvent) => void;
   private onKeyUpBound: (e: KeyboardEvent) => void;
@@ -70,6 +92,8 @@ export class InputManager {
     this.touchMoveZ = 0;
     this.touchBlocking = false;
     this.touchAiming = false;
+    this.touchSprint = false;
+    this.touchCrouch = false;
   }
 
   public addLookDelta(dx: number, dy: number): void {
@@ -97,6 +121,7 @@ export class InputManager {
   }
 
   public triggerAttack(dir: AttackDir): void {
+    this.mouseAttackDir = dir;
     this.pending.justAttackDir = dir;
   }
 
@@ -106,103 +131,63 @@ export class InputManager {
 
   public triggerJump(): void { this.pending.justJump = true; }
   public triggerKick(): void { this.pending.justKick = true; }
-  public triggerWeaponMode(): void { this.pending.justToggleWeaponMode = true; }
+  public triggerCycleWeapon(step = 1): void { this.pending.justCycleWeapon = step; }
+  public triggerGrip(): void { this.pending.justToggleGrip = true; }
+  public triggerLock(): void { this.pending.justLock = true; }
+  public triggerDrop(): void { this.pending.justDrop = true; }
+  public triggerSheathe(): void { this.pending.justSheathe = true; }
+  public triggerNames(): void { this.pending.justNames = true; }
   public triggerMount(): void { this.pending.justMount = true; }
   public triggerCycleCamera(): void { this.pending.justCycleCamera = true; }
-  public triggerLockOn(): void { this.pending.justLockOn = true; }
   public triggerSlot(slot: number): void { this.pending.justSlot = slot; }
-  public triggerCommandWheel(): void { this.pending.justCommandWheel = true; }
+  public triggerMenu(m: 'order' | 'formation'): void { this.pending.justMenu = m; }
   public triggerSquad(squad: SquadGroup): void { this.pending.justSquad = squad; }
   public triggerOrder(order: OrderType): void { this.pending.justOrder = order; }
   public triggerFormation(form: FormationType): void { this.pending.justFormation = form; }
+  public triggerFire(): void { this.pending.justToggleFire = true; }
+  public triggerDismount(): void { this.pending.justDismountOrder = true; }
+
+  public setMode(mode: InputMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.menuOpen = false;
+    this.pending = {};
+    this.clearHeld();
+  }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (this.mode === 'none') return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-
     const code = e.code;
     const wasDown = this.keys.has(code);
     this.keys.add(code);
-
+    if (this.mode === 'walk' && (code === 'Space' || code === 'Tab' || code.startsWith('Arrow'))) e.preventDefault();
+    if (this.mode !== 'battle') return;
+    if (/^F[1-4]$/.test(code) || code === 'Space' || code === 'Tab' || code.startsWith('Alt')) e.preventDefault();
     if (wasDown) return;
-
+    const p = this.pending;
+    if (this.menuOpen && /^Digit[1-9]$/.test(code)) {
+      if (!e.ctrlKey && !e.shiftKey) { p.justPick = Number(code.slice(5)) - 1; return; }
+    }
+    if (SQUAD_KEYS[code]) { p.justSquad = SQUAD_KEYS[code]; p.addSquad = e.ctrlKey || e.shiftKey; if (e.ctrlKey) e.preventDefault(); }
     switch (code) {
-      case 'Space':
-        this.pending.justJump = true;
-        this.pending.mapSpeedRequest = 0;
-        break;
-      case 'KeyE':
-        this.pending.justKick = true;
-        break;
-      case 'KeyX':
-        this.pending.justToggleWeaponMode = true;
-        break;
-      case 'KeyF':
-        this.pending.justMount = true;
-        break;
-      case 'KeyR':
-        this.pending.justCycleCamera = true;
-        break;
-      case 'KeyZ':
-        this.touchCrouch = !this.touchCrouch;
-        break;
-      case 'AltLeft':
-      case 'AltRight':
-        e.preventDefault();
-        this.pending.justToggleBanners = true;
-        break;
-      case 'Digit1':
-        this.pending.justSlot = 0;
-        this.pending.justSquad = 'infantry';
-        this.pending.mapSpeedRequest = 0;
-        break;
-      case 'Digit2':
-        this.pending.justSlot = 1;
-        this.pending.justSquad = 'archers';
-        this.pending.mapSpeedRequest = 1;
-        break;
-      case 'Digit3':
-        this.pending.justSlot = 2;
-        this.pending.justSquad = 'cavalry';
-        this.pending.mapSpeedRequest = 2;
-        break;
-      case 'Digit4':
-        this.pending.justSlot = 3;
-        this.pending.justSquad = 'horse_archers';
-        break;
-      case 'Digit0':
-        this.pending.justSquad = 'all';
-        break;
-      case 'F1':
-        e.preventDefault();
-        this.pending.justOrder = 'charge';
-        break;
-      case 'F2':
-        e.preventDefault();
-        this.pending.justFormation = 'shield_wall';
-        break;
-      case 'F3':
-        e.preventDefault();
-        this.pending.justCommandWheel = true;
-        break;
-      case 'F4':
-        e.preventDefault();
-        this.pending.justOrder = 'fire_at_will';
-        break;
-      case 'F5':
-        e.preventDefault();
-        this.pending.justOrder = 'follow';
-        break;
-      case 'F6':
-        e.preventDefault();
-        this.pending.justOrder = 'delegate';
-        break;
-      case 'F7':
-        e.preventDefault();
-        this.pending.justOrder = 'fallback';
-        break;
-      default:
-        break;
+      case 'Space': p.justJump = true; break;
+      case 'KeyE': p.justKick = true; break;
+      case 'KeyQ': p.justCycleWeapon = 1; break;
+      case 'KeyX': p.justToggleGrip = true; break;
+      case 'KeyG': p.justDrop = true; break;
+      case 'KeyH': p.justSheathe = true; break;
+      case 'KeyT': p.justLock = true; break;
+      case 'AltLeft': case 'AltRight': p.justNames = true; break;
+      case 'CapsLock': this.walking = !this.walking; break;
+      case 'KeyF': p.justMount = true; break;
+      case 'KeyR': p.justCycleCamera = true; break;
+      case 'KeyZ': this.touchCrouch = !this.touchCrouch; break;
+      case 'F1': p.justMenu = 'order'; break;
+      case 'F2': p.justMenu = 'formation'; break;
+      case 'F3': p.justToggleFire = true; break;
+      case 'F4': p.justDismountOrder = true; break;
     }
   }
 
@@ -224,35 +209,20 @@ export class InputManager {
       moveZ /= len;
     }
 
-    let camRotate = 0;
-    if (this.keys.has('KeyQ')) camRotate -= 1;
-    if (this.keys.has('KeyE')) camRotate += 1;
-
+    const p = this.pending;
     const state: UnifiedInputState = {
-      moveX,
-      moveZ,
+      moveX, moveZ,
       sprint: this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       crouch: this.touchCrouch,
       blocking: this.rightMouseDown || this.touchBlocking,
       aiming: this.mouseDown || this.touchAiming,
-      lookDeltaX: this.lookX,
-      lookDeltaY: this.lookY,
-      justAttackDir: this.pending.justAttackDir ?? null,
-      justReleaseRanged: !!this.pending.justReleaseRanged,
-      justJump: !!this.pending.justJump,
-      justKick: !!this.pending.justKick,
-      justToggleWeaponMode: !!this.pending.justToggleWeaponMode,
-      justMount: !!this.pending.justMount,
-      justCycleCamera: !!this.pending.justCycleCamera,
-      justLockOn: !!this.pending.justLockOn,
-      justSlot: this.pending.justSlot ?? null,
-      justCommandWheel: !!this.pending.justCommandWheel,
-      justSquad: this.pending.justSquad ?? null,
-      justOrder: this.pending.justOrder ?? null,
-      justFormation: this.pending.justFormation ?? null,
-      justToggleBanners: !!this.pending.justToggleBanners,
-      camRotate,
-      mapSpeedRequest: this.pending.mapSpeedRequest ?? null,
+      lookDeltaX: this.lookX, lookDeltaY: this.lookY, stance: this.mouseAttackDir,
+      justAttackDir: p.justAttackDir ?? null, justReleaseRanged: !!p.justReleaseRanged, justJump: !!p.justJump, justKick: !!p.justKick,
+      justCycleWeapon: p.justCycleWeapon ?? 0, justToggleGrip: !!p.justToggleGrip, justMount: !!p.justMount, justCycleCamera: !!p.justCycleCamera, justSlot: p.justSlot ?? null,
+      justMenu: p.justMenu ?? null, justPick: p.justPick ?? null, justToggleFire: !!p.justToggleFire, justDismountOrder: !!p.justDismountOrder,
+      justSquad: p.justSquad ?? null, justOrder: p.justOrder ?? null, justFormation: p.justFormation ?? null,
+      justLock: !!p.justLock, justDrop: !!p.justDrop, justSheathe: !!p.justSheathe, justNames: !!p.justNames, walk: this.walking, addSquad: !!p.addSquad,
+      camRotate: this.mode === 'map' ? moveX : 0,
     };
 
     this.lookX = 0;
@@ -261,8 +231,8 @@ export class InputManager {
     return state;
   }
 
-  public getCurrentAttackStance(): AttackDir {
-    return this.mouseAttackDir;
+  public setStance(dir: AttackDir): void {
+    this.mouseAttackDir = dir;
   }
 }
 

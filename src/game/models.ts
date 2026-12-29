@@ -1,5 +1,6 @@
+import { weathered } from './SurfaceFx';
 import * as THREE from 'three';
-import type { BannerConfig, CultureDef, SettlementDef } from '../data/types';
+import type { BannerConfig, CultureDef, SettlementDef, SiegeEngineKind } from '../data/types';
 import { mergeStatic, type Placement } from './Foliage';
 import { createClothMaterial, createStructureMaterials, type StructureMaterials } from './materials';
 import { mulberry32 } from './noise';
@@ -14,19 +15,57 @@ export class PropKit {
   private readonly roofs = new Map<string, THREE.MeshStandardMaterial>();
   public readonly shared = new Set<THREE.Material>();
 
+  /** Finer courses for walls and paving seen from a man's height. */
+  public readonly ashlar: THREE.MeshStandardMaterial;
+  public readonly dryAshlar: THREE.MeshStandardMaterial;
+  public readonly plaster: THREE.MeshStandardMaterial;
+
   constructor(public readonly tex: ProceduralTextureSet, public readonly physical: boolean) {
     this.mats = createStructureMaterials(tex);
+    weathered(this.mats.stone, 'stone', tex.stoneBump);
+    weathered(this.mats.sandstone, 'stone', tex.stoneBump);
+    weathered(this.mats.oak, 'wood');
+    weathered(this.mats.darkOak, 'wood');
+    weathered(this.mats.steel, 'metal');
     this.glow = new THREE.MeshStandardMaterial({ color: 0x2a2018, emissive: 0xffa24a, emissiveIntensity: 0, roughness: 0.7 });
     this.ember = new THREE.MeshStandardMaterial({ color: 0x2a120a, emissive: 0xff5a14, emissiveIntensity: 5, roughness: 0.9 });
     Object.values(this.mats).forEach((m) => { if (m instanceof THREE.Material) this.shared.add(m); });
-    this.shared.add(this.glow).add(this.ember);
+    const fine = (m: THREE.MeshStandardMaterial, uv: number, tint: number): THREE.MeshStandardMaterial => { const c = weathered(m.clone(), 'stone', tex.stoneBump); c.userData = { ...m.userData, worldUV: uv }; c.color.setHex(tint); return c; };
+    this.ashlar = fine(this.mats.stone, 0.42, 0xf2ece0);
+    this.dryAshlar = fine(this.mats.sandstone, 0.42, 0xffe9c4);
+    this.plaster = new THREE.MeshStandardMaterial({ color: 0xcdbb98, normalMap: tex.leatherNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughnessMap: tex.stoneRough, roughness: 1 });
+    this.plaster.userData.worldUV = 0.3;
+    weathered(this.plaster, 'plaster');
+    this.shared.add(this.glow).add(this.ember).add(this.ashlar).add(this.dryAshlar).add(this.plaster);
+  }
+
+  private normalMaps = true;
+  private readonly bumps = new Map<THREE.Texture, THREE.Texture>();
+  private readonly normals = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
+  /** Low swaps each normal map for the relief it was made from, read as a one-channel bump. */
+  public setNormalMaps(on: boolean): void {
+    if (on === this.normalMaps) return;
+    this.normalMaps = on;
+    this.shared.forEach((m) => this.relief(m as THREE.MeshStandardMaterial));
+  }
+  private relief(m: THREE.MeshStandardMaterial): void {
+    if (!this.bumps.size) ([[this.tex.stoneNormal, this.tex.stoneBump], [this.tex.oakNormal, this.tex.oakBump], [this.tex.leatherNormal, this.tex.leatherBump], [this.tex.roofNormal, this.tex.roofRough]] as const).forEach(([n, b]) => this.bumps.set(n, b));
+    const n = this.normals.get(m) ?? m.normalMap;
+    const b = n && this.bumps.get(n);
+    if (!n || !b) return;
+    this.normals.set(m, n);
+    m.normalMap = this.normalMaps ? n : null;
+    m.bumpMap = this.normalMaps ? null : b;
+    m.bumpScale = 1.4;
+    m.needsUpdate = true;
   }
 
   public roof(color: THREE.ColorRepresentation): THREE.MeshStandardMaterial {
     const key = new THREE.Color(color).getHexString();
     let m = this.roofs.get(key);
     if (!m) {
-      m = this.mats.roof(color);
+      m = weathered(this.mats.roof(color), 'roof');
+      if (!this.normalMaps) this.relief(m);
       this.roofs.set(key, m);
       this.shared.add(m);
     }
@@ -51,7 +90,7 @@ export class PropKit {
   }
 }
 
-function put(g: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): THREE.Mesh {
+export function put(g: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   m.rotation.set(rx, ry, rz);
@@ -61,11 +100,11 @@ function put(g: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, 
   return m;
 }
 
-const box = (w: number, h: number, d: number): THREE.BoxGeometry => new THREE.BoxGeometry(w, h, d);
-const cyl = (a: number, b: number, h: number, n = 10): THREE.CylinderGeometry => new THREE.CylinderGeometry(a, b, h, n);
+export const box = (w: number, h: number, d: number): THREE.BoxGeometry => new THREE.BoxGeometry(w, h, d);
+export const cyl = (a: number, b: number, h: number, n = 10): THREE.CylinderGeometry => new THREE.CylinderGeometry(a, b, h, n);
 
 /** Merlons along a straight parapet, as part of the wall's own merged mesh. */
-function crenels(g: THREE.Object3D, mat: THREE.Material, x0: number, z0: number, x1: number, z1: number, y: number, w: number, h: number, d: number): void {
+export function crenels(g: THREE.Object3D, mat: THREE.Material, x0: number, z0: number, x1: number, z1: number, y: number, w: number, h: number, d: number): void {
   const len = Math.hypot(x1 - x0, z1 - z0);
   const n = Math.max(2, Math.round(len / (w * 1.9)));
   const yaw = Math.atan2(-(z1 - z0), x1 - x0);
@@ -84,7 +123,7 @@ function ringCrenels(g: THREE.Object3D, mat: THREE.Material, x: number, z: numbe
 }
 
 /** Pitched roof with eaves; ridge along local Z. */
-function gable(w: number, h: number, d: number): THREE.BufferGeometry {
+export function gable(w: number, h: number, d: number): THREE.BufferGeometry {
   const s = new THREE.Shape();
   s.moveTo(-w / 2, 0);
   s.lineTo(0, h);
@@ -520,23 +559,55 @@ export interface SiegeCastle {
   ram: THREE.Group;
   log: THREE.Object3D;
   torches: THREE.Vector3[];
+  innerGate: THREE.Group;
 }
 
 /** Curtain wall, towers and gatehouse on the line z = -14, with the attackers' ram and ladders. */
-export function buildSiegeCastle(kit: PropKit, banner: BannerConfig, desert: boolean): SiegeCastle {
+export function buildSiegeCastle(kit: PropKit, banner: BannerConfig, desert: boolean, works: { towers: number[]; breaches: number[]; innerZ: number } = { towers: [], breaches: [], innerZ: -27 }): SiegeCastle {
   const root = new THREE.Group();
   const g = new THREE.Group();
   const stone = desert ? kit.mats.sandstone : kit.mats.stone;
   const { oak, darkOak, steel, leather } = kit.mats;
   const Z = -14;
+  const curtain = (a: number, b: number): void => {
+    const x = (a + b) / 2;
+    const w = b - a;
+    put(g, box(w, 11, 3.6), stone, x, 3, Z);
+    put(g, box(w, 1.6, 4.6), stone, x, -0.6, Z);
+    put(g, box(w, 0.35, 4.3), stone, x, 8.4, Z + 0.1);
+    crenels(g, stone, a, Z + 1.95, b, Z + 1.95, 8.5, 0.95, 1.15, 0.5);
+    crenels(g, stone, a, Z - 1.6, b, Z - 1.6, 8.5, 0.95, 0.6, 0.4);
+    for (let v = a + 2; v < b - 1; v += 4.6) put(g, box(0.18, 1.5, 0.12), darkOak, v, 5, Z + 1.82);
+  };
+  const rubble = mulberry32(17);
   [-19, 19].forEach((x) => {
-    put(g, box(24, 11, 3.6), stone, x, 3, Z);
-    put(g, box(24, 1.6, 4.6), stone, x, -0.6, Z);
-    put(g, box(24, 0.35, 4.3), stone, x, 8.4, Z + 0.1);
-    crenels(g, stone, x - 12, Z + 1.95, x + 12, Z + 1.95, 8.5, 0.95, 1.15, 0.5);
-    crenels(g, stone, x - 12, Z - 1.6, x + 12, Z - 1.6, 8.5, 0.95, 0.6, 0.4);
-    for (let i = -2; i <= 2; i++) put(g, box(0.18, 1.5, 0.12), darkOak, x + i * 4.6, 5, Z + 1.82);
+    const gap = works.breaches.find((v) => Math.abs(v - x) < 12);
+    if (gap === undefined) { curtain(x - 12, x + 12); return; }
+    curtain(x - 12, gap - 3.1);
+    if (x + 12 - gap - 3.1 > 0.6) curtain(gap + 3.1, x + 12);
+    // Broken teeth of masonry and a slope of fallen stone men can climb
+    [-1, 1].forEach((e) => [0, 1, 2].forEach((k) => put(g, box(1.5, 1.6, 3.2), stone, gap + e * (3.2 - k * 0.25), 1 + k * 1.9, Z, 0, 0, e * 0.08 * k)));
+    for (let k = 0; k < 34; k++) put(g, new THREE.DodecahedronGeometry(0.22 + rubble() * 0.42), stone, gap + (rubble() - 0.5) * 6.4, 0.05 + rubble() * 0.22, Z + (rubble() - 0.5) * 9, rubble() * 3, rubble() * 3);
   });
+  // Siege towers already run up against the wall, bridge down
+  works.towers.forEach((x) => {
+    [[-1.7, 3], [1.7, 3], [-1.7, 6.6], [1.7, 6.6]].forEach(([a, b]) => put(g, box(0.34, 12.4, 0.34), darkOak, x + a, 5.6, Z + b));
+    [2.4, 5.4, 8.4].forEach((y) => put(g, box(3.7, 0.22, 3.9), oak, x, y, Z + 4.8));
+    [-1.78, 1.78].forEach((a) => put(g, box(0.12, 11, 3.8), leather, x + a, 6, Z + 4.8));
+    put(g, box(3.6, 8, 0.12), leather, x, 5.2, Z + 6.75);
+    put(g, box(3, 0.2, 2.4), oak, x, 8.62, Z + 2.2);
+    put(g, gable(4.4, 1.7, 4.6), leather, x, 11.6, Z + 4.8);
+    [[-2, 3.4], [2, 3.4], [-2, 6.2], [2, 6.2]].forEach(([a, b]) => put(g, cyl(0.8, 0.8, 0.3, 14), darkOak, x + a, 0.75, Z + b, 0, 0, Math.PI / 2));
+    // Stair inside
+    for (let k = 0; k < 10; k++) put(g, box(1.2, 0.12, 0.5), oak, x, 0.4 + k * 0.8, Z + 6.2 - k * 0.32);
+  });
+  // Second wall across the courtyard, with a gate of its own
+  [-17.3, 17.3].forEach((x) => {
+    put(g, box(29.4, 7, 1.8), stone, x, 1.8, works.innerZ);
+    crenels(g, stone, x - 14.7, works.innerZ + 0.6, x + 14.7, works.innerZ + 0.6, 5.3, 0.85, 0.9, 0.45);
+  });
+  [-3.6, 3.6].forEach((x) => { put(g, box(2, 9.4, 3), stone, x, 2.6, works.innerZ); crenels(g, stone, x - 1, works.innerZ + 1.3, x + 1, works.innerZ + 1.3, 7.3, 0.6, 0.8, 0.4); });
+  put(g, box(5.4, 2, 2), stone, 0, 6.1, works.innerZ);
   [-32, -6.5, 6.5, 32].forEach((x) => {
     put(g, box(5.3, 15, 5.8), stone, x, 4.6, Z);
     put(g, box(5.9, 1.6, 6.4), stone, x, -0.6, Z);
@@ -597,6 +668,15 @@ export function buildSiegeCastle(kit: PropKit, banner: BannerConfig, desert: boo
   gate.position.set(0, 2.9, Z + 0.6);
   root.add(gate);
 
+  const leaf = new THREE.Group();
+  for (let i = 0; i < 7; i++) put(leaf, box(0.76, 5.2, 0.26), i % 2 ? darkOak : oak, -2.28 + i * 0.76, 0);
+  [-1.6, 0.2, 1.8].forEach((y) => put(leaf, box(5.2, 0.24, 0.4), steel, 0, y));
+  mergeStatic(leaf);
+  const innerGate = new THREE.Group();
+  innerGate.add(...leaf.children.slice());
+  innerGate.position.set(0, 2.5, works.innerZ + 0.3);
+  root.add(innerGate);
+
   const ram = new THREE.Group();
   const frame = new THREE.Group();
   put(frame, gable(4.8, 1.5, 7), leather, 0, 2.75);
@@ -631,7 +711,55 @@ export function buildSiegeCastle(kit: PropKit, banner: BannerConfig, desert: boo
   });
   mergeStatic(ladders);
   root.add(ladders);
-  return { root, gate, ram, log, torches };
+  return { root, gate, ram, log, torches, innerGate };
+}
+
+/** The lord's hall: flagged floor, two rows of columns, hearth, long tables along the walls and a high seat. */
+export function buildGreatHall(kit: PropKit, banner: BannerConfig, half: { x: number; z: number }, feast = false): { root: THREE.Group; torches: THREE.Vector3[]; seat: THREE.Vector3 } {
+  const root = new THREE.Group();
+  const g = new THREE.Group();
+  const { stone, oak, darkOak, steel } = kit.mats;
+  const { x: hx, z: hz } = half;
+  put(g, box(hx * 2 + 2, 0.4, hz * 2 + 2), stone, 0, -0.2, 0);
+  [-1, 1].forEach((s) => {
+    put(g, box(0.8, 9, hz * 2 + 2), stone, s * (hx + 0.6), 4.2, 0);
+    put(g, box(0.3, 0.5, hz * 2), darkOak, s * (hx + 0.1), 1.2, 0);
+  });
+  put(g, box(hx * 2 + 2, 9, 0.8), stone, 0, 4.2, -hz - 0.6);
+  // Doorway end
+  [-1, 1].forEach((s) => put(g, box(hx - 1, 9, 0.8), stone, s * (hx / 2 + 1.5), 4.2, hz + 0.6));
+  put(g, box(4.4, 4.6, 0.8), stone, 0, 6.4, hz + 0.6);
+  put(g, box(3.9, 4.2, 0.2), darkOak, 0, 2.05, hz + 0.5);
+  const torches: THREE.Vector3[] = [];
+  for (let z = -hz + 5; z <= hz - 4; z += 7.4) [-1, 1].forEach((s) => {
+    const x = s * hx * 0.62;
+    put(g, cyl(0.42, 0.5, 7.6, 14), stone, x, 3.8, z);
+    put(g, box(1.3, 0.35, 1.3), stone, x, 0.17, z);
+    put(g, box(1.3, 0.4, 1.3), stone, x, 7.5, z);
+    put(g, cyl(0.12, 0.07, 0.26, 8), kit.glow, x - s * 0.62, 2.6, z).castShadow = false;
+    if (torches.length < 8) torches.push(new THREE.Vector3(x - s * 0.62, 2.95, z));
+  });
+  for (let z = -hz + 5; z <= hz - 4; z += 7.4) put(g, box(hx * 2, 0.5, 0.5), darkOak, 0, 8, z);
+  // Dais and high seat
+  put(g, box(hx * 1.1, 0.3, 4), stone, 0, 0.15, -hz + 2.2);
+  put(g, box(1.5, 0.6, 1), oak, 0, 0.6, -hz + 1.7);
+  put(g, box(1.6, 2.7, 0.24), darkOak, 0, 1.6, -hz + 1.2);
+  [-0.8, 0.8].forEach((x) => { put(g, box(0.16, 1, 1), darkOak, x, 0.95, -hz + 1.7); put(g, new THREE.SphereGeometry(0.13, 8, 6), steel, x, 3.05, -hz + 1.2); });
+  if (feast) [-1, 1].forEach((s) => {
+    const x = s * hx * 0.84;
+    put(g, box(1.1, 0.1, 9), oak, x, 0.86, 1);
+    [-3.6, 0, 3.6].forEach((z) => put(g, box(0.8, 0.8, 0.14), darkOak, x, 0.42, 1 + z));
+    put(g, box(0.4, 0.1, 9), darkOak, x - s * 0.95, 0.46, 1);
+    for (let i = 0; i < 8; i++) { put(g, cyl(0.2, 0.14, 0.05, 10), i % 2 ? steel : oak, x, 0.94, -2.8 + i * 1.05); put(g, cyl(0.05, 0.04, 0.16, 8), steel, x + 0.3, 0.98, -2.5 + i * 1.05); }
+  });
+  mergeStatic(g);
+  root.add(g);
+  const long = kit.banner(banner, 0.03, 'top');
+  const flag = (x: number, y: number, z: number, w: number, h: number, yaw: number): void => { const f = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 6, 10), long); f.position.set(x, y, z); f.rotation.y = yaw; f.receiveShadow = true; root.add(f); };
+  flag(-3.4, 4.8, -hz - 0.12, 1.9, 4.6, 0);
+  flag(3.4, 4.8, -hz - 0.12, 1.9, 4.6, 0);
+  [-1, 1].forEach((s) => [-hz * 0.45, hz * 0.2, hz * 0.7].forEach((z) => flag(s * (hx + 0.12), 5, z, 1.7, 3.6, -s * Math.PI / 2)));
+  return { root, torches, seat: new THREE.Vector3(0, 0.3, -hz + 2.6) };
 }
 
 export interface ArenaSet {
@@ -719,6 +847,30 @@ export function buildStandard(kit: PropKit, banner: BannerConfig, height: number
   return g;
 }
 
+/** An outlaw camp for the campaign map: patched tents, a stake fence and a watch fire. */
+export function buildHideout(kit: PropKit, desert: boolean): THREE.Group {
+  const g = new THREE.Group();
+  const solid = new THREE.Group();
+  const hide = kit.roof(desert ? '#8A6A42' : '#5E4A34');
+  const dark = kit.roof('#33261C');
+  [[-1.3, 0.5, 0.5, 1], [1.25, 0.2, -0.6, 1.15], [0.1, -1.35, 0, 0.9]].forEach(([x, z, ry, k]) => {
+    put(solid, new THREE.ConeGeometry(0.85 * k, 1.35 * k, 6), hide, x, 0.67 * k, z, 0, ry);
+    put(solid, box(0.34 * k, 0.6 * k, 0.1), dark, x + Math.sin(ry) * 0.62 * k, 0.28 * k, z + Math.cos(ry) * 0.62 * k, -0.3, ry);
+    put(solid, cyl(0.03, 0.03, 0.5, 5), kit.mats.darkOak, x, 1.45 * k, z, 0.2, ry);
+  });
+  for (let i = 0; i < 15; i++) {
+    const a = (i / 18) * Math.PI * 2 + 0.6;
+    put(solid, cyl(0.02, 0.09, 1.05 + (i % 3) * 0.14, 5), kit.mats.darkOak, Math.sin(a) * 2.5, 0.5, Math.cos(a) * 2.5, 0.12 * Math.cos(a), 0, -0.12 * Math.sin(a));
+  }
+  [0, 1.05, 2.1].forEach((a) => put(solid, cyl(0.07, 0.07, 0.7, 6), kit.mats.darkOak, 0, 0.1, 0.35, Math.PI / 2, a));
+  put(solid, new THREE.ConeGeometry(0.2, 0.5, 7), kit.ember, 0, 0.35, 0.35);
+  put(solid, cyl(0.05, 0.06, 2.6, 6), kit.mats.darkOak, -2, 1.3, -1.3);
+  put(solid, box(0.7, 0.55, 0.03), dark, -1.65, 2.25, -1.3);
+  mergeStatic(solid);
+  g.add(solid);
+  return g;
+}
+
 /** Barrels, hearth, anvil and tool wall behind the smithing preview. */
 export function buildSmithyInterior(kit: PropKit): THREE.Group {
   const g = new THREE.Group();
@@ -759,7 +911,7 @@ export function buildSmithyInterior(kit: PropKit): THREE.Group {
 export function buildSmithyWeaponPreview(
   kit: PropKit,
   scaleMult = 1,
-  weaponType: 'sword' | 'axe' | 'mace' | 'polearm' | 'javelin' = 'sword'
+  design: { blade: string; guard: string; grip: string; pommel: string; size?: number }
 ): THREE.Group {
   const g = new THREE.Group();
   const { tex } = kit;
@@ -771,67 +923,108 @@ export function buildSmithyWeaponPreview(
   const extrude = (s: THREE.Shape, depth: number, bevel: number): THREE.ExtrudeGeometry =>
     new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 3, curveSegments: 16 });
 
-  if (weaponType === 'axe') {
-    put(g, cyl(0.05, 0.06, 2.6, 12), oak);
-    const s = new THREE.Shape();
-    s.moveTo(0, -0.16);
-    s.quadraticCurveTo(0.4, -0.2, 0.66, -0.52);
-    s.quadraticCurveTo(0.92, 0, 0.66, 0.5);
-    s.quadraticCurveTo(0.4, 0.18, 0, 0.16);
-    s.closePath();
-    put(g, extrude(s, 0.03, 0.02), steel, 0.02, 0.9, -0.02);
-    put(g, cyl(0.1, 0.1, 0.4, 12), dark, 0, 0.9);
-    put(g, cyl(0.07, 0.07, 0.12, 12), brass, 0, -1.3);
-    put(g, cyl(0.062, 0.066, 0.7, 12), leather, 0, -0.85);
-  } else if (weaponType === 'mace') {
-    put(g, cyl(0.045, 0.055, 2.1, 12), oak);
-    put(g, new THREE.SphereGeometry(0.17, 16, 12), dark, 0, 0.95);
-    const s = new THREE.Shape();
-    s.moveTo(0, -0.26);
-    s.lineTo(0.2, -0.08);
-    s.lineTo(0.24, 0.06);
-    s.lineTo(0, 0.28);
-    s.closePath();
-    for (let i = 0; i < 7; i++) {
-      const f = put(g, extrude(s, 0.02, 0.008), steel, 0, 0.95);
-      f.rotation.y = (i / 7) * Math.PI * 2;
-      f.translateX(0.1);
-    }
-    put(g, new THREE.SphereGeometry(0.08, 12, 10), brass, 0, 1.24);
-    put(g, cyl(0.058, 0.062, 0.6, 12), leather, 0, -0.75);
-  } else if (weaponType === 'polearm' || weaponType === 'javelin') {
-    const len = weaponType === 'polearm' ? 3.2 : 2.3;
-    put(g, cyl(0.045, 0.05, len, 12), oak, 0, -0.2);
-    const s = new THREE.Shape();
-    s.moveTo(-0.04, 0);
-    s.quadraticCurveTo(-0.17, 0.3, 0, 0.92);
-    s.quadraticCurveTo(0.17, 0.3, 0.04, 0);
-    s.closePath();
-    put(g, extrude(s, 0.02, 0.016), steel, 0, len / 2 - 0.14, -0.01);
-    put(g, cyl(0.06, 0.055, 0.34, 12), dark, 0, len / 2 - 0.3);
+  // Blade: half-width, length, tip height and how far the back sweeps sideways
+  const B: Record<string, { w: number; len: number; tip: number; bend: number; belly: number; gilt?: boolean }> = {
+    bl_spathion_t1: { w: 0.09, len: 2.3, tip: 0.3, bend: 0, belly: 0 }, bl_leaf_t2: { w: 0.075, len: 2.2, tip: 0.55, bend: 0, belly: 0.055 }, bl_curved_t2: { w: 0.075, len: 2.4, tip: 0.35, bend: 0.42, belly: 0.03 },
+    bl_broad_t3: { w: 0.125, len: 2.55, tip: 0.3, bend: 0, belly: -0.02 }, bl_falx_t4: { w: 0.1, len: 2.6, tip: 0.2, bend: -0.62, belly: 0.05 }, bl_sunsplit_t5: { w: 0.1, len: 2.7, tip: 0.5, bend: 0, belly: 0.015, gilt: true },
+  };
+  const form = B[design.blade] ?? B.bl_spathion_t1;
+  const size = design.size ?? 1;
+  const b = { ...form, len: form.len * size, w: form.w * (0.6 + size * 0.4) };
+  const left: THREE.Vector2[] = [];
+  const right: THREE.Vector2[] = [];
+  for (let i = 0; i <= 22; i++) {
+    const k = i / 22;
+    const y = k * b.len;
+    const taper = y > b.len - b.tip ? Math.sqrt(Math.max(0, (b.len - y) / b.tip)) : 1;
+    const w = (b.w * (1 - k * 0.28) + b.belly * Math.sin(k * Math.PI * 1.15)) * taper;
+    const cx = b.bend * k * k;
+    left.push(new THREE.Vector2(cx - w, y));
+    right.unshift(new THREE.Vector2(cx + w, y));
+  }
+  put(g, extrude(new THREE.Shape([...left, ...right]), 0.008, 0.022), steel, 0, -0.32, -0.004);
+  if (b.bend === 0) [-1, 1].forEach((k) => put(g, box(b.w * 0.5, b.len * 0.64, 0.004), b.gilt ? brass : dark, 0, b.len * 0.32 - 0.26, k * 0.0275));
+
+  const gy = -0.38;
+  if (design.guard === 'gd_disc_t2') {
+    put(g, cyl(0.2, 0.2, 0.04, 28), dark, 0, gy);
+    put(g, new THREE.TorusGeometry(0.2, 0.02, 8, 32), brass, 0, gy, 0, Math.PI / 2);
   } else {
-    // Fullered arming sword with a diamond-section edge
-    const s = new THREE.Shape();
-    s.moveTo(-0.095, 0);
-    s.lineTo(-0.066, 2.05);
-    s.quadraticCurveTo(-0.045, 2.3, 0, 2.46);
-    s.quadraticCurveTo(0.045, 2.3, 0.066, 2.05);
-    s.lineTo(0.095, 0);
-    s.closePath();
-    const blade = extrude(s, 0.008, 0.024);
-    blade.translate(0, 0, -0.004);
-    put(g, blade, steel, 0, -0.32);
-    [-1, 1].forEach((k) => put(g, box(0.05, 1.55, 0.004), dark, 0, 0.5, k * 0.0295));
-    const guard = new THREE.CatmullRomCurve3([-0.42, -0.2, 0, 0.2, 0.42].map((x) => new THREE.Vector3(x, x * x * 0.45, 0)));
-    put(g, new THREE.TubeGeometry(guard, 24, 0.042, 10), brass, 0, -0.38);
-    [-0.42, 0.42].forEach((x) => put(g, new THREE.SphereGeometry(0.06, 14, 10), brass, x, -0.3));
-    put(g, box(0.17, 0.14, 0.12), brass, 0, -0.38);
-    put(g, cyl(0.042, 0.052, 0.56, 14), leather, 0, -0.7);
-    for (let i = 0; i < 7; i++) put(g, new THREE.TorusGeometry(0.05, 0.007, 5, 16), brass, 0, -0.48 - i * 0.073, 0, Math.PI / 2 + 0.2);
-    put(g, cyl(0.12, 0.12, 0.09, 24), brass, 0, -1.05, 0, Math.PI / 2);
-    put(g, new THREE.SphereGeometry(0.055, 14, 10), steel, 0, -1.05, 0.045);
+    const span = design.guard === 'gd_bronze_t1' ? 0.34 : 0.42;
+    const lift = ({ gd_bronze_t1: 0, gd_winged_t3: 0.55, gd_spiral_t4: -0.5, gd_aurelia_t5: 0.9 } as Record<string, number>)[design.guard] ?? 0.45;
+    const metal = design.guard === 'gd_bronze_t1' ? dark : brass;
+    const curve = new THREE.CatmullRomCurve3([-1, -0.5, 0, 0.5, 1].map((x) => new THREE.Vector3(x * span, x * x * span * lift * 0.5, 0)));
+    put(g, new THREE.TubeGeometry(curve, 24, 0.042, 10), metal, 0, gy);
+    put(g, box(0.17, 0.14, 0.12), metal, 0, gy);
+    [-1, 1].forEach((k) => {
+      const y = gy + span * lift * 0.5;
+      if (design.guard === 'gd_spiral_t4') put(g, new THREE.TorusGeometry(0.075, 0.026, 8, 20), metal, k * span, y);
+      else if (design.guard === 'gd_aurelia_t5' || design.guard === 'gd_winged_t3') {
+        const n = design.guard === 'gd_aurelia_t5' ? 3 : 2;
+        for (let i = 0; i < n; i++) put(g, box(0.035, 0.2 - i * 0.045, 0.03), metal, k * (span - i * 0.075), y + 0.07 - i * 0.02).rotation.z = -k * 0.35;
+      } else put(g, new THREE.SphereGeometry(0.056, 14, 10), metal, k * span, y);
+    });
+  }
+
+  const longGrip = design.grip === 'gr_bastard_t3' ? 0.78 : design.grip === 'gr_oak_t1' ? 0.5 : 0.58;
+  const horn = new THREE.MeshStandardMaterial({ color: 0xd8c39a, roughness: 0.45 });
+  const gripMat = design.grip === 'gr_oak_t1' ? oak : design.grip === 'gr_horn_t4' ? horn : leather;
+  put(g, cyl(0.044, 0.054, longGrip, 14), gripMat, 0, gy - 0.06 - longGrip / 2);
+  const rings = design.grip === 'gr_oak_t1' ? 2 : design.grip === 'gr_horn_t4' ? 3 : design.grip === 'gr_imperial_t5' ? 12 : 7;
+  for (let i = 0; i < rings; i++) put(g, new THREE.TorusGeometry(0.052, design.grip === 'gr_imperial_t5' ? 0.008 : 0.006, 5, 16), design.grip === 'gr_leather_t2' ? dark : brass, 0, gy - 0.1 - (i / Math.max(1, rings - 1)) * (longGrip - 0.08), 0, Math.PI / 2 + 0.2);
+
+  const py = gy - 0.12 - longGrip;
+  if (design.pommel === 'pm_ring_t2') put(g, new THREE.TorusGeometry(0.1, 0.03, 10, 28), dark, 0, py - 0.03);
+  else if (design.pommel === 'pm_star_t4') {
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; put(g, new THREE.ConeGeometry(0.05, 0.13, 6), steel, Math.sin(a) * 0.08, py + Math.cos(a) * 0.08).rotation.z = -a; }
+    put(g, new THREE.SphereGeometry(0.075, 14, 10), steel, 0, py);
+  } else if (design.pommel === 'pm_crown_t5') {
+    put(g, cyl(0.1, 0.07, 0.1, 20), brass, 0, py);
+    for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; put(g, new THREE.ConeGeometry(0.026, 0.09, 6), brass, Math.sin(a) * 0.085, py - 0.09, Math.cos(a) * 0.085).rotation.x = Math.PI; }
+  } else {
+    const metal = design.pommel === 'pm_lion_t3' ? brass : dark;
+    put(g, cyl(0.12, 0.12, 0.09, 24), metal, 0, py, 0, Math.PI / 2);
+    put(g, new THREE.SphereGeometry(design.pommel === 'pm_lion_t3' ? 0.07 : 0.05, 14, 10), metal === brass ? steel : brass, 0, py, 0.045);
   }
   g.scale.setScalar(scaleMult);
   return g;
 }
 
+
+/** A war engine in timber and iron. `arm` pivots on X as it winds back and throws. The machine faces +Z. */
+export function buildWarEngine(kit: PropKit, kind: SiegeEngineKind): { root: THREE.Group; arm: THREE.Group } {
+  const { oak, darkOak, steel, leather, stone } = kit.mats;
+  const root = new THREE.Group();
+  const frame = new THREE.Group();
+  const arm = new THREE.Group();
+  const beam = new THREE.Group();
+  if (kind === 'ballista' || kind === 'fire_ballista') {
+    [[-0.7, 0.5], [0.7, 0.5], [0, -0.9]].forEach(([x, z]) => put(frame, cyl(0.08, 0.1, 1.5, 6), darkOak, x * 0.6, 0.65, z * 0.6, z > 0 ? -0.3 : 0.45, 0, -x * 0.35));
+    put(beam, box(0.26, 0.2, 2.6), oak, 0, 0, 0.1);
+    put(beam, box(1.1, 0.42, 0.3), darkOak, 0, 0.12, 1);
+    [-1, 1].forEach((s) => { put(beam, cyl(0.11, 0.11, 0.6, 8), steel, s * 0.46, 0.14, 1); put(beam, box(1.1, 0.09, 0.12), oak, s * 1.02, 0.14, 0.82, 0, s * 0.36); put(beam, box(0.02, 0.02, 1.7), leather, s * 0.78, 0.14, -0.12, 0, s * 1.08); });
+    put(beam, cyl(0.03, 0.03, 1.9, 5), steel, 0, 0.18, 0.5, Math.PI / 2);
+    arm.position.y = 1.4;
+  } else {
+    const big = kind === 'trebuchet';
+    const k = big ? 1.7 : 1;
+    [-1, 1].forEach((s) => {
+      put(frame, box(0.24 * k, 0.26 * k, 3.4 * k), oak, s * 0.9 * k, 0.4 * k, 0);
+      put(frame, box(0.18 * k, 2.5 * k, 0.2 * k), darkOak, s * 0.9 * k, 1.5 * k, 0.55 * k, -0.42);
+      put(frame, box(0.18 * k, 2.5 * k, 0.2 * k), darkOak, s * 0.9 * k, 1.5 * k, -0.35 * k, 0.42);
+      if (!big) [-1.2, 1.2].forEach((z) => put(frame, cyl(0.42, 0.42, 0.16, 12), darkOak, s * 1.1, 0.42, z, 0, 0, Math.PI / 2));
+    });
+    [-1.4, 1.4].forEach((z) => put(frame, box(2 * k, 0.2 * k, 0.2 * k), oak, 0, 0.4 * k, z * k));
+    put(frame, cyl(0.1 * k, 0.1 * k, 2 * k, 8), steel, 0, 2.55 * k, 0.1 * k, 0, 0, Math.PI / 2);
+    // The arm: throwing end to the rear (-Z) at rest, the weight or skein in front
+    put(beam, box(0.18 * k, 0.18 * k, 3.6 * k), oak, 0, 0, -1 * k);
+    put(beam, big ? box(1.2, 1.2, 1) : box(0.5, 0.3, 0.5), big ? stone : leather, 0, big ? -0.6 : 0, (big ? 0.95 : 0.6) * k);
+    put(beam, new THREE.SphereGeometry(0.26 * k, 8, 6), stone, 0, 0.2 * k, -2.7 * k);
+    arm.position.set(0, 2.55 * k, 0.1 * k);
+  }
+  mergeStatic(frame);
+  mergeStatic(beam);
+  arm.add(beam);
+  root.add(frame, arm);
+  return { root, arm };
+}

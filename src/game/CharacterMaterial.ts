@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bindWorldUniforms, patchMaterial } from './materials';
+import { patchCharacterFx } from './SurfaceFx';
 
 export interface Tint {
   cloth: THREE.ColorRepresentation;
@@ -25,6 +26,7 @@ export function createCharacterMaterial(surfaces: THREE.Texture, tint: Tint, slo
   return patchMaterial(mat, `character-${slot}`, (shader) => {
     bindWorldUniforms(shader);
     Object.assign(shader.uniforms, uniforms);
+    patchCharacterFx(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aSurf;\nattribute float aWave;\nuniform float uTime, uWind;\nvarying vec4 vSurf;\nvarying vec2 vSUv;')
       .replace(

@@ -183,3 +183,51 @@ input[type="range"].solmar-range::-moz-range-thumb {
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
+
+/* ---- Tactile medieval panels ---- */
+.hall {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(96, 70, 38, 0.28) 0%, rgba(20, 15, 11, 0) 60%),
+    repeating-linear-gradient(92deg, rgba(255, 220, 160, 0.014) 0 2px, rgba(0, 0, 0, 0.05) 2px 7px),
+    linear-gradient(180deg, #2A1F15 0%, #17110C 100%);
+}
+.parch {
+  background: linear-gradient(170deg, #E6D6B2 0%, #D3BB8A 60%, #BE9F67 100%);
+  color: #2A1C0F;
+  border: 1px solid #7A5A2B;
+  box-shadow: inset 0 0 22px rgba(110, 72, 24, 0.35), 0 3px 10px rgba(0, 0, 0, 0.4);
+}
+.plate {
+  background: linear-gradient(180deg, rgba(56, 42, 28, 0.92) 0%, rgba(32, 24, 17, 0.94) 100%);
+  border: 1px solid rgba(138, 107, 57, 0.6);
+  box-shadow: inset 0 1px 0 rgba(255, 226, 170, 0.1);
+}
+.plate-hover:hover { border-color: #E0B866; background: linear-gradient(180deg, rgba(78, 58, 37, 0.95) 0%, rgba(43, 32, 22, 0.96) 100%); }
+.plate-on { border-color: #EBC266; background: linear-gradient(180deg, rgba(110, 78, 36, 0.95) 0%, rgba(62, 43, 22, 0.96) 100%); }
+.tab-btn { font-family: var(--font-display); letter-spacing: 0.04em; border-bottom: 2px solid transparent; color: #B8AA92; }
+.tab-btn:hover { color: #F0E4CE; }
+.tab-on { color: #F2D28C; border-color: #E0B866; background: linear-gradient(180deg, rgba(224, 184, 102, 0) 0%, rgba(224, 184, 102, 0.14) 100%); }
+.num-up { color: #8FCF74; }
+.num-down { color: #E07A6E; }
+.trunc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.shade { text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.6); }
+:focus-visible { outline: 2px solid #EBC266; outline-offset: 1px; }
+@keyframes tut-pulse { 0%, 100% { box-shadow: 0 0 0 2px #EBC266, 0 0 12px 3px rgba(235, 194, 102, 0.55); } 50% { box-shadow: 0 0 0 4px #FFE39A, 0 0 26px 9px rgba(235, 194, 102, 0.8); } }
+.tut-ring { animation: tut-pulse 1.3s ease-in-out infinite; border-radius: 6px; }
+@keyframes rise { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-46px); opacity: 0; } }
+.dmg-pop { animation: rise 1.1s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) { .tut-ring, .dmg-pop { animation: none; box-shadow: 0 0 0 3px #EBC266; } }
+.solmar-scroll { scrollbar-width: thin; scrollbar-color: #6B522D rgba(16, 12, 9, 0.6); }
+
+/* The bar along the foot of the map: a shallow arch with a bronze lip */
+.map-bar { position: relative; background: radial-gradient(120% 260% at 50% 0%, rgba(41, 33, 25, .95), rgba(22, 20, 18, .94) 70%); border-top: 1px solid #7a6035; border-radius: 50% 50% 0 0 / 14px 14px 0 0; box-shadow: 0 -1px 0 #c9a45c55, 0 -6px 18px rgba(0, 0, 0, .55); }
+.map-bar::before { content: ''; position: absolute; inset: 3px 6% auto; height: 1px; background: linear-gradient(90deg, transparent, #c9a45c, transparent); }
+.round-tab { background: radial-gradient(circle at 35% 28%, #4a3721, #1c150f 72%); border: 1.5px solid #7a6035; box-shadow: inset 0 1px 0 #c9a45c66, 0 2px 4px rgba(0, 0, 0, .6); }
+.round-tab:hover, .round-tab:focus-visible { border-color: #e0b866; color: #ffe39a; }
+
+/* Large desktop monitors: full-page screens grow with the window; the map and battle keep their pixel layout */
+@media (min-width: 1700px) and (min-height: 900px) {
+  main[data-screen]:not([data-screen='map']):not([data-screen='dialogue']) { zoom: 1.3; }
+}

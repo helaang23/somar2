@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { TerrainArrays } from './SurfaceArrays';
 import { IS_SOFTWARE_GL } from './lighting';
-import { patchMaterial } from './materials';
+import { bindWorldUniforms, patchMaterial } from './materials';
+import { NOISE_GLSL } from './noise';
+import { fx } from './SurfaceFx';
 
 /**
  * Splat-mapped ground. Per-vertex `aSplat` carries what only the world data knows
@@ -21,7 +23,8 @@ export function createTerrainMaterial(
     uGrassTint: { value: new THREE.Color(opts.grassTint ?? 0xffffff) },
   };
   return patchMaterial(mat, `terrain-${opts.rich ? 'rich' : 'basic'}`, (shader) => {
-    Object.assign(shader.uniforms, uniforms);
+    bindWorldUniforms(shader);
+    Object.assign(shader.uniforms, uniforms, fx);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aSplat;\nvarying vec4 vSplat;\nvarying vec3 vWPos;\nvarying vec3 vWNrm;')
       .replace(
@@ -41,7 +44,10 @@ export function createTerrainMaterial(
         varying vec3 vWPos;
         varying vec3 vWNrm;
         vec3 tNormalW;
-        float tRough;
+        float tRough, tSparkle;
+        uniform vec3 uFxParallax, uSunView, uSunTint;
+        uniform float uFxGlint;
+        ${NOISE_GLSL}
 
         struct Ground { vec4 albedo; vec4 detail; };
         // Explicit gradients keep mip selection valid inside the weight branches
@@ -65,6 +71,15 @@ export function createTerrainMaterial(
         vec3 wN = normalize(vWNrm);
         vec2 gUv = vWPos.xz * uTile;
         vec2 gX = dFdx(gUv), gY = dFdy(gUv);
+        vec3 tEye = normalize(vWPos - cameraPosition);
+        float tNear = uFxParallax.y < 1.0 ? 0.0 : smoothstep(uFxParallax.z, uFxParallax.z * 0.4, length(vViewPosition));
+        #ifdef RICH_TERRAIN
+          // Ruts and stones sink a little along the view: two refinements of an offset lookup
+          if (tNear > 0.0) {
+            vec2 go = gUv, run = tEye.xz / max(0.35, abs(tEye.y)) * uTile * uFxParallax.x * 1.6 * tNear;
+            for (int i = 0; i < 2; i++) gUv = go + run * (1.0 - textureGrad(tAlbedo, vec3(gUv, vSplat.w > 0.4 ? 1.0 : 0.0), gX, gY).a);
+          }
+        #endif
         float broad = texture(tAlbedo, vec3(vWPos.xz * 0.011, 1.0)).a;
         float mid = texture(tAlbedo, vec3(vWPos.xz * 0.047 + 0.31, 0.0)).a;
         float jitter = (broad * 0.6 + mid * 0.4) - 0.5;
@@ -104,6 +119,11 @@ export function createTerrainMaterial(
             // Triplanar projection: cliffs sample along their own face, so nothing stretches
             vec3 tw = pow(abs(wN), vec3(4.0)); tw /= tw.x + tw.y + tw.z;
             vec3 p = vWPos * uTile * 0.55; vec3 pX = dFdx(p), pY = dFdy(p);
+            if (tNear > 0.0) {
+              float inward = dot(tEye, wN);
+              vec3 slide = (tEye - wN * inward) / max(0.35, abs(inward)) * uTile * uFxParallax.x * 2.2 * tNear;
+              p += slide * (1.0 - (textureGrad(tAlbedo, vec3(p.zy, 2.0), pX.zy, pY.zy).a * tw.x + textureGrad(tAlbedo, vec3(p.xz, 2.0), pX.xz, pY.xz).a * tw.y + textureGrad(tAlbedo, vec3(p.xy, 2.0), pX.xy, pY.xy).a * tw.z));
+            }
             vec4 rA = textureGrad(tAlbedo, vec3(p.zy, 2.0), pX.zy, pY.zy) * tw.x
                     + textureGrad(tAlbedo, vec3(p.xz, 2.0), pX.xz, pY.xz) * tw.y
                     + textureGrad(tAlbedo, vec3(p.xy, 2.0), pX.xy, pY.xy) * tw.z;
@@ -129,7 +149,17 @@ export function createTerrainMaterial(
         tNormalW = normalize(wN + bump * (0.25 + 0.75 * detailFade));
         tRough = clamp(det.x, 0.35, 1.0);
         diffuseColor.rgb *= acc.rgb;
+        tSparkle = kSnow + kSand * 0.25;
         `
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `if (tSparkle * uFxGlint > 0.01) {
+          vec3 hv = normalize(uSunView + normalize(vViewPosition));
+          float spark = step(0.965, nHash(floor(vWPos.xz * 60.0) + floor(hv.xy * 30.0)));
+          outgoingLight += uSunTint * pow(saturate(dot(normal, hv)), 14.0) * spark * tSparkle * uFxGlint * 1.8 * (1.0 - smoothstep(8.0, 30.0, length(vViewPosition)));
+        }
+        #include <opaque_fragment>`
       )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tRough;')
       .replace('#include <normal_fragment_maps>', 'normal = normalize((viewMatrix * vec4(tNormalW, 0.0)).xyz);');

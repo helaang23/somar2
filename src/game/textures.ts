@@ -59,7 +59,7 @@ function finishTex(canvas: HTMLCanvasElement, isColor: boolean, repeat = 1, maxA
 /** Wrapping Sobel filter: greyscale relief to a tangent-space normal map. */
 function reliefToNormal(src: HTMLCanvasElement, strength: number): HTMLCanvasElement {
   const { width: w, height: h } = src;
-  const inp = src.getContext('2d')!.getImageData(0, 0, w, h).data;
+  const inp = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
   const [out, ctx] = makeCanvas(w, h);
   const img = ctx.createImageData(w, h);
   const at = (x: number, y: number): number => inp[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
@@ -83,7 +83,7 @@ function reliefToNormal(src: HTMLCanvasElement, strength: number): HTMLCanvasEle
 /** Low relief (mortar, cracks, grain) reads rougher than worn high points. */
 function reliefToRoughness(src: HTMLCanvasElement, low: number, high: number): HTMLCanvasElement {
   const { width: w, height: h } = src;
-  const inp = src.getContext('2d')!.getImageData(0, 0, w, h).data;
+  const inp = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
   const [out, ctx] = makeCanvas(w, h);
   const img = ctx.createImageData(w, h);
   for (let i = 0; i < w * h; i++) {

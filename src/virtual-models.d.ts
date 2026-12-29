@@ -5,3 +5,9 @@ declare module 'virtual:solmar-models' {
   const files: string[];
   export default files;
 }
+
+/** Recorded tracks present in public/audio at build time. */
+declare module 'virtual:solmar-audio' {
+  const files: string[];
+  export default files;
+}

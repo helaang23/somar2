@@ -1,0 +1,245 @@
+{
+ "aurelia_north": [
+  [
+   "Ostia",
+   "Law Outlives the Sword",
+   "Hukum Melampaui Pedang"
+  ],
+  [
+   "Corsini",
+   "Ink Before Iron",
+   "Tinta Mendahului Besi"
+  ],
+  [
+   "Severian",
+   "We Count Every Vote",
+   "Setiap Suara Kami Hitung"
+  ],
+  [
+   "Fabrian",
+   "Bread Holds the Wall",
+   "Roti Menjaga Tembok"
+  ],
+  [
+   "Decimus",
+   "Speak, Then Stand",
+   "Bicaralah, Lalu Berdiri"
+  ]
+ ],
+ "aurelia_south": [
+  [
+   "Pethra",
+   "One Crown From Heaven",
+   "Satu Mahkota dari Langit"
+  ],
+  [
+   "Thalassan",
+   "The Tide Knows Us",
+   "Pasang Mengenal Kami"
+  ],
+  [
+   "Livian",
+   "Grace Is a Fortress",
+   "Keanggunan Adalah Benteng"
+  ],
+  [
+   "Marmora",
+   "Carved, Never Broken",
+   "Terpahat, Tak Terpatahkan"
+  ],
+  [
+   "Aurelianus",
+   "The Old Sun Remembers",
+   "Surya Lama Mengingat"
+  ]
+ ],
+ "aurelia_west": [
+  [
+   "Voren",
+   "Spears Carry the Walls",
+   "Tombak Memikul Tembok"
+  ],
+  [
+   "Galerian",
+   "First Up the Ladder",
+   "Pertama Menaiki Tangga"
+  ],
+  [
+   "Lycaonid",
+   "March While They Sleep",
+   "Berbaris Saat Mereka Tidur"
+  ],
+  [
+   "Tiberan",
+   "Dust Is Our Purple",
+   "Debu Adalah Ungu Kami"
+  ],
+  [
+   "Quintar",
+   "No Step Is Given",
+   "Selangkah Pun Tak Diberi"
+  ]
+ ],
+ "brevand": [
+  [
+   "de Meroc",
+   "Iron Does Not Bow",
+   "Besi Tidak Membungkuk"
+  ],
+  [
+   "de Clermont",
+   "Honour Pays in Full",
+   "Kehormatan Membayar Lunas"
+  ],
+  [
+   "du Valcourt",
+   "Lances Before Letters",
+   "Tombak Sebelum Surat"
+  ],
+  [
+   "de Rochen",
+   "Stone Keeps Its Word",
+   "Batu Menepati Janji"
+  ],
+  [
+   "of Aldenford",
+   "We Hold the Crossing",
+   "Kami Menjaga Penyeberangan"
+  ]
+ ],
+ "qazari": [
+  [
+   "Banu-Hulyan",
+   "The Well Is Ours",
+   "Sumur Ini Milik Kami"
+  ],
+  [
+   "Al-Rashid",
+   "Patience Buys Kingdoms",
+   "Kesabaran Membeli Kerajaan"
+  ],
+  [
+   "Banu-Marwan",
+   "Wind Bends to Riders",
+   "Angin Tunduk pada Penunggang"
+  ],
+  [
+   "Al-Samir",
+   "Night Guards the Caravan",
+   "Malam Menjaga Karavan"
+  ],
+  [
+   "Banu-Jazira",
+   "Salt Seals the Oath",
+   "Garam Mengikat Sumpah"
+  ]
+ ],
+ "gaeloc": [
+  [
+   "fen-Dorn",
+   "Roots Break the Stone",
+   "Akar Menembus Batu"
+  ],
+  [
+   "fen-Carrick",
+   "The Mist Answers Us",
+   "Kabut Menjawab Kami"
+  ],
+  [
+   "fen-Lorcan",
+   "Silent Bow, Sure Grave",
+   "Busur Senyap, Bidikan Pasti"
+  ],
+  [
+   "fen-Tarran",
+   "Thunder Walks the Glen",
+   "Guntur Berjalan di Lembah"
+  ],
+  [
+   "fen-Brae",
+   "No Wall but Kin",
+   "Tiada Tembok Selain Kerabat"
+  ]
+ ],
+ "volgrad": [
+  [
+   "Volkovich",
+   "Winter Is Our Ally",
+   "Musim Dingin Sekutu Kami"
+  ],
+  [
+   "Severovich",
+   "Rivers Choose Their Lords",
+   "Sungai Memilih Tuannya"
+  ],
+  [
+   "Belovich",
+   "White Snow, Clear Name",
+   "Salju Putih, Nama Bersih"
+  ],
+  [
+   "Gorskovich",
+   "The Hill Remembers Hunger",
+   "Bukit Mengingat Lapar"
+  ],
+  [
+   "Morevich",
+   "Ice Bears No Traitor",
+   "Es Menolak Pengkhianat"
+  ]
+ ],
+ "khorgan": [
+  [
+   "Urkhun",
+   "The Horizon Is Home",
+   "Cakrawala Adalah Rumah"
+  ],
+  [
+   "Borktai",
+   "Ten Thousand, One Arrow",
+   "Sepuluh Ribu, Satu Panah"
+  ],
+  [
+   "Khongirat",
+   "Milk for Friends, Bows for Foes",
+   "Susu Untuk Kawan, Busur Untuk Lawan"
+  ],
+  [
+   "Jalair",
+   "Never Dismount in Sorrow",
+   "Jangan Turun Saat Berduka"
+  ],
+  [
+   "Oirat",
+   "The Sky Counts Hooves",
+   "Langit Menghitung Tapak Kuda"
+  ]
+ ],
+ "skarheim": [
+  [
+   "Thorson",
+   "Bring Waves, Bring Silver",
+   "Bawa Ombak, Bawa Perak"
+  ],
+  [
+   "Hjalson",
+   "Oars Up, Fear Down",
+   "Dayung Naik, Takut Turun"
+  ],
+  [
+   "Skarring",
+   "The Scar Is the Map",
+   "Bekas Luka Adalah Peta"
+  ],
+  [
+   "Ulfson",
+   "Hunt as One Pack",
+   "Berburu Sebagai Satu Kawanan"
+  ],
+  [
+   "Grimring",
+   "Laugh at the Storm",
+   "Tertawalah pada Badai"
+  ]
+ ]
+}

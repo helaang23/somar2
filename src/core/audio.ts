@@ -1,13 +1,23 @@
 // Procedural Web Audio API synthesizer for Sunsplit: Realms of Solmar
 // Zero external .mp3 dependencies; clean unlock on first user gesture.
 
+export type AmbientMode = 'none' | 'wind' | 'forge' | 'battle' | 'crowd' | 'tavern' | 'sea';
+/** Share of music and ambience left while somebody speaks. */
+export const DUCK_LEVEL = 0.4;
+
 class SolmarAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
+  private ambienceGain: GainNode | null = null;
+  private voiceGain: GainNode | null = null;
   private ambientTimer: number | null = null;
-  private ambientMode: 'none' | 'wind' | 'forge' | 'battle' = 'none';
+  private ambientMode: AmbientMode = 'none';
+  private ambienceVol = 0.6;
+  private voiceVol = 0.9;
+  private ducked = false;
+  private readonly unlockHooks: (() => void)[] = [];
   private muted = false;
   private masterVol = 0.7;
   private sfxVol = 0.8;
@@ -23,11 +33,16 @@ class SolmarAudio {
         this.masterGain = this.ctx.createGain();
         this.sfxGain = this.ctx.createGain();
         this.musicGain = this.ctx.createGain();
+        this.ambienceGain = this.ctx.createGain();
+        this.voiceGain = this.ctx.createGain();
+        this.ambienceGain.connect(this.masterGain);
+        this.voiceGain.connect(this.masterGain);
         this.sfxGain.connect(this.masterGain);
         this.musicGain.connect(this.masterGain);
         this.masterGain.connect(this.ctx.destination);
         this.noiseBuffer = this.createNoiseBuffer();
         this.applyVolumes();
+        this.unlockHooks.splice(0).forEach((f) => f());
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();
@@ -37,20 +52,50 @@ class SolmarAudio {
     }
   }
 
-  public setVolumes(master: number, sfx: number, music: number, muted: boolean): void {
-    this.masterVol = master;
-    this.sfxVol = sfx;
-    this.musicVol = music;
-    this.muted = muted;
+  /** Audio graph for the music and voice engines; null until the first gesture unlocks sound. */
+  public graph(): { ctx: AudioContext; music: GainNode; ambience: GainNode; voice: GainNode; noise: AudioBuffer } | null {
+    if (!this.ctx || !this.musicGain || !this.ambienceGain || !this.voiceGain || !this.noiseBuffer) return null;
+    return { ctx: this.ctx, music: this.musicGain, ambience: this.ambienceGain, voice: this.voiceGain, noise: this.noiseBuffer };
+  }
+
+  /** Runs once sound is available, straight away if it already is. */
+  public onUnlock(f: () => void): void {
+    if (this.ctx) f();
+    else this.unlockHooks.push(f);
+  }
+
+  public setVolumes(v: { master: number; sfx: number; music: number; ambience: number; voice: number; muted: boolean }): void {
+    this.masterVol = v.master;
+    this.sfxVol = v.sfx;
+    this.musicVol = v.music;
+    this.ambienceVol = v.ambience;
+    this.voiceVol = v.voice;
+    this.muted = v.muted;
     this.applyVolumes();
   }
 
-  private applyVolumes(): void {
-    if (!this.ctx || !this.masterGain || !this.sfxGain || !this.musicGain) return;
+  /** Loudness for speech synthesis, which bypasses the audio graph. */
+  public get speechVolume(): number {
+    return this.muted ? 0 : Math.min(1, this.masterVol * this.voiceVol * 1.3);
+  }
+
+  /** Lowers music and ambience under a speaking voice. */
+  public duck(on: boolean): void {
+    if (this.ducked === on) return;
+    this.ducked = on;
+    this.applyVolumes(0.18);
+  }
+  public get isDucked(): boolean { return this.ducked; }
+
+  private applyVolumes(ease = 0.04): void {
+    if (!this.ctx || !this.masterGain || !this.sfxGain || !this.musicGain || !this.ambienceGain || !this.voiceGain) return;
     const now = this.ctx.currentTime;
+    const k = this.ducked ? DUCK_LEVEL : 1;
     this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVol, now, 0.04);
     this.sfxGain.gain.setTargetAtTime(this.sfxVol, now, 0.04);
-    this.musicGain.gain.setTargetAtTime(this.musicVol, now, 0.04);
+    this.musicGain.gain.setTargetAtTime(this.musicVol * k, now, ease);
+    this.ambienceGain.gain.setTargetAtTime(this.ambienceVol * k, now, ease);
+    this.voiceGain.gain.setTargetAtTime(this.voiceVol, now, 0.04);
   }
 
   private createNoiseBuffer(): AudioBuffer | null {
@@ -64,24 +109,56 @@ class SolmarAudio {
     return buf;
   }
 
-  public setAmbientMode(mode: 'none' | 'wind' | 'forge' | 'battle'): void {
+  public setAmbientMode(mode: AmbientMode): void {
     if (this.ambientMode === mode) return;
     this.ambientMode = mode;
-    if (this.ambientTimer !== null) {
-      window.clearInterval(this.ambientTimer);
-      this.ambientTimer = null;
-    }
+    if (this.ambientTimer !== null) window.clearInterval(this.ambientTimer);
+    this.ambientTimer = null;
+    this.stopBed();
     if (mode === 'none') return;
+    this.onUnlock(() => { if (this.ambientMode === mode) this.startBed(mode); });
     this.ambientTimer = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running' || this.muted) return;
-      if (mode === 'battle') {
-        this.playDrumPulse(0.28);
-      } else if (mode === 'forge') {
-        if (Math.random() < 0.45) this.playEmberHiss(0.18);
-      } else if (mode === 'wind') {
-        this.playWindGust(0.14);
-      }
-    }, mode === 'battle' ? 1400 : 2800);
+      if (mode === 'forge') { if (Math.random() < 0.45) this.playEmberHiss(0.18); }
+      else if (mode === 'wind') this.playWindGust(0.14);
+      else if (mode === 'sea') this.playWindGust(0.2);
+    }, 2800);
+  }
+
+  private bed: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
+  /** Murmur of people for halls, taverns and stands; a low rush for the sea and the field. */
+  private startBed(mode: AmbientMode): void {
+    if (!this.ctx || !this.noiseBuffer || !this.ambienceGain || mode === 'wind' || mode === 'forge') return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+    const band = this.ctx.createBiquadFilter();
+    band.type = mode === 'sea' ? 'lowpass' : 'bandpass';
+    band.frequency.value = mode === 'sea' ? 420 : mode === 'crowd' ? 620 : 480;
+    band.Q.value = 0.9;
+    const gain = this.ctx.createGain();
+    const level = { crowd: 0.13, tavern: 0.07, sea: 0.12, battle: 0.05 }[mode as 'crowd' | 'tavern' | 'sea' | 'battle'] ?? 0.05;
+    gain.gain.value = 0;
+    gain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.8);
+    // Voices rise and fall
+    const lfo = this.ctx.createOscillator();
+    const depth = this.ctx.createGain();
+    lfo.frequency.value = mode === 'sea' ? 0.13 : 0.37;
+    depth.gain.value = level * 0.45;
+    lfo.connect(depth).connect(gain.gain);
+    lfo.start();
+    src.connect(band).connect(gain).connect(this.ambienceGain);
+    src.start();
+    src.onended = () => { lfo.stop(); gain.disconnect(); };
+    this.bed = { src, gain };
+  }
+  private stopBed(): void {
+    if (!this.bed || !this.ctx) return;
+    const { src, gain } = this.bed;
+    gain.gain.cancelScheduledValues(this.ctx.currentTime);
+    gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.4);
+    src.stop(this.ctx.currentTime + 2);
+    this.bed = null;
   }
 
   public playClick(): void {
@@ -240,7 +317,7 @@ class SolmarAudio {
   }
 
   public playEmberHiss(vol = 0.15): void {
-    if (!this.ctx || !this.musicGain || !this.noiseBuffer || this.muted) return;
+    if (!this.ctx || !this.ambienceGain || !this.noiseBuffer || this.muted) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -254,13 +331,13 @@ class SolmarAudio {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
     src.connect(hp);
     hp.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.ambienceGain);
     src.start(now);
     src.stop(now + 0.6);
   }
 
   public playWindGust(vol = 0.12): void {
-    if (!this.ctx || !this.musicGain || !this.noiseBuffer || this.muted) return;
+    if (!this.ctx || !this.ambienceGain || !this.noiseBuffer || this.muted) return;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
@@ -276,7 +353,7 @@ class SolmarAudio {
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
     src.connect(bp);
     bp.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.ambienceGain);
     src.start(now);
     src.stop(now + 1.45);
   }

@@ -30,12 +30,24 @@ function solmarModels(): Plugin {
   };
 }
 
+// Same idea for recorded music: public/audio/<trackKey>.mp3 replaces the built-in score.
+function solmarAudio(): Plugin {
+  const id = 'virtual:solmar-audio';
+  const dir = path.resolve(__dirname, 'public/audio');
+  return {
+    name: 'solmar-audio',
+    resolveId: (source) => (source === id ? `\0${id}` : null),
+    load: (source) => (source === `\0${id}` ? `export default ${JSON.stringify(fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.mp3')) : [])};` : null),
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
       solmarModels(),
+      solmarAudio(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -64,6 +76,22 @@ export default defineConfig(() => {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rolldownOptions: {
+        output: {
+          // Libraries and texts change at different times than the game, so each caches on its own
+          codeSplitting: {
+            groups: [
+              {name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 40},
+              {name: 'three-core', test: /three[\\/]build[\\/]three\.core/, priority: 30},
+              {name: 'three-render', test: /three[\\/]build[\\/]/, priority: 20},
+              {name: 'texts', test: /src[\\/]i18n[\\/]/, priority: 10},
+              {name: 'rules', test: /src[\\/](core|data)[\\/]/, priority: 5},
+            ],
+          },
+        },
       },
     },
     server: {

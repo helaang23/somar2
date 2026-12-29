@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import modelFiles from 'virtual:solmar-models';
 import { CULTURES } from '../data/cultures';
-import type { AttackDir, CultureId, TroopDef, WeaponKind } from '../data/types';
+import type { AttackDir, CultureId, FaceDNA, TroopDef, WeaponKind } from '../data/types';
+import { EXPRESSIONS, buildFaceGeometry, faceKey, type Expression } from '../three/characterMeshBuilder';
+import { SKIN_PALETTE, bodyScale } from '../three/faceDna';
 import {
   ACTION_TIMING, ATTACK_CLIP, HORSE_LOCO, HUMAN_LOCO, clipOf,
   type ClipId, type Grip, type HorseLoco, type HumanLoco, type UpperAction,
 } from './CharacterClips';
-import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, type HorseSpec, type HumanSpec } from './CharacterGeometry';
+import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
 import { createCharacterMaterial, type Tint } from './CharacterMaterial';
 import { RIDER_ROOT, boneInverses, createBones, type RigKind } from './CharacterSkeleton';
 import type { GlbLibrary, GlbRig } from './GlbAssets';
@@ -25,6 +27,14 @@ export interface SoldierOptions {
   armorTier?: number;
   beardStyle?: number;
   hairColor?: string;
+  /** A real person: sculpted head, own build, skin and hair. */
+  face?: FaceDNA;
+  /** Worn pieces one by one; without it the outfit follows `armorTier`. */
+  look?: GearLook;
+  /** Nothing in the hand. */
+  unarmed?: boolean;
+  breed?: HorseSpec['breed'];
+  tack?: HorseSpec['tack'];
   /** Always use the close-up mesh (menus, dialogue). */
   detailedPortrait?: boolean;
 }
@@ -362,7 +372,15 @@ export class CharacterRig {
   public horse: AnimatedBody | null = null;
   public fallen = false;
   private readonly horsePivot = new THREE.Group();
-  private readonly options: SoldierOptions;
+  private options: SoldierOptions;
+  private face: THREE.SkinnedMesh | null = null;
+  private readonly mood: Record<Expression, number> = { jaw: 0, smile: 0, frown: 0, blink: 0, brow: 0 };
+  private readonly moodNow: Record<Expression, number> = { jaw: 0, smile: 0, frown: 0, blink: 0, brow: 0 };
+  private nextBlink = 2;
+  private headTurn = 0;
+  private headTilt = 0;
+  /** Extra head yaw and pitch for people who are talking or listening. */
+  public gaze: { yaw: number; pitch: number } = { yaw: 0, pitch: 0 };
   private action: { name: UpperAction; t: number; length: number; weight: number; node: THREE.AnimationAction } | null = null;
   private hold: { name: UpperAction; weight: number; node: THREE.AnimationAction } | null = null;
   private time = Math.random() * 10;
@@ -385,9 +403,25 @@ export class CharacterRig {
 
   constructor(private readonly manager: CharacterRigManager, options: SoldierOptions) {
     this.options = { ...options, skinToneIdx: options.skinToneIdx ?? Math.floor(Math.random() * 3) };
-    this.root.scale.setScalar(options.scale ?? 1);
+    this.applyScale();
     this.root.name = 'soldier';
     this.mount();
+  }
+
+  private applyScale(): void {
+    this.root.scale.setScalar((this.options.scale ?? 1) * (this.options.face ? bodyScale(this.options.face) : 1));
+  }
+
+  /** Changes clothes, arms, mount or face on a live rig; the pose carries straight on. */
+  public outfit(options: SoldierOptions): void {
+    this.options = { ...options, skinToneIdx: options.skinToneIdx ?? this.options.skinToneIdx };
+    this.applyScale();
+    this.mount();
+  }
+
+  /** Target weights for the sculpted face; ignored by plain soldiers. */
+  public express(mood: Partial<Record<Expression, number>>): void {
+    Object.assign(this.mood, mood);
   }
 
   public get mounted(): boolean {
@@ -399,12 +433,13 @@ export class CharacterRig {
     this.unmount();
     const o = this.options;
     const kind = o.weaponKind ?? 'sword_1h';
-    const shield = o.hasShield !== false && !['bow', 'crossbow', 'sword_2h', 'axe_2h', 'mace_2h', 'polearm_2h'].includes(kind);
+    const shield = !o.unarmed && o.hasShield !== false && !['bow', 'crossbow', 'sword_2h', 'axe_2h', 'mace_2h', 'polearm_2h'].includes(kind);
     const grip: Grip = { hold: holdClassOf(kind), shield };
     const tint = this.tint();
     this.body = this.manager.buildBody(this.spec(kind, shield), grip, tint, !!o.detailedPortrait);
+    this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, (o.helmetStyle ?? 'none') !== 'none', tint) : null;
     if (o.mounted) {
-      this.horse = this.manager.buildHorse({ coat: o.skinToneIdx ?? 0, barded: (o.armorTier ?? 3) >= 4, lod: 0 }, grip, tint, !!o.detailedPortrait);
+      this.horse = this.manager.buildHorse({ coat: o.skinToneIdx ?? 0, barded: (o.armorTier ?? 3) >= 4, breed: o.breed, tack: o.tack, lod: 0 }, grip, tint, !!o.detailedPortrait);
       this.horsePivot.add(this.horse.root);
       this.root.add(this.horsePivot);
       const seat = this.horse.nodes.body ?? this.horse.root;
@@ -449,10 +484,12 @@ export class CharacterRig {
 
   private spec(weapon: WeaponKind, shield: boolean): HumanSpec {
     const o = this.options;
+    const f = o.face;
     const north = o.culture === 'volgrad' || o.culture === 'skarheim';
     return {
       culture: o.culture, helmet: o.helmetStyle ?? 'nasal', weapon, shield,
-      tier: o.armorTier ?? 3, skin: o.skinToneIdx ?? 0,
+      tier: o.armorTier ?? 3, skin: f ? SKIN_PALETTE[f.skinTone] : o.skinToneIdx ?? 0, look: o.look, bareWeapon: o.unarmed, bareHead: !!f,
+      female: f?.gender === 'female', girth: f ? 0.86 + f.build * 0.3 : undefined, muscle: f ? (f.muscle - 0.5) * 2 : undefined,
       beard: o.beardStyle ?? (north ? 2 : (o.skinToneIdx ?? 0) % 2), hair: o.hairColor, lod: 0,
     };
   }
@@ -582,6 +619,7 @@ export class CharacterRig {
     this.horse?.advance(dt);
     this.body.advance(dt);
     this.finish(m, dt);
+    this.animateFace(dt);
   }
 
   private updateUpper(m: Motion, dt: number): void {
@@ -663,6 +701,21 @@ export class CharacterRig {
     const seat = this.mounted && !this.fallen ? 0.2 : 0;
     b.nudge('cape1', this.capeSwing * 0.8 + seat + flap, 0, -this.bank * 1.2 + Math.sin(this.time * 1.3) * 0.03);
     b.nudge('cape2', this.capeSwing * 0.5 + flap * 1.6, 0, -this.bank * 0.8);
+  }
+
+  private animateFace(dt: number): void {
+    this.headTurn = damp(this.headTurn, this.gaze.yaw, 4, dt);
+    this.headTilt = damp(this.headTilt, this.gaze.pitch, 5, dt);
+    if (!this.fallen) this.body.nudge('head', this.headTilt, this.headTurn, 0);
+    const mesh = this.face;
+    if (!mesh?.morphTargetInfluences || !mesh.visible) return;
+    this.nextBlink -= dt;
+    if (this.nextBlink < -0.15) this.nextBlink = 1.8 + Math.random() * 3.4;
+    const lid = this.nextBlink < 0 ? Math.sin((-this.nextBlink / 0.15) * Math.PI) : 0;
+    EXPRESSIONS.forEach((k, i) => {
+      this.moodNow[k] = damp(this.moodNow[k], this.mood[k], k === 'jaw' ? 26 : 6, dt);
+      mesh.morphTargetInfluences![i] = k === 'blink' ? Math.max(this.moodNow.blink, lid) : this.moodNow[k];
+    });
   }
 
   public setFirstPerson(on: boolean): void {
@@ -782,6 +835,29 @@ export class CharacterRigManager {
     this.strays.delete(stray);
   }
 
+  /** Adds the sculpted head to a body, on the same skeleton. */
+  public addFace(body: AnimatedBody, dna: FaceDNA, covered: boolean, tint: Tint): THREE.SkinnedMesh {
+    const g = this.geometry(`f|${covered}|${faceKey(dna)}`, () => {
+      // Sliders create a new face on every step; only the latest few stay in memory
+      const old = [...this.geometries.keys()].filter((k) => k.startsWith('f|'));
+      if (old.length > 40) this.faceTrash.push(...old.slice(0, old.length - 40));
+      return buildFaceGeometry(dna, covered);
+    });
+    return body.addSkin(g, this.materials(tint, false, false) as THREE.Material, 'near');
+  }
+
+  /** Frees faces no live rig uses any more. */
+  public sweepFaces(): void {
+    if (!this.faceTrash.length) return;
+    const used = new Set<THREE.BufferGeometry>();
+    this.rigs.forEach((r) => r.body.near.forEach((m) => used.add((m as THREE.Mesh).geometry)));
+    this.faceTrash.splice(0).forEach((k) => {
+      const g = this.geometries.get(k);
+      if (g && !used.has(g)) { g.dispose(); this.geometries.delete(k); }
+    });
+  }
+  private readonly faceTrash: string[] = [];
+
   /** Cached per tint; `split` yields the body / cloth / metal set matching geometry groups. */
   public materials(tint: Tint, still: boolean, split: boolean): THREE.Material | THREE.Material[] {
     const key = `${tint.cloth}|${tint.trim}|${still ? 's' : 'a'}|${split ? 'm' : '1'}`;
@@ -817,7 +893,7 @@ export class CharacterRigManager {
 
   public buildBody(spec: HumanSpec, grip: Grip, tint: Tint, portrait: boolean): AnimatedBody {
     const lib = this.active;
-    const swordGlb = lib?.sword && spec.weapon === 'sword_1h' ? lib.sword : null;
+    const swordGlb = lib?.sword && !spec.bareWeapon && spec.weapon === 'sword_1h' ? lib.sword : null;
     const round = spec.culture === 'skarheim' || spec.culture === 'qazari' || spec.culture === 'khorgan' || spec.culture === 'gaeloc';
     const shieldGlb = lib?.shield && spec.shield && round ? lib.shield : null;
     const body = new AnimatedBody('human', grip, lib?.soldier ?? null);
@@ -836,12 +912,14 @@ export class CharacterRigManager {
         mesh.castShadow = true;
         sockets[part]?.add(mesh);
       };
-      if (!swordGlb) gear(spec.weapon === 'bow' ? 'bow' : 'weapon');
+      if (!swordGlb && !spec.bareWeapon) gear(spec.weapon === 'bow' ? 'bow' : 'weapon');
       if (spec.shield && !shieldGlb) gear('shield');
     } else {
-      const s: HumanSpec = { ...spec, bareWeapon: !!swordGlb, bareShield: !!shieldGlb };
-      const key = `h|${s.culture}|${s.helmet}|${s.weapon}|${s.shield}|${s.tier}|${s.skin}|${s.beard}|${s.hair ?? ''}|${s.bareWeapon}|${s.bareShield}`;
-      this.skins(body, key, (lod) => buildHumanGeometry({ ...s, lod }), tint, portrait);
+      const s: HumanSpec = { ...spec, bareWeapon: !!swordGlb || !!spec.bareWeapon, bareShield: !!shieldGlb };
+      const look = s.look ? JSON.stringify(s.look) : '';
+      const key = `h|${s.culture}|${s.helmet}|${s.weapon}|${s.shield}|${s.tier}|${s.skin}|${s.beard}|${s.hair ?? ''}|${s.bareWeapon}|${s.bareShield}|${s.bareHead}|${s.female}|${s.girth?.toFixed(2)}|${s.muscle?.toFixed(2)}|${look}`;
+      // From afar the simple built-in head is enough even for named people
+      this.skins(body, key, (lod) => buildHumanGeometry({ ...s, lod, bareHead: s.bareHead && lod === 0 }), tint, portrait);
     }
     const attach = (prop: THREE.Object3D | null, socket: string): void => {
       if (prop) sockets[socket]?.add(prop.clone());
@@ -855,7 +933,7 @@ export class CharacterRigManager {
     const lib = this.active;
     const body = new AnimatedBody('horse', grip, lib?.horse ?? null);
     if (body.glb) this.tintGlb(body, tint);
-    else this.skins(body, `q|${spec.coat % 5}|${spec.barded}`, (lod) => buildHorseGeometry({ ...spec, coat: spec.coat % 5, lod }), tint, portrait);
+    else this.skins(body, `q|${spec.coat % 5}|${spec.barded}|${spec.breed}|${spec.tack}`, (lod) => buildHorseGeometry({ ...spec, coat: spec.coat % 5, lod }), tint, portrait);
     return body;
   }
 

@@ -1,22 +1,24 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import type { MoodConfig } from './lighting';
+import { BLOOM, type AirProfile, type MoodConfig, type ToneCurve } from './GraphicsProfile';
 
 const quadVertex = /* glsl */ `
   varying vec2 vUv;
   void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 
-const BLOOM_LEVELS = 5;
+const BLOOM_LEVELS = BLOOM.levels;
 
 export interface PostToggles {
   bloom: boolean;
   volumetric: boolean;
   grading: boolean;
+  tone: ToneCurve;
 }
 
 /**
- * HDR frame: scene -> emissive bloom -> volumetric sun shafts -> haze, ACES, colour grade.
+ * HDR frame, in this order: scene (MSAA) -> half-size occlusion -> bright-pass and bloom pyramid ->
+ * quarter-size light march -> final pass (occlusion, haze, shafts, bloom, one tone curve, grade, dither).
  * All intermediate targets are half float, so only the last pass is display referred.
  */
 export class PostPipeline {
@@ -25,6 +27,8 @@ export class PostPipeline {
   private readonly down: THREE.WebGLRenderTarget[] = [];
   private readonly up: THREE.WebGLRenderTarget[] = [];
   private readonly rays: THREE.WebGLRenderTarget;
+  private readonly ao: THREE.WebGLRenderTarget;
+  private readonly aoMat: THREE.ShaderMaterial;
   private readonly quad = new FullScreenQuad();
   private readonly prefilter: THREE.ShaderMaterial;
   private readonly downMat: THREE.ShaderMaterial;
@@ -35,7 +39,7 @@ export class PostPipeline {
   private readonly sun = new THREE.Vector3();
   private msaa: number;
 
-  constructor(renderer: THREE.WebGLRenderer, msaa: number, raySteps: number) {
+  constructor(renderer: THREE.WebGLRenderer, msaa: number, private readonly raySteps: number, private readonly air: AirProfile) {
     this.renderer = renderer;
     this.msaa = msaa;
     const hdr = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
@@ -45,6 +49,7 @@ export class PostPipeline {
       if (i < BLOOM_LEVELS - 1) this.up.push(new THREE.WebGLRenderTarget(2, 2, hdr));
     }
     this.rays = new THREE.WebGLRenderTarget(2, 2, { ...hdr, format: THREE.RedFormat });
+    this.ao = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: false, format: THREE.RedFormat });
 
     const mat = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, defines: Record<string, number> = {}): THREE.ShaderMaterial =>
       new THREE.ShaderMaterial({ vertexShader: quadVertex, fragmentShader, uniforms, defines, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending });
@@ -56,8 +61,8 @@ export class PostPipeline {
         vec3 c = min(texture2D(tSrc, vUv + o * uTexel).rgb, vec3(40.0));
         float l = max(c.r, max(c.g, c.b)) * uExposure;
         // Soft knee: only genuinely emissive or mirror-bright pixels pass
-        float k = clamp(l - 1.05, 0.0, 0.9);
-        float w = max(k * k / 1.8, l - 1.5) / max(l, 1e-4);
+        float k = clamp(l - ${BLOOM.threshold.toFixed(2)}, 0.0, ${BLOOM.knee.toFixed(2)});
+        float w = max(k * k / ${(BLOOM.knee * 2).toFixed(2)}, l - ${(BLOOM.threshold + BLOOM.knee / 2).toFixed(2)}) / max(l, 1e-4);
         c *= max(w, 0.0);
         return c / (1.0 + max(c.r, max(c.g, c.b)) * 0.12);
       }
@@ -111,20 +116,51 @@ export class PostPipeline {
       { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1 } },
       { STEPS: Math.max(1, raySteps) }
     );
+    this.aoMat = mat(
+      /* glsl */ `
+      uniform sampler2D tDepth; uniform mat4 uProj, uInvProj; uniform vec2 uTexel; uniform float uRadius; varying vec2 vUv;
+      float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+      vec3 at(vec2 uv) { vec4 p = uInvProj * vec4(uv * 2.0 - 1.0, texture2D(tDepth, uv).r * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
+      void main() {
+        vec3 p = at(vUv);
+        if (-p.z > 60.0) { gl_FragColor = vec4(1.0); return; }
+        // The nearer neighbour on each axis keeps normals clean along silhouettes
+        vec3 r = at(vUv + vec2(uTexel.x, 0.0)) - p, l = p - at(vUv - vec2(uTexel.x, 0.0));
+        vec3 u = at(vUv + vec2(0.0, uTexel.y)) - p, d = p - at(vUv - vec2(0.0, uTexel.y));
+        vec3 n = normalize(cross(abs(r.z) < abs(l.z) ? r : l, abs(u.z) < abs(d.z) ? u : d));
+        float turn = ign(gl_FragCoord.xy) * 6.2832, reach = min(uRadius * uProj[1][1] * 0.5 / -p.z, 0.12), occ = 0.0;
+        float aspect = uTexel.x / uTexel.y;
+        for (int i = 0; i < SAMPLES; i++) {
+          float k = (float(i) + 0.5) / float(SAMPLES), a = turn + float(i) * 2.39996;
+          vec3 v = at(vUv + vec2(cos(a) * aspect, sin(a)) * reach * sqrt(k)) - p;
+          float len = length(v);
+          occ += max(0.0, dot(n, v) / max(len, 1e-4) - 0.12 - 0.002 * -p.z) * smoothstep(uRadius * 1.6, uRadius * 0.4, len);
+        }
+        gl_FragColor = vec4(1.0 - occ / float(SAMPLES) * 1.9 * smoothstep(60.0, 35.0, -p.z));
+      }`,
+      { tDepth: { value: null }, uProj: { value: new THREE.Matrix4() }, uInvProj: { value: new THREE.Matrix4() }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: air.ssao.radius } },
+      { SAMPLES: Math.max(1, air.ssao.samples) }
+    );
     this.finalMat = mat(
       /* glsl */ `
-      uniform sampler2D tScene, tBloom, tRays, tDepth;
+      uniform sampler2D tScene, tBloom, tRays, tDepth, tAo;
       uniform float uBloom, uShaft, uGrade, uNear, uFar, uFogDensity, uTime;
       uniform float uSaturation, uContrast, uVignette;
       uniform vec3 uSunColor, uSunDir, uShadowTint, uHighlightTint;
-      uniform vec2 uRayTexel;
+      uniform vec2 uRayTexel, uAoTexel;
+      uniform float uAo;
       uniform mat4 uInvProj, uCamWorld;
       varying vec2 vUv;
       #include <tonemapping_pars_fragment>
 
       void main() {
         vec3 c = texture2D(tScene, vUv).rgb;
-        #ifdef USE_SHAFTS
+        #ifdef USE_AO
+          float ao = 0.25 * (texture2D(tAo, vUv + uAoTexel * vec2(0.75, 0.25)).r + texture2D(tAo, vUv + uAoTexel * vec2(-0.25, 0.75)).r + texture2D(tAo, vUv + uAoTexel * vec2(-0.75, -0.25)).r + texture2D(tAo, vUv + uAoTexel * vec2(0.25, -0.75)).r);
+          // Sunlit and glowing pixels keep their light: occlusion belongs to the ambient share
+          c *= mix(1.0, saturate(ao), uAo * (1.0 - 0.6 * smoothstep(0.35, 1.2, max(c.r, max(c.g, c.b)))));
+        #endif
+        #ifdef USE_HAZE
           float z = texture2D(tDepth, vUv).r;
           vec4 vp = uInvProj * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
           vec3 view = vp.xyz / vp.w;
@@ -134,14 +170,22 @@ export class PostPipeline {
           float g = 0.68;
           float phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.08;
           float haze = 1.0 - exp(-pow(dist * uFogDensity * 1.15, 1.35));
+          #ifdef USE_SHAFTS
           float ray = 0.25 * (texture2D(tRays, vUv + uRayTexel * vec2(0.7, 0.3)).r + texture2D(tRays, vUv + uRayTexel * vec2(-0.3, 0.7)).r
                     + texture2D(tRays, vUv + uRayTexel * vec2(-0.7, -0.3)).r + texture2D(tRays, vUv + uRayTexel * vec2(0.3, -0.7)).r);
+          #else
+          float ray = 0.45;
+          #endif
           float open = mix(0.35, 1.0, ray);
           float nearAir = 1.0 - exp(-dist * 0.045);
           c += uSunColor * uShaft * phase * (haze * open * 0.5 + nearAir * ray * 0.24);
         #endif
         c += texture2D(tBloom, vUv).rgb * uBloom;
-        c = ACESFilmicToneMapping(c);
+        #ifdef TONE_FILMIC
+          c = CustomToneMapping(c);
+        #else
+          c = ACESFilmicToneMapping(c);
+        #endif
         c = sRGBTransferOETF(vec4(c, 1.0)).rgb;
 
         // Colour grade in display space: split tone, S-curve, saturation, lens falloff
@@ -163,7 +207,7 @@ export class PostPipeline {
         uSaturation: { value: 1 }, uContrast: { value: 1 }, uVignette: { value: 0.2 },
         uSunColor: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3() }, uShadowTint: { value: new THREE.Color() }, uHighlightTint: { value: new THREE.Color() },
         uRayTexel: { value: new THREE.Vector2() }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() },
-        toneMappingExposure: { value: 1 },
+        toneMappingExposure: { value: 1 }, tAo: { value: null }, uAo: { value: air.ssao.strength }, uAoTexel: { value: new THREE.Vector2() },
       }
     );
     this.finalMat.name = 'SolmarFinal';
@@ -188,7 +232,9 @@ export class PostPipeline {
       this.down[i].setSize(dw, dh);
       this.up[i]?.setSize(dw, dh);
     }
-    this.rays.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
+    const k = this.air.rayScale || 0.25;
+    this.rays.setSize(Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k)));
+    this.ao.setSize(Math.max(2, w >> 1), Math.max(2, h >> 1));
   }
 
   private pass(mat: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null): void {
@@ -240,11 +286,28 @@ export class PostPipeline {
       f.uBloom.value = 0;
     }
 
-    const shafts = toggles.volumetric && sun.outdoor;
-    if (shafts !== 'USE_SHAFTS' in this.finalMat.defines) {
-      if (shafts) this.finalMat.defines.USE_SHAFTS = 1;
-      else delete this.finalMat.defines.USE_SHAFTS;
+    const haze = toggles.volumetric && sun.outdoor;
+    const shafts = haze && this.raySteps > 0;
+    const ao = this.air.ssao.samples > 0;
+    const define = (k: string, on: boolean): void => {
+      if (on === k in this.finalMat.defines) return;
+      if (on) this.finalMat.defines[k] = 1;
+      else delete this.finalMat.defines[k];
       this.finalMat.needsUpdate = true;
+    };
+    define('USE_HAZE', haze);
+    define('USE_SHAFTS', shafts);
+    define('USE_AO', ao);
+    define('TONE_FILMIC', toggles.tone === 'filmic');
+    if (ao) {
+      const u = this.aoMat.uniforms;
+      u.tDepth.value = this.scene.depthTexture;
+      (u.uProj.value as THREE.Matrix4).copy(camera.projectionMatrix);
+      (u.uInvProj.value as THREE.Matrix4).copy(camera.projectionMatrixInverse);
+      u.uTexel.value.set(1 / this.ao.width, 1 / this.ao.height);
+      this.pass(this.aoMat, this.ao);
+      f.tAo.value = this.ao.texture;
+      f.uAoTexel.value.set(1.5 / this.ao.width, 1.5 / this.ao.height);
     }
     if (shafts) {
       camera.getWorldDirection(this.sun);
@@ -258,8 +321,10 @@ export class PostPipeline {
       else ru.uSun.value.set(0.5, 2);
       this.pass(this.rayMat, this.rays);
       f.tRays.value = this.rays.texture;
-      f.tDepth.value = this.scene.depthTexture;
       f.uRayTexel.value.set(1 / this.rays.width, 1 / this.rays.height);
+    }
+    if (haze) {
+      f.tDepth.value = this.scene.depthTexture;
       f.uShaft.value = mood.volumetric;
       (f.uSunColor.value as THREE.Color).copy(sun.color);
       (f.uSunDir.value as THREE.Vector3).copy(sun.dir);
@@ -286,8 +351,8 @@ export class PostPipeline {
   public dispose(): void {
     this.scene.depthTexture?.dispose();
     this.scene.dispose();
-    [...this.down, ...this.up, this.rays].forEach((t) => t.dispose());
-    [this.prefilter, this.downMat, this.upMat, this.rayMat, this.finalMat].forEach((m) => m.dispose());
+    [...this.down, ...this.up, this.rays, this.ao].forEach((t) => t.dispose());
+    [this.aoMat, this.prefilter, this.downMat, this.upMat, this.rayMat, this.finalMat].forEach((m) => m.dispose());
     this.quad.dispose();
   }
 }
