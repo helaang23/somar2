@@ -27,21 +27,30 @@ import {
   getCampaignBiome,
   getCampaignHeight,
 } from '../data/world';
+import { AT_REST, CharacterRigManager, type CharacterRig, type Motion, type SoldierOptions, type StrayHorse } from './CharacterRigManager';
+import { FoliageLibrary, mergeStatic, scatter, type Placement } from './Foliage';
+import type { GlbLibrary } from './GlbAssets';
+import { GrassSystem, MAX_BENDERS, type GrassBender, type GrassField } from './GrassSystem';
+import { IS_SOFTWARE_GL, SceneLighting, resolveGraphics, type QualitySpec } from './lighting';
+import { worldUniforms } from './materials';
 import {
-  IS_SOFTWARE_GL,
-  createLightRig,
-  getQualitySpec,
-  setupStudioEnvironment,
-  type SceneLightRig,
-} from './lighting';
-import {
-  buildHumanoidRig,
+  PropKit,
+  buildArenaStands,
+  buildCitadel,
   buildSettlementMiniature,
   buildShipMesh,
+  buildSiegeCastle,
+  buildSmithyInterior,
   buildSmithyWeaponPreview,
-  type ArticulatedSoldier,
+  buildStandard,
 } from './models';
-import { createBannerTexture, createProceduralTextures, type ProceduralTextureSet } from './textures';
+import { fbm, smoothstep } from './noise';
+import { CombatParticles, createDustMotes } from './Particles';
+import { PostPipeline } from './PostPipeline';
+import { createCharacterSurfaceArray, createTerrainArrays, type TerrainArrays } from './SurfaceArrays';
+import { buildTerrainGeometry, createTerrainMaterial } from './TerrainMaterial';
+import { createProceduralTextures, type ProceduralTextureSet } from './textures';
+import { WaterSurface } from './WaterSurface';
 
 export type EngineMode = 'menu' | 'studio' | 'dialogue' | 'forge' | 'campaign' | 'battle';
 
@@ -52,13 +61,16 @@ interface BattleUnit {
   isPlayer: boolean;
   troopDef: TroopDef;
   squad: Exclude<SquadGroup, 'all'>;
-  rig: ArticulatedSoldier;
+  /** Null once a fallen body has been frozen into a static mesh. */
+  rig: CharacterRig | null;
+  motion: Motion;
   x: number;
   y: number;
   z: number;
   vx: number;
   vz: number;
   yaw: number;
+  lastYaw: number;
   hp: number;
   maxHp: number;
   mountHp: number;
@@ -69,26 +81,22 @@ interface BattleUnit {
   maxAmmo: number;
   alive: boolean;
   stunTimer: number;
-  attackTimer: number;
   attackCooldown: number;
-  hitFlash: number;
+  /** Blow or shot released when the animation reaches its active moment. */
+  pending: { t: number; release: () => void } | null;
+  /** Keeps the shield raised briefly after a deflection. */
+  guardTimer: number;
+  pushX: number;
+  pushZ: number;
+  gaitPhase: number;
+  fallTimer: number;
   order: OrderType;
   targetX: number;
   targetZ: number;
   targetUnitId: number | null;
 }
 
-interface SparkParticle {
-  mesh: THREE.Sprite;
-  vx: number;
-  vy: number;
-  vz: number;
-  life: number;
-  maxLife: number;
-}
-
 interface Projectile {
-  mesh: THREE.Mesh;
   active: boolean;
   x: number;
   y: number;
@@ -102,19 +110,84 @@ interface Projectile {
   ownerName: string;
 }
 
+/** A character outside battle: menu, dialogue, studio or map pawn. */
+interface Actor {
+  rig: CharacterRig;
+  motion: Motion;
+  /** Map pawns glide between simulation steps. */
+  goal: THREE.Vector3 | null;
+}
+
+interface Stray {
+  horse: StrayHorse;
+  yaw: number;
+  speed: number;
+  t: number;
+}
+
+interface FlameLight {
+  light: THREE.PointLight;
+  base: number;
+  seed: number;
+}
+
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _m1 = new THREE.Matrix4();
 const _q1 = new THREE.Quaternion();
-const _euler = new THREE.Euler();
+const _forward = new THREE.Vector3(0, 0, 1);
+const _one = new THREE.Vector3(1, 1, 1);
+const _size = new THREE.Vector2();
+
+const PROJECTILES = 48;
+/** Lamps, windows and torches: how strongly they burn at each hour. */
+const LAMP_GLOW: Record<TimeMood, number> = { daylight: 0.1, golden: 0.6, sunset: 2.6, night: 6, dawn: 1.4 };
+const NEAR_DISTANCE: Record<QualitySpec['tier'], number> = { low: 8, medium: 12, high: 17, ultra: 25 };
+/** Hull centre distance at which the bows meet. */
+/** Mast position along the hull, as built in buildShipMesh. */
+const MAST_Z = 0.3;
+const RAM_DISTANCE = 11.6;
+
+interface BiomeLook {
+  grass: { base: number; tip: number; blade: number; density: number };
+  soil: number;
+  tint: number;
+  pines: number;
+  oaks: number;
+  bushes: number;
+  rocks: number;
+  rock: number;
+  bush: number;
+}
+const LOOK: Record<'meadow' | 'forest' | 'desert' | 'snow' | 'mountain' | 'coast', BiomeLook> = {
+  meadow: { grass: { base: 0x39451c, tip: 0xa3a052, blade: 0.44, density: 1 }, soil: 0x9a835c, tint: 0xffffff, pines: 34, oaks: 34, bushes: 60, rocks: 24, rock: 0x8d8778, bush: 0x76853e },
+  forest: { grass: { base: 0x2e3d1c, tip: 0x7f8f46, blade: 0.38, density: 0.8 }, soil: 0x6e5c42, tint: 0xd8e4c8, pines: 90, oaks: 40, bushes: 110, rocks: 26, rock: 0x7c7a6c, bush: 0x5c7236 },
+  desert: { grass: { base: 0x6e5a30, tip: 0xc9b06c, blade: 0.36, density: 0.1 }, soil: 0xc9a86e, tint: 0xe8d8a8, pines: 0, oaks: 7, bushes: 46, rocks: 48, rock: 0xb09468, bush: 0x8d8750 },
+  snow: { grass: { base: 0x5c5a44, tip: 0xb8ad84, blade: 0.34, density: 0.16 }, soil: 0xd4dbe2, tint: 0xd8dcd0, pines: 78, oaks: 0, bushes: 12, rocks: 30, rock: 0x8f949a, bush: 0x7d8070 },
+  mountain: { grass: { base: 0x474a28, tip: 0xa09a5c, blade: 0.32, density: 0.55 }, soil: 0x8f826a, tint: 0xe6e0cc, pines: 52, oaks: 6, bushes: 40, rocks: 90, rock: 0x918a7c, bush: 0x6e7440 },
+  coast: { grass: { base: 0x555424, tip: 0xb8ad66, blade: 0.42, density: 0.6 }, soil: 0xc2ad80, tint: 0xf4ecd0, pines: 10, oaks: 22, bushes: 54, rocks: 40, rock: 0xa39c8a, bush: 0x84894a },
+};
+const lookOf = (b: BiomeType): BiomeLook => LOOK[b as keyof typeof LOOK] ?? LOOK.meadow;
+
+const menuGround = (x: number, z: number): number =>
+  Math.sin(x * 0.04) * Math.cos(z * 0.045) * 1.4 - smoothstep(34, 46, Math.hypot(x, z)) * 0.8 + smoothstep(55, 130, Math.hypot(x, z)) * 11 * (0.5 + 0.7 * fbm(x * 0.02 + 9, z * 0.02 + 9, 3, 5));
 
 export class SolmarEngine {
   private container: HTMLElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private lightRig: SceneLightRig;
   private textures: ProceduralTextureSet;
+  private surfaces: THREE.Texture;
+  private terrainArrays: TerrainArrays;
+  private kit: PropKit;
+  private foliage: FoliageLibrary;
+  private lighting: SceneLighting;
+  private rigs: CharacterRigManager;
+  private particles: CombatParticles;
+  private post: PostPipeline | null = null;
+  private postKey = '';
+  private spec: QualitySpec;
   public input: InputManager;
 
   private mode: EngineMode = 'menu';
@@ -125,14 +198,30 @@ export class SolmarEngine {
   private fpsAccum = 0;
   private fpsFrames = 0;
   private liveFps = 60;
+  private drawCalls = 0;
   private snapshotTimer = 0;
 
   private modeRoot = new THREE.Group();
-  private disposableMeshes: THREE.Object3D[] = [];
   private raycaster = new THREE.Raycaster();
   private pointerNdc = new THREE.Vector2();
   private campaignGroundMesh: THREE.Mesh | null = null;
   private resizeObserver: ResizeObserver;
+
+  // Per-scene systems
+  private actors: Actor[] = [];
+  private water: WaterSurface | null = null;
+  private grass: GrassSystem | null = null;
+  private grassField: GrassField | null = null;
+  private grassKey = '';
+  private motes: THREE.Points | null = null;
+  private flames: FlameLight[] = [];
+  private pineSets: { root: THREE.Group; items: Placement[]; opts: { snow?: boolean; cell?: number } }[] = [];
+  private blobs: THREE.InstancedMesh | null = null;
+  private outdoor = true;
+  private shadowReach = 1;
+  private fogScale = 1;
+  private sceneMood: TimeMood = 'golden';
+  private wind = 1;
 
   // Interactive pointer / orbit state
   private dragging = false;
@@ -146,16 +235,14 @@ export class SolmarEngine {
   private studioHeroGroup: THREE.Group | null = null;
   private forgeWeaponGroup: THREE.Group | null = null;
   private forgeEmberLight: THREE.PointLight | null = null;
-  private forgeWeaponScale = 1.0;
 
   // Campaign mode refs
   private campaignState: CampaignState | null = null;
-  private campaignPlayerPawn: THREE.Group | null = null;
+  private campaignPlayerPawn: Actor | null = null;
   private campaignPlayerShip: THREE.Group | null = null;
   private campaignTargetMarker: THREE.Mesh | null = null;
-  private campaignPartyMeshes = new Map<string, THREE.Group>();
+  private campaignPartyMeshes = new Map<string, { root: THREE.Group; actor: Actor | null }>();
   private campaignSettlementGroups = new Map<string, THREE.Group>();
-  private campaignWaterMesh: THREE.Mesh | null = null;
   private campaignCamFocus = new THREE.Vector3(0, 0, 0);
   private onCampaignSettlementClick?: (id: string) => void;
   private onCampaignMoveTarget?: (x: number, z: number, onWater: boolean) => void;
@@ -167,6 +254,10 @@ export class SolmarEngine {
   private battleUnits: BattleUnit[] = [];
   private allyQueue: TroopDef[] = [];
   private enemyQueue: TroopDef[] = [];
+  private allyCloth = '#7A2D2A';
+  private enemyCloth = '#4A2622';
+  private strays: Stray[] = [];
+  private fallenMeshes: THREE.Object3D[] = [];
   private battleRunning = false;
   private battleOutcome: BattleSnapshot['outcome'] = 'ongoing';
   private battleCamMode: CameraMode = '3p';
@@ -174,6 +265,7 @@ export class SolmarEngine {
   private battleCamPitch = 0.25;
   private battleShake = 0;
   private hitstopTimer = 0;
+  private jumpTimer = 0;
   private selectedSquad: SquadGroup = 'all';
   private currentFormation: FormationType = 'line';
   private currentOrder: OrderType = 'charge';
@@ -181,20 +273,24 @@ export class SolmarEngine {
   private playerUnitId = 0;
   private activeWeaponSlot = 0;
   private weaponModeAlt = false;
+  private lastAttackDir: AttackDir | null = null;
+  private lastAttackTimer = 0;
+  private playerBlocking = false;
   private battleKillFeed: BattleKillFeedItem[] = [];
   private battleTelemetry: BattleTelemetryEvent[] = [];
+  private damagePopups: { id: number; amount: number; label: string; isMount?: boolean; until: number }[] = [];
   private nextEventId = 1;
   private playerKills = 0;
   private captivesTaken = 0;
   private lootGold = 0;
   private xpEarned = 0;
-  private sparks: SparkParticle[] = [];
   private projectiles: Projectile[] = [];
-  private battleDustPoints: THREE.Points | null = null;
+  private arrowMesh: THREE.InstancedMesh | null = null;
 
   // Siege specific
-  private siegeGateMesh: THREE.Mesh | null = null;
+  private siegeGateMesh: THREE.Object3D | null = null;
   private siegeRamMesh: THREE.Group | null = null;
+  private siegeRamLog: THREE.Object3D | null = null;
   private siegeGateHp = 0;
   private siegeGateMaxHp = 500;
   private siegeRamZ = 34;
@@ -202,7 +298,6 @@ export class SolmarEngine {
   // Naval specific
   private navalPlayerShip: THREE.Group | null = null;
   private navalEnemyShip: THREE.Group | null = null;
-  private navalWaterMesh: THREE.Mesh | null = null;
   private navalPlayerHp = 320;
   private navalEnemyHp = 300;
   private navalSailMode: 'furl' | 'half' | 'full' | 'oars' = 'half';
@@ -225,24 +320,21 @@ export class SolmarEngine {
     this.container = container;
     this.settings = settings;
     this.input = new InputManager();
+    this.spec = resolveGraphics(settings);
 
-    const spec = getQualitySpec(settings.quality);
     this.renderer = new THREE.WebGLRenderer({
       antialias: !IS_SOFTWARE_GL,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
-    this.renderer.setPixelRatio(spec.dpr);
+    this.renderer.setPixelRatio(this.spec.dpr);
     this.renderer.shadowMap.enabled = !IS_SOFTWARE_GL;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    setupStudioEnvironment(this.renderer, this.scene);
-
     this.camera = new THREE.PerspectiveCamera(
       52,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
@@ -250,11 +342,23 @@ export class SolmarEngine {
       460
     );
 
-    this.lightRig = createLightRig(this.scene, spec.shadowSize);
-    this.lightRig.applyMood(settings.timeMood, this.scene, this.renderer, spec.fogDensity);
-
-    this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
+    const aniso = IS_SOFTWARE_GL ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.textures = createProceduralTextures(aniso);
+    this.surfaces = createCharacterSurfaceArray(aniso);
+    this.terrainArrays = createTerrainArrays(aniso);
+    this.kit = new PropKit(this.textures, this.spec.physical);
+    this.foliage = new FoliageLibrary(this.textures);
+    this.lighting = new SceneLighting(this.renderer, this.scene, this.camera);
+    this.particles = new CombatParticles(this.scene);
+    this.rigs = new CharacterRigManager(
+      this.renderer,
+      this.surfaces,
+      this.rigOptions(),
+      (root) => this.lighting.adopt(root),
+      (lib) => this.onGlbLibrary(lib)
+    );
     this.scene.add(this.modeRoot);
+    this.configurePost();
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -294,20 +398,33 @@ export class SolmarEngine {
     this.onBattleSnapshot = cbs.onBattleSnapshot;
   }
 
+  /** Applies graphics changes to the running scene without rebuilding it. */
   public updateSettings(settings: GameSettings): void {
+    const moodChanged = settings.timeMood !== this.settings.timeMood;
     this.settings = settings;
-    const spec = getQualitySpec(settings.quality);
-    this.renderer.setPixelRatio(spec.dpr);
-    if (this.mode !== 'forge' && this.mode !== 'dialogue') {
-      this.lightRig.applyMood(settings.timeMood, this.scene, this.renderer, spec.fogDensity);
+    this.spec = resolveGraphics(settings);
+    this.renderer.setPixelRatio(this.spec.dpr);
+    this.configurePost();
+    this.configureShadows();
+    this.rigs.configure(this.rigOptions());
+    this.water?.setReflection(this.spec.reflectionScale, this.spec.reflectionInterval);
+    if (this.motes) this.motes.visible = settings.dustMotes;
+    this.rebuildGrass();
+    if (this.mode === 'menu' || this.mode === 'campaign' || this.mode === 'battle') {
+      const fixed = this.mode === 'battle' && this.battleSetup?.type === 'arena';
+      this.setMood(moodChanged && !fixed ? settings.timeMood : this.sceneMood, this.fogScale);
     }
+    this.lighting.adopt(this.scene);
   }
 
-  public getStats(): { fps: number; drawCalls: number; activeUnits: number } {
+  public getStats(): { fps: number; drawCalls: number; activeUnits: number; models: string; grassBlades: number; cascades: number } {
     return {
       fps: Math.round(this.liveFps),
-      drawCalls: this.renderer.info.render.calls,
+      drawCalls: this.drawCalls,
       activeUnits: this.battleUnits.filter((u) => u.alive).length,
+      models: this.rigs.status,
+      grassBlades: this.grass?.bladeCount ?? 0,
+      cascades: this.lighting.hasCascades ? this.spec.cascades : this.lighting.castsShadows ? 1 : 0,
     };
   }
 
@@ -320,93 +437,247 @@ export class SolmarEngine {
     this.renderer.setSize(w, h);
   }
 
-  private clearModeScene(): void {
-    this.modeRoot.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh) {
-        const m = obj as THREE.Mesh;
-        m.geometry?.dispose();
-        if (Array.isArray(m.material)) {
-          m.material.forEach((mat) => mat.dispose());
-        } else {
-          m.material?.dispose();
-        }
-      }
+  // ==================== GRAPHICS CONFIGURATION ====================
+  private rigOptions(): { physical: boolean; nearDistance: number; forceProcedural: boolean } {
+    return { physical: this.spec.physical, nearDistance: NEAR_DISTANCE[this.spec.tier], forceProcedural: this.settings.forceProcedural };
+  }
+
+  private configurePost(): void {
+    const s = this.settings;
+    const wanted = this.spec.post && (s.bloom || s.volumetricLight || s.colorGrading);
+    const key = wanted ? `${this.spec.msaa}|${this.spec.raySteps}` : '';
+    if (key === this.postKey) return;
+    this.postKey = key;
+    this.post?.dispose();
+    this.post = wanted ? new PostPipeline(this.renderer, this.spec.msaa, this.spec.raySteps) : null;
+  }
+
+  private configureShadows(): void {
+    this.lighting.configure(this.spec.cascades, this.spec.shadowSize, this.spec.shadowFar * this.shadowReach);
+  }
+
+  private setMood(mood: TimeMood, fogScale: number): void {
+    this.sceneMood = mood;
+    this.fogScale = fogScale;
+    this.lighting.applyMood(mood, this.renderer, this.spec.fogDensity * fogScale);
+    this.setLamps(mood);
+  }
+
+  private setLamps(mood: TimeMood): void {
+    this.kit.glow.emissiveIntensity = LAMP_GLOW[mood];
+    const lit = mood === 'night' || mood === 'sunset';
+    this.flames.forEach((f) => { f.light.visible = lit; f.base = mood === 'night' ? 34 : 14; });
+  }
+
+  private onGlbLibrary(lib: GlbLibrary | null): void {
+    const pine = lib?.pine ?? null;
+    if (pine === this.foliage.pineOverride) return;
+    this.foliage.pineOverride = pine;
+    this.pineSets.forEach((set) => {
+      this.disposeTree(set.root);
+      set.root.clear();
+      this.foliage.addTrees(set.root, 'pine', set.items, set.opts);
+      this.lighting.adopt(set.root);
     });
+  }
+
+  /** Frees geometry and scene-owned materials; shared kits and rig caches look after themselves. */
+  private disposeTree(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (!m.isMesh && !(obj as THREE.Points).isPoints) return;
+      m.geometry?.dispose();
+      if ((m as unknown as THREE.InstancedMesh).isInstancedMesh) (m as unknown as THREE.InstancedMesh).dispose();
+      if (m.userData.sharedMaterial) return;
+      (Array.isArray(m.material) ? m.material : [m.material]).forEach((mat) => {
+        if (!mat || this.kit.shared.has(mat)) return;
+        if (mat.userData.ownMap) (mat as THREE.MeshStandardMaterial).map?.dispose();
+        mat.dispose();
+      });
+    });
+  }
+
+  private clearModeScene(): void {
+    this.battleUnits = [];
+    this.strays = [];
+    this.fallenMeshes = [];
+    this.actors = [];
+    this.rigs.clear();
+    this.grass?.dispose();
+    this.grass = null;
+    this.grassField = null;
+    this.grassKey = '';
+    this.water?.dispose();
+    this.water = null;
+    this.particles.clear();
+    this.flames.forEach((f) => f.light.dispose());
+    this.flames = [];
+    this.pineSets = [];
+    this.disposeTree(this.modeRoot);
     this.modeRoot.clear();
-    this.disposableMeshes = [];
+    this.renderer.renderLists.dispose();
+    this.motes = null;
+    this.blobs = null;
     this.campaignGroundMesh = null;
     this.campaignPlayerPawn = null;
     this.campaignPlayerShip = null;
     this.campaignTargetMarker = null;
-    this.campaignWaterMesh = null;
     this.campaignPartyMeshes.clear();
     this.campaignSettlementGroups.clear();
     this.studioHeroGroup = null;
     this.forgeWeaponGroup = null;
+    this.forgeEmberLight?.dispose();
     this.forgeEmberLight = null;
-    this.battleUnits = [];
-    this.sparks = [];
     this.projectiles = [];
-    this.battleDustPoints = null;
+    this.arrowMesh = null;
     this.siegeGateMesh = null;
     this.siegeRamMesh = null;
+    this.siegeRamLog = null;
     this.navalPlayerShip = null;
     this.navalEnemyShip = null;
-    this.navalWaterMesh = null;
+  }
+
+  /** Common start of every scene: free the old one, then set shadow reach for the new one. */
+  private beginScene(mode: EngineMode, outdoor: boolean, shadowReach: number): void {
+    this.mode = mode;
+    this.battleRunning = mode === 'battle';
+    this.clearModeScene();
+    this.outdoor = outdoor;
+    this.shadowReach = shadowReach;
+    this.configureShadows();
+  }
+
+  /** Common end: every lit material joins the cascades, then shaders compile up front. */
+  private finishScene(): void {
+    if (!this.lighting.castsShadows) {
+      const mat = new THREE.MeshBasicMaterial({ map: this.textures.contactShadow, transparent: true, depthWrite: false, opacity: 0.75, polygonOffset: true, polygonOffsetFactor: -2 });
+      const geo = new THREE.PlaneGeometry(1, 1);
+      geo.rotateX(-Math.PI / 2);
+      this.blobs = new THREE.InstancedMesh(geo, mat, 128);
+      this.blobs.count = 0;
+      this.blobs.frustumCulled = false;
+      this.modeRoot.add(this.blobs);
+    }
+    this.setLamps(this.sceneMood);
+    this.lighting.adopt(this.scene);
+  }
+
+  // ==================== SHARED SCENE PIECES ====================
+  private addActor(options: SoldierOptions, x: number, y: number, z: number, yaw: number): Actor {
+    const rig = this.rigs.createSoldier(options);
+    rig.root.position.set(x, y, z);
+    rig.root.rotation.y = yaw;
+    this.modeRoot.add(rig.root);
+    const actor: Actor = { rig, motion: { ...AT_REST }, goal: null };
+    this.actors.push(actor);
+    return actor;
+  }
+
+  private setGrass(field: GrassField): void {
+    this.grassField = field;
+    this.rebuildGrass();
+  }
+
+  private rebuildGrass(): void {
+    if (!this.grassField) return;
+    const { grassBlades, grassRadius } = this.spec;
+    const key = `${grassBlades}|${grassRadius}`;
+    if (key === this.grassKey) return;
+    this.grassKey = key;
+    this.grass?.dispose();
+    this.grass = null;
+    if (grassBlades < 100) return;
+    this.grass = new GrassSystem(this.grassField, grassBlades, grassRadius);
+    this.scene.add(this.grass.group);
+    this.lighting.adopt(this.grass.group);
+  }
+
+  private addPines(items: Placement[], opts: { snow?: boolean; cell?: number } = {}): void {
+    if (items.length === 0) return;
+    const root = new THREE.Group();
+    this.modeRoot.add(root);
+    this.pineSets.push({ root, items, opts });
+    this.foliage.addTrees(root, 'pine', items, opts);
+  }
+
+  private addMotes(count: number, boxSize: number, color = 0xffe2b0, gain = 1): void {
+    this.motes = createDustMotes(Math.max(8, Math.round(count * this.spec.dustMotes)), boxSize, color, gain);
+    this.motes.frustumCulled = false;
+    this.motes.visible = this.settings.dustMotes;
+    this.modeRoot.add(this.motes);
+  }
+
+  private addFlames(points: THREE.Vector3[], distance = 17): void {
+    points.slice(0, 4).forEach((p, i) => {
+      const light = new THREE.PointLight(0xff9a48, 0, distance, 1.7);
+      light.position.copy(p);
+      this.modeRoot.add(light);
+      this.flames.push({ light, base: 0, seed: i * 7.3 });
+    });
+  }
+
+  /** Lantern posts that throw warm pools across a night field. */
+  private addLanternPosts(spots: [number, number][], y: (x: number, z: number) => number): void {
+    const { darkOak } = this.kit.mats;
+    const points = spots.map(([x, z]) => {
+      const g = new THREE.Group();
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.7, 7), darkOak);
+      post.position.y = 1.2;
+      const armBar = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.06, 0.06), darkOak);
+      armBar.position.set(0.24, 2.45, 0);
+      const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.3, 6), this.kit.glow);
+      lamp.position.set(0.48, 2.22, 0);
+      post.castShadow = true;
+      g.add(post, armBar, lamp);
+      g.position.set(x, y(x, z), z);
+      this.modeRoot.add(g);
+      return new THREE.Vector3(x + 0.48, y(x, z) + 2.2, z + 0.25);
+    });
+    this.addFlames(points);
   }
 
   // ==================== 1. MENU SCENE ====================
   public buildMenuScene(): void {
-    this.mode = 'menu';
-    this.battleRunning = false;
-    this.clearModeScene();
-    const spec = getQualitySpec(this.settings.quality);
-    this.lightRig.applyMood('golden', this.scene, this.renderer, spec.fogDensity);
+    this.beginScene('menu', true, 1);
+    this.setMood('golden', 0.8);
     audio.setAmbientMode('wind');
+    const path = (x: number, z: number): number => 1 - smoothstep(0.9, 2.6, Math.abs(x + 0.3 - Math.sin(z * 0.16) * 1.6));
 
-    // Rolling sunlit ridge ground
-    const groundGeo = new THREE.PlaneGeometry(180, 180, 36, 36);
-    groundGeo.rotateX(-Math.PI / 2);
-    const pos = groundGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      pos.setY(i, Math.sin(x * 0.04) * Math.cos(z * 0.045) * 1.4 - (Math.hypot(x, z) > 40 ? 0.8 : 0));
-    }
-    groundGeo.computeVertexNormals();
     const ground = new THREE.Mesh(
-      groundGeo,
-      new THREE.MeshStandardMaterial({ color: 0x5D633A, roughness: 0.92, metalness: 0.02 })
+      buildTerrainGeometry(190, this.spec.richTerrain ? 130 : 90, 1.7, menuGround, (x, z, _y, out) => {
+        const d = Math.hypot(x, z);
+        out[0] = 0;
+        out[1] = 0;
+        out[2] = smoothstep(22, 44, d) * 0.75;
+        out[3] = z > -17 ? path(x, z) : 0;
+      }),
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.27 })
     );
     ground.receiveShadow = true;
     this.modeRoot.add(ground);
-
-    // Distant stone citadel bastion
-    const stoneMat = new THREE.MeshStandardMaterial({ map: this.textures.stoneMap, bumpMap: this.textures.stoneBump, bumpScale: 0.06, roughness: 0.85 });
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(28, 7.5, 4), stoneMat);
-    wall.position.set(0, 3.6, -18);
-    wall.castShadow = true;
-    wall.receiveShadow = true;
-    this.modeRoot.add(wall);
-    [-12, 0, 12].forEach((tx, idx) => {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.0, idx === 1 ? 15 : 11, 10), stoneMat);
-      tower.position.set(tx, idx === 1 ? 7.2 : 5.2, -18);
-      tower.castShadow = true;
-      this.modeRoot.add(tower);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 3.2, 10), new THREE.MeshStandardMaterial({ color: 0x5E2A25, roughness: 0.78 }));
-      roof.position.set(tx, idx === 1 ? 16.3 : 12.3, -18);
-      this.modeRoot.add(roof);
+    this.setGrass({
+      half: 60,
+      height: menuGround,
+      density: (x, z) => (1 - path(x, z)) * (z < -15.5 && Math.abs(x) < 17 ? 0 : 1) * (0.55 + 0.9 * fbm(x * 0.12 + 3, z * 0.12 + 7, 2, 21)),
+      base: LOOK.meadow.grass.base,
+      tip: LOOK.meadow.grass.tip,
+      blade: LOOK.meadow.grass.blade,
     });
 
-    // Pine silhouettes framing valley
-    this.scatterTrees(this.modeRoot, 44, (x, z) => (Math.hypot(x, z + 10) > 18 ? Math.sin(x * 0.04) * Math.cos(z * 0.045) * 1.4 - (Math.hypot(x, z) > 40 ? 0.8 : 0) : null));
+    const citadel = buildCitadel(this.kit);
+    citadel.position.set(0, -0.2, -20);
+    this.modeRoot.add(citadel);
 
-    // Prominent fractured-sun imperial banner in foreground
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 6.2, 8), new THREE.MeshStandardMaterial({ map: this.textures.oakMap, roughness: 0.8 }));
-    pole.position.set(2.4, 3.1, -2.5);
-    pole.castShadow = true;
-    this.modeRoot.add(pole);
+    const trees = (seed: number, count: number, lo: number, hi: number): Placement[] =>
+      scatter({ half: 105, count: Math.round(count * this.spec.treeCount), seed, clump: 0.03, minScale: lo, maxScale: hi }, (x, z) =>
+        Math.hypot(x, z + 10) > 20 && Math.hypot(x - 1.5, z - 2.5) > 17 && !(Math.abs(x) < 20 && z < -10 && z > -34) ? menuGround(x, z) : null
+      );
+    this.addPines(trees(11, 150, 0.9, 1.7));
+    this.foliage.addTrees(this.modeRoot, 'oak', trees(12, 60, 0.8, 1.3));
+    this.foliage.addBushes(this.modeRoot, trees(13, 70, 0.7, 1.4), LOOK.meadow.bush);
+    this.foliage.addRocks(this.modeRoot, scatter({ half: 40, count: 22, seed: 14, minScale: 0.3, maxScale: 1.1 }, (x, z) => (Math.hypot(x - 1, z) > 8 ? menuGround(x, z) : null)), LOOK.meadow.rock);
 
+    // Fractured-sun imperial banner beside the commander
     const sunBanner: BannerConfig = {
       pattern: 'sunburst',
       primaryColor: '#7A2D2A',
@@ -415,202 +686,150 @@ export class SolmarEngine {
       emblemColor: '#EBC266',
       motto: 'Claim the Split Sun',
     };
-    const flag = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.85, 3.0, 4, 6),
-      new THREE.MeshStandardMaterial({ map: createBannerTexture(sunBanner), roughness: 0.85, side: THREE.DoubleSide })
-    );
-    flag.position.set(3.4, 4.5, -2.5);
-    flag.name = 'menuFlag';
-    this.modeRoot.add(flag);
+    const standard = buildStandard(this.kit, sunBanner, 6.2, 1.95);
+    standard.position.set(2.4, menuGround(2.4, -2.5) - 0.1, -2.5);
+    this.modeRoot.add(standard);
 
-    // Hero commander + flanked escort + mounted knight
-    const commander = buildHumanoidRig(this.textures, { culture: 'aurelia', helmetStyle: 'winged', weaponKind: 'sword_1h', armorTier: 5, clothColor: '#7A2D2A' });
-    commander.root.position.set(1.2, 0.15, -1.8);
-    commander.root.rotation.y = -0.35;
-    this.modeRoot.add(commander.root);
+    const at = (o: SoldierOptions, x: number, z: number, yaw: number): void => { this.addActor({ ...o, detailedPortrait: true }, x, menuGround(x, z), z, yaw); };
+    at({ culture: 'aurelia', helmetStyle: 'winged', weaponKind: 'sword_1h', armorTier: 5, clothColor: '#7A2D2A', skinToneIdx: 1 }, 1.2, -1.8, -0.35);
+    at({ culture: 'brevand', helmetStyle: 'great', weaponKind: 'lance', mounted: true, armorTier: 5, clothColor: '#8C2D23', skinToneIdx: 0 }, -2.6, -4.6, 0.45);
+    at({ culture: 'aurelia', helmetStyle: 'spangen', weaponKind: 'spear', armorTier: 4, clothColor: '#6E2A2A', skinToneIdx: 2 }, 4.5, -3.5, -0.5);
 
-    const cav = buildHumanoidRig(this.textures, { culture: 'brevand', helmetStyle: 'great', weaponKind: 'lance', mounted: true, armorTier: 5, clothColor: '#8C2D23' });
-    cav.root.position.set(-2.6, 0.1, -4.6);
-    cav.root.rotation.y = 0.45;
-    this.modeRoot.add(cav.root);
-
-    const guard = buildHumanoidRig(this.textures, { culture: 'aurelia', helmetStyle: 'spangen', weaponKind: 'spear', armorTier: 4, clothColor: '#6E2A2A' });
-    guard.root.position.set(4.5, 0.1, -3.5);
-    guard.root.rotation.y = -0.5;
-    this.modeRoot.add(guard.root);
-
-    this.addDustMotes(this.modeRoot, 120, 40);
+    this.addMotes(300, 26);
+    this.finishScene();
   }
 
   // ==================== 2. STUDIO PREVIEW (Creation / Inventory / Character) ====================
   public buildStudioScene(culture: CultureId, clothColor?: string, helmetStyle: TroopDef['helmetStyle'] = 'spangen', weaponKind: TroopDef['weaponKind'] = 'sword_1h', mounted = false): void {
-    this.mode = 'studio';
-    this.battleRunning = false;
-    this.clearModeScene();
-    this.lightRig.applyMood('golden', this.scene, this.renderer, 0.025);
-    this.scene.background = new THREE.Color(0x1C1611);
-    this.scene.fog = new THREE.FogExp2(0x1C1611, 0.04);
+    this.beginScene('studio', false, 0.14);
+    this.setMood('golden', 1);
+    this.lighting.useInterior(0x1c1611, 0.09, 0.55);
+    this.lighting.setSun(0xffd9a4, 3.6, [6, 8, 8]);
+    this.lighting.rim.color.setHex(0xffb878);
+    this.lighting.rim.intensity = 1.5;
+    this.lighting.rim.position.set(-6, 6, -8);
 
-    // Engraved bronze-stone pedestal
-    const plinth = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.55, 1.85, 0.28, 24),
-      new THREE.MeshStandardMaterial({ map: this.textures.stoneMap, color: 0x4A3E32, roughness: 0.72, metalness: 0.15 })
-    );
-    plinth.position.y = -0.14;
-    plinth.receiveShadow = true;
-    this.modeRoot.add(plinth);
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.56, 0.04, 8, 36),
-      new THREE.MeshStandardMaterial({ map: this.textures.brassMap, roughness: 0.28, metalness: 0.88 })
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.0;
-    this.modeRoot.add(ring);
+    const { stone, brass } = this.kit.mats;
+    const set = new THREE.Group();
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.y = y;
+      m.castShadow = true;
+      set.add(m);
+      return m;
+    };
+    const r = mounted ? 2.3 : 1.55;
+    add(new THREE.CylinderGeometry(r, r + 0.12, 0.2, 48), stone, -0.1);
+    add(new THREE.CylinderGeometry(r + 0.3, r + 0.45, 0.24, 48), stone, -0.32);
+    add(new THREE.TorusGeometry(r + 0.02, 0.028, 10, 72), brass, -0.01).rotation.x = Math.PI / 2;
+    add(new THREE.CircleGeometry(26, 40), stone, -0.44).rotation.x = -Math.PI / 2;
+    this.modeRoot.add(mergeStatic(set));
 
-    const rig = buildHumanoidRig(this.textures, {
+    const hero = this.addActor({
       culture,
       clothColor: clothColor || CULTURES[culture].palette.clothTint,
       helmetStyle,
       weaponKind,
       mounted,
       armorTier: 4,
-    });
-    this.studioHeroGroup = rig.root;
+      skinToneIdx: 1,
+      detailedPortrait: true,
+    }, 0, 0, 0, 0.32);
+    this.studioHeroGroup = hero.rig.root;
     this.studioYaw = 0.32;
-    this.modeRoot.add(rig.root);
 
     this.camera.position.set(0, mounted ? 1.9 : 1.35, mounted ? 5.2 : 3.65);
     this.camera.lookAt(0, mounted ? 1.35 : 0.96, 0);
+    this.addMotes(90, 9, 0xffd9a0, 0.6);
+    this.finishScene();
   }
 
   // ==================== 3. DIALOGUE CLOSE-UP (Leader + 2 Guards) ====================
   public buildDialogueScene(culture: CultureId, clothColor?: string): void {
-    this.mode = 'dialogue';
-    this.battleRunning = false;
-    this.clearModeScene();
-    this.scene.background = new THREE.Color(0x201A15);
-    this.scene.fog = new THREE.FogExp2(0x201A15, 0.055);
-    this.lightRig.key.color.setHex(0xFFD292);
-    this.lightRig.key.intensity = 2.8;
-    this.lightRig.key.position.set(-8, 12, 10);
-    this.lightRig.hemi.intensity = 0.72;
-    this.lightRig.rim.color.setHex(0xB89870);
-    this.lightRig.rim.intensity = 0.85;
+    this.beginScene('dialogue', false, 0.14);
+    this.setMood('golden', 1);
+    this.lighting.useInterior(0x201a15, 0.05, 0.6);
+    this.lighting.setSun(0xffd292, 3.7, [-8, 10, 11]);
+    this.lighting.hemi.intensity = 0.5;
+    this.lighting.rim.color.setHex(0xffc48a);
+    this.lighting.rim.intensity = 1.3;
+    this.lighting.rim.position.set(9, 7, -9);
+    this.sceneMood = 'sunset';
 
-    // Dark rocky cliff backdrop
-    const cliff = new THREE.Mesh(
-      new THREE.PlaneGeometry(42, 22),
-      new THREE.MeshStandardMaterial({ map: this.textures.stoneMap, color: 0x3A322A, roughness: 0.94 })
-    );
-    cliff.position.set(0, 5, -9);
-    this.modeRoot.add(cliff);
-
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 24),
-      new THREE.MeshStandardMaterial({ map: this.textures.stoneMap, color: 0x4A4035, roughness: 0.9 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    this.modeRoot.add(floor);
-
-    const leader = buildHumanoidRig(this.textures, {
-      culture,
-      clothColor: clothColor || CULTURES[culture].palette.clothTint,
-      helmetStyle: 'winged',
-      weaponKind: 'sword_1h',
-      armorTier: 5,
+    // Hall: rough stone wall, flagged floor, columns and hanging cloths
+    const { stone, darkOak } = this.kit.mats;
+    const hall = new THREE.Group();
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      hall.add(m);
+      return m;
+    };
+    add(new THREE.PlaneGeometry(30, 14, 1, 1), stone, 0, 5, -6.5);
+    add(new THREE.PlaneGeometry(24, 24), stone, 0, 0, 0).rotation.x = -Math.PI / 2;
+    [-3.4, 3.4].forEach((x) => {
+      add(new THREE.CylinderGeometry(0.42, 0.48, 7, 18), stone, x, 3.5, -4.2);
+      add(new THREE.CylinderGeometry(0.62, 0.62, 0.3, 18), stone, x, 0.15, -4.2);
+      add(new THREE.CylinderGeometry(0.13, 0.07, 0.26, 8), this.kit.glow, x * 0.86, 2.5, -3.85);
     });
-    leader.root.position.set(0, 0, 0);
-    this.modeRoot.add(leader.root);
+    add(new THREE.BoxGeometry(12, 0.4, 0.4), darkOak, 0, 5.2, -4.4);
+    this.modeRoot.add(mergeStatic(hall));
+    const tint = clothColor || CULTURES[culture].palette.clothTint;
+    [-1.7, 1.7].forEach((x) => {
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 4.2, 6, 12), this.kit.plainCloth(tint, 0.03));
+      cloth.position.set(x, 2.95, -5.9);
+      cloth.receiveShadow = true;
+      this.modeRoot.add(cloth);
+    });
+    this.addFlames([new THREE.Vector3(-2.9, 2.9, -3.3), new THREE.Vector3(2.9, 2.9, -3.3)], 8);
 
-    [-1.45, 1.45].forEach((gx) => {
-      const guard = buildHumanoidRig(this.textures, {
-        culture,
-        clothColor: clothColor || CULTURES[culture].palette.clothTint,
-        helmetStyle: 'spangen',
-        weaponKind: 'spear',
-        armorTier: 4,
-      });
-      guard.root.position.set(gx, 0, -1.35);
-      guard.root.rotation.y = gx > 0 ? -0.25 : 0.25;
-      this.modeRoot.add(guard.root);
+    this.addActor({ culture, clothColor: tint, helmetStyle: 'winged', weaponKind: 'sword_1h', armorTier: 5, skinToneIdx: 1, detailedPortrait: true }, 0, 0, 0, 0.06);
+    [-1.45, 1.45].forEach((gx, i) => {
+      this.addActor({ culture, clothColor: tint, helmetStyle: 'spangen', weaponKind: 'spear', armorTier: 4, skinToneIdx: i, detailedPortrait: true }, gx, 0, -1.35, gx > 0 ? -0.25 : 0.25);
     });
 
     this.camera.position.set(0, 1.62, 2.75);
     this.camera.lookAt(0, 1.32, 0);
+    this.addMotes(80, 9, 0xffd9a0, 0.6);
+    this.finishScene();
+    this.flames.forEach((f) => { f.base = 7; });
   }
 
   // ==================== 4. 3D SMITHING FORGE ====================
   public buildForgeScene(sizeScale = 1.0): void {
-    this.mode = 'forge';
-    this.battleRunning = false;
-    this.forgeWeaponScale = sizeScale;
-    this.clearModeScene();
+    this.beginScene('forge', false, 0.2);
     audio.setAmbientMode('forge');
+    this.setMood('sunset', 1);
+    this.lighting.useInterior(0x140e0a, 0.035, 0.42);
+    // Cool window light rakes the blade, the hearth warms everything else
+    this.lighting.setSun(0xdce8ff, 2.4, [9, 10, 8]);
+    this.lighting.hemi.color.setHex(0x524034);
+    this.lighting.hemi.groundColor.setHex(0x3b1d0e);
+    this.lighting.hemi.intensity = 0.65;
+    this.lighting.rim.color.setHex(0xff7b2c);
+    this.lighting.rim.intensity = 1.5;
+    this.lighting.rim.position.set(-4, -3, -8);
 
-    this.scene.background = new THREE.Color(0x140E0A);
-    this.scene.fog = new THREE.FogExp2(0x140E0A, 0.045);
-    this.lightRig.key.color.setHex(0xDCE8FF); // cool-white diagonal blade sheen
-    this.lightRig.key.intensity = 2.4;
-    this.lightRig.key.position.set(9, 10, 8);
-    this.lightRig.hemi.color.setHex(0x524034);
-    this.lightRig.hemi.groundColor.setHex(0x3B1D0E);
-    this.lightRig.hemi.intensity = 0.65;
-    this.lightRig.rim.color.setHex(0xFF7B2C);
-    this.lightRig.rim.intensity = 1.5;
-
-    // Dramatic ember hearth glow from below-center
-    const emberLight = new THREE.PointLight(0xFF6B1E, 26, 22, 1.6);
-    emberLight.position.set(0, -1.4, 1.2);
+    const emberLight = new THREE.PointLight(0xff6b1e, 26, 22, 1.6);
+    emberLight.position.set(0, -0.2, -1.9);
     this.modeRoot.add(emberLight);
     this.forgeEmberLight = emberLight;
+    this.modeRoot.add(buildSmithyInterior(this.kit));
 
-    // Stone smithy interior backdrop wall & hearth
-    const wall = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 18),
-      new THREE.MeshStandardMaterial({ map: this.textures.stoneMap, color: 0x352D26, roughness: 0.92 })
-    );
-    wall.position.set(0, 2, -6);
-    this.modeRoot.add(wall);
-
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 24),
-      new THREE.MeshStandardMaterial({ map: this.textures.oakMap, color: 0x2F221A, roughness: 0.88 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -2.1;
-    this.modeRoot.add(floor);
-
-    // Ember bed & barrels
-    const hearth = new THREE.Mesh(
-      new THREE.BoxGeometry(3.6, 0.65, 1.8),
-      new THREE.MeshStandardMaterial({ color: 0xFF5511, emissive: 0xFF4408, emissiveIntensity: 2.2, roughness: 0.9 })
-    );
-    hearth.position.set(0, -1.85, -1.5);
-    this.modeRoot.add(hearth);
-
-    [-3.6, 3.8].forEach((bx) => {
-      const barrel = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.65, 0.7, 1.45, 12),
-        new THREE.MeshStandardMaterial({ map: this.textures.oakMap, roughness: 0.84 })
-      );
-      barrel.position.set(bx, -1.35, -2.5);
-      this.modeRoot.add(barrel);
-    });
-
-    // Floating oversized diagonal steel weapon preview
-    const blade = buildSmithyWeaponPreview(this.textures, sizeScale * 1.15);
+    const blade = buildSmithyWeaponPreview(this.kit, sizeScale * 1.15);
     blade.position.set(-0.35, 0.2, 0.5);
     blade.rotation.set(0.08, 0.35, -0.78);
     this.forgeWeaponGroup = blade;
     this.modeRoot.add(blade);
 
-    this.addDustMotes(this.modeRoot, 65, 10, 0xFF9E44);
+    this.addMotes(160, 9, 0xff8a34, 2.2);
     this.camera.position.set(0, 0.35, 5.2);
     this.camera.lookAt(-0.2, 0.1, 0);
+    this.finishScene();
   }
 
   public setForgeWeaponScale(scale: number): void {
-    this.forgeWeaponScale = scale;
     if (this.forgeWeaponGroup) {
       this.forgeWeaponGroup.scale.setScalar(scale * 1.15);
     }
@@ -618,91 +837,60 @@ export class SolmarEngine {
 
   // ==================== 5. CAMPAIGN 3D WORLD MAP ====================
   public buildCampaignScene(state: CampaignState): void {
-    this.mode = 'campaign';
-    this.battleRunning = false;
+    this.beginScene('campaign', true, 1.5);
     this.campaignState = state;
-    this.clearModeScene();
-    const spec = getQualitySpec(this.settings.quality);
-    this.lightRig.applyMood(this.settings.timeMood, this.scene, this.renderer, spec.fogDensity * 0.65);
+    this.setMood(this.settings.timeMood, 0.65);
     audio.setAmbientMode('wind');
 
-    // Organic continent terrain mesh with vertex-color biome blending
-    const segs = 112;
-    const size = WORLD_HALF_SIZE * 2;
-    const tGeo = new THREE.PlaneGeometry(size, size, segs, segs);
-    tGeo.rotateX(-Math.PI / 2);
-    const pos = tGeo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const cTemp = new THREE.Color();
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const h = getCampaignHeight(x, z);
-      pos.setY(i, h);
-      const biome = getCampaignBiome(x, z);
-      if (biome === 'sea') cTemp.setHex(0x8D7E5C);
-      else if (biome === 'coast') cTemp.setHex(0xCBB788); // cream sandy shores
-      else if (biome === 'mountain') cTemp.setHex(h > 7.8 ? 0xD2D4D6 : 0x9C9282);
-      else if (biome === 'snow') cTemp.setHex(0xCBD4DC);
-      else if (biome === 'desert') cTemp.setHex(0xC9A86A);
-      else if (biome === 'forest') cTemp.setHex(0x425C36);
-      else {
-        // Olive meadow blending with subtle ochre trade-road streaks
-        const roadWave = Math.abs(Math.sin(x * 0.045 + z * 0.02)) < 0.09 || Math.abs(Math.cos(z * 0.05 - x * 0.015)) < 0.08;
-        cTemp.setHex(roadWave ? 0x9B8454 : 0x62733C);
-      }
-      // Gentle height shade
-      cTemp.offsetHSL(0, 0, Math.min(0.08, Math.max(-0.08, (h - 2.0) * 0.012)));
-      colors[i * 3] = cTemp.r;
-      colors[i * 3 + 1] = cTemp.g;
-      colors[i * 3 + 2] = cTemp.b;
-    }
-    tGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    tGeo.computeVertexNormals();
-
+    // Splat-mapped continent
     const terrain = new THREE.Mesh(
-      tGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.02 })
+      buildTerrainGeometry(WORLD_HALF_SIZE, this.spec.richTerrain ? 190 : 120, 1, getCampaignHeight, (x, z, y, out) => {
+        const biome = getCampaignBiome(x, z);
+        const road = Math.abs(Math.sin(x * 0.045 + z * 0.02)) < 0.09 || Math.abs(Math.cos(z * 0.05 - x * 0.015)) < 0.08;
+        out[0] = biome === 'sea' || biome === 'coast' || biome === 'desert' ? 1 : 0;
+        out[1] = biome === 'snow' ? 1 : 0;
+        out[2] = biome === 'forest' ? 1 : 0;
+        out[3] = biome === 'meadow' && road ? 0.9 : biome === 'mountain' ? 0.35 + (y > 5 ? 0.1 : 0) : 0;
+      }),
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 7.6, tile: 0.16 })
     );
     terrain.receiveShadow = true;
+    terrain.castShadow = true;
     terrain.name = 'campaignGround';
     this.campaignGroundMesh = terrain;
     this.modeRoot.add(terrain);
 
-    // Clear steel-blue sea with animated ripple
-    const seaGeo = new THREE.PlaneGeometry(size * 1.4, size * 1.4, 24, 24);
-    seaGeo.rotateX(-Math.PI / 2);
-    const seaMat = new THREE.MeshPhysicalMaterial({
-      color: 0x2B5B78,
-      bumpMap: this.textures.waterNormal,
-      bumpScale: 0.12,
-      roughness: 0.22,
-      metalness: 0.25,
-      clearcoat: 0.65,
-      transparent: true,
-      opacity: 0.9,
+    this.water = new WaterSurface({
+      half: WORLD_HALF_SIZE * 1.5,
+      segments: 150,
+      level: SEA_LEVEL,
+      normalMap: this.textures.waterNormal,
+      ripple: 0.2,
+      depthAt: (x, z) => (Math.max(Math.abs(x), Math.abs(z)) > WORLD_HALF_SIZE ? 20 : SEA_LEVEL - getCampaignHeight(x, z)),
     });
-    const sea = new THREE.Mesh(seaGeo, seaMat);
-    sea.position.y = SEA_LEVEL;
-    this.campaignWaterMesh = sea;
-    this.modeRoot.add(sea);
+    this.water.setReflection(this.spec.reflectionScale, this.spec.reflectionInterval);
+    this.scene.add(this.water.mesh);
 
-    // Dense dark-pine InstancedMesh groves across mainland
-    this.scatterTrees(this.modeRoot, 360, (x, z) => {
-      const b = getCampaignBiome(x, z);
-      if (b !== 'forest' && b !== 'meadow') return null;
-      const nearTown = state.settlements.some((s) => Math.hypot(s.x - x, s.z - z) < 9);
-      if (nearTown) return null;
-      if (b === 'meadow' && Math.random() > 0.35) return null;
-      return getCampaignHeight(x, z);
-    });
+    // Woodland by biome, clear of settlements
+    const grove = (seed: number, count: number, lo: number, hi: number, wants: (b: BiomeType, x: number, z: number) => boolean): Placement[] =>
+      scatter({ half: WORLD_HALF_SIZE - 6, count: Math.round(count * this.spec.treeCount), seed, clump: 0.05, minScale: lo, maxScale: hi }, (x, z) => {
+        const b = getCampaignBiome(x, z);
+        if (!wants(b, x, z)) return null;
+        if (state.settlements.some((s) => Math.hypot(s.x - x, s.z - z) < 7.5)) return null;
+        const y = getCampaignHeight(x, z);
+        return y > SEA_LEVEL + 0.25 ? y : null;
+      });
+    this.addPines(grove(31, 900, 0.34, 0.62, (b) => b === 'forest'), { cell: 70 });
+    this.addPines(grove(32, 180, 0.34, 0.6, (b) => b === 'snow'), { snow: true, cell: 90 });
+    this.addPines(grove(33, 110, 0.3, 0.5, (b) => b === 'mountain'), { cell: 90 });
+    this.foliage.addTrees(this.modeRoot, 'oak', grove(34, 330, 0.32, 0.55, (b) => b === 'meadow'), { cell: 70 });
+    this.foliage.addRocks(this.modeRoot, grove(35, 160, 0.4, 1.2, (b) => b === 'mountain' || b === 'desert' || b === 'coast'), 0x9c9484);
 
-    // Miniature walled stone towns/castles/ports/villages with vertical faction banners
+    // Miniature walled towns, castles, ports and villages with faction banners
     state.settlements.forEach((s) => {
       const k = state.kingdoms.find((kg) => kg.id === s.ownerKingdom);
       const banner = k?.banner || state.hero.banner;
-      const mini = buildSettlementMiniature(this.textures, s, banner);
+      const mini = buildSettlementMiniature(this.kit, s, banner);
       const y = Math.max(SEA_LEVEL + 0.15, getCampaignHeight(s.x, s.z));
       mini.position.set(s.x, y, s.z);
       mini.userData = { settlementId: s.id };
@@ -711,18 +899,17 @@ export class SolmarEngine {
     });
 
     // Player pawn (mounted commander) + coastal ship pawn
-    const pawn = buildHumanoidRig(this.textures, {
+    this.campaignPlayerPawn = this.addActor({
       culture: state.hero.culture,
       clothColor: state.hero.banner.primaryColor,
       helmetStyle: 'winged',
       mounted: true,
       armorTier: 5,
       scale: 1.55,
-    });
-    this.campaignPlayerPawn = pawn.root;
-    this.modeRoot.add(pawn.root);
+      skinToneIdx: 1,
+    }, state.partyX, 0, state.partyZ, 0);
 
-    const pShip = buildShipMesh(this.textures, state.currentShipType === 'none' ? 'roundship' : state.currentShipType, state.hero.banner.primaryColor);
+    const pShip = buildShipMesh(this.kit, state.currentShipType === 'none' ? 'roundship' : state.currentShipType, state.hero.banner.primaryColor);
     pShip.scale.setScalar(0.52);
     pShip.visible = state.partyOnShip;
     this.campaignPlayerShip = pShip;
@@ -739,9 +926,11 @@ export class SolmarEngine {
     this.modeRoot.add(ring);
 
     this.syncCampaignState(state);
+    this.actors.forEach((a) => { if (a.goal) a.rig.root.position.copy(a.goal); });
     this.campaignCamFocus.set(state.partyX, 1.5, state.partyZ);
     this.orbitDist = 42;
     this.orbitPitch = 0.72;
+    this.finishScene();
   }
 
   public syncCampaignState(state: CampaignState): void {
@@ -750,12 +939,16 @@ export class SolmarEngine {
 
     const py = state.partyOnShip ? SEA_LEVEL + 0.15 : Math.max(SEA_LEVEL + 0.2, getCampaignHeight(state.partyX, state.partyZ));
     if (this.campaignPlayerPawn) {
-      this.campaignPlayerPawn.visible = !state.partyOnShip;
-      this.campaignPlayerPawn.position.set(state.partyX, py, state.partyZ);
+      this.campaignPlayerPawn.rig.root.visible = !state.partyOnShip;
+      (this.campaignPlayerPawn.goal ??= new THREE.Vector3()).set(state.partyX, py, state.partyZ);
     }
     if (this.campaignPlayerShip) {
-      this.campaignPlayerShip.visible = state.partyOnShip;
-      this.campaignPlayerShip.position.set(state.partyX, SEA_LEVEL + 0.1, state.partyZ);
+      const s = this.campaignPlayerShip;
+      s.visible = state.partyOnShip;
+      const dx = state.partyX - s.position.x;
+      const dz = state.partyZ - s.position.z;
+      if (Math.hypot(dx, dz) > 0.02) s.rotation.y = Math.atan2(dx, dz);
+      s.position.set(state.partyX, SEA_LEVEL - 0.05, state.partyZ);
     }
     if (this.campaignTargetMarker) {
       if (state.partyTargetX !== null && state.partyTargetZ !== null) {
@@ -769,57 +962,71 @@ export class SolmarEngine {
 
     // Sync AI party pawns (lords, bandits, naval corsairs)
     const activeIds = new Set(state.mapParties.map((p) => p.id));
-    for (const [id, mesh] of this.campaignPartyMeshes.entries()) {
-      if (!activeIds.has(id)) {
-        this.modeRoot.remove(mesh);
-        this.campaignPartyMeshes.delete(id);
+    for (const [id, party] of this.campaignPartyMeshes.entries()) {
+      if (activeIds.has(id)) continue;
+      if (party.actor) {
+        const gone = party.actor;
+        this.actors = this.actors.filter((a) => a !== gone);
+        gone.rig.dispose();
+      } else {
+        this.disposeTree(party.root);
+        this.modeRoot.remove(party.root);
       }
+      this.campaignPartyMeshes.delete(id);
     }
 
     state.mapParties.forEach((p) => {
-      let mesh = this.campaignPartyMeshes.get(p.id);
-      if (!mesh) {
+      const y = p.isNaval ? SEA_LEVEL - 0.05 : Math.max(SEA_LEVEL + 0.2, getCampaignHeight(p.x, p.z));
+      let party = this.campaignPartyMeshes.get(p.id);
+      if (!party) {
         if (p.isNaval) {
-          mesh = buildShipMesh(this.textures, 'ghurab', '#4A2424');
-          mesh.scale.setScalar(0.42);
+          const root = buildShipMesh(this.kit, 'ghurab', '#4A2424');
+          root.scale.setScalar(0.42);
+          root.position.set(p.x, y, p.z);
+          this.modeRoot.add(root);
+          this.lighting.adopt(root);
+          party = { root, actor: null };
         } else {
           const isLord = p.kind === 'lord';
           const k = state.kingdoms.find((kg) => kg.id === p.kingdom);
-          const rig = buildHumanoidRig(this.textures, {
+          const actor = this.addActor({
             culture: k?.culture || 'aurelia',
             clothColor: isLord ? k?.banner.primaryColor : '#3A2D28',
             helmetStyle: isLord ? 'spangen' : 'hood',
             mounted: isLord,
             armorTier: isLord ? 4 : 2,
             scale: isLord ? 1.35 : 1.15,
-          });
-          mesh = rig.root;
+          }, p.x, y, p.z, 0);
+          party = { root: actor.rig.root, actor };
         }
-        mesh.userData = { partyId: p.id };
-        this.campaignPartyMeshes.set(p.id, mesh);
-        this.modeRoot.add(mesh);
+        party.root.userData = { partyId: p.id };
+        this.campaignPartyMeshes.set(p.id, party);
       }
-      const y = p.isNaval ? SEA_LEVEL + 0.1 : Math.max(SEA_LEVEL + 0.2, getCampaignHeight(p.x, p.z));
-      mesh.position.set(p.x, y, p.z);
-      if (Math.abs(p.vx) + Math.abs(p.vz) > 0.05) {
-        mesh.rotation.y = Math.atan2(p.vx, p.vz);
+      if (party.actor) {
+        (party.actor.goal ??= new THREE.Vector3()).set(p.x, y, p.z);
+      } else {
+        party.root.position.set(p.x, y, p.z);
+        if (Math.abs(p.vx) + Math.abs(p.vz) > 0.05) party.root.rotation.y = Math.atan2(p.vx, p.vz);
       }
     });
   }
 
   // ==================== 6. BATTLE / SIEGE / ARENA / NAVAL ====================
   public startBattleScene(setup: ActiveBattleSetup, heroCulture: CultureId, heroBanner: BannerConfig): void {
-    this.mode = 'battle';
     this.battleSetup = setup;
-    this.battleRunning = true;
+    this.beginScene('battle', true, 1);
     this.battleOutcome = 'ongoing';
     this.battleKillFeed = [];
     this.battleTelemetry = [];
+    this.damagePopups = [];
     this.playerKills = 0;
     this.captivesTaken = 0;
     this.lootGold = 0;
     this.xpEarned = 0;
     this.slowMo = false;
+    this.hitstopTimer = 0;
+    this.jumpTimer = 0;
+    this.lastAttackDir = null;
     this.navalBoarded = false;
     this.navalSailMode = 'half';
     this.navalShipSpeed = 0;
@@ -835,10 +1042,7 @@ export class SolmarEngine {
     this.battleCamYaw = Math.PI;
     this.battleCamPitch = 0.22;
 
-    this.clearModeScene();
-    const spec = getQualitySpec(this.settings.quality);
-    const mood: TimeMood = setup.type === 'arena' ? 'golden' : this.settings.timeMood;
-    this.lightRig.applyMood(mood, this.scene, this.renderer, spec.fogDensity * (setup.type === 'naval' ? 0.55 : 0.9));
+    this.setMood(setup.type === 'arena' ? 'golden' : this.settings.timeMood, setup.type === 'naval' ? 0.55 : 0.9);
     audio.setAmbientMode('battle');
     audio.playHorn();
 
@@ -848,24 +1052,19 @@ export class SolmarEngine {
     } else if (setup.type === 'arena') {
       this.buildArenaEnvironment();
     } else {
-      this.buildFieldTerrain(setup.biome);
-      if (setup.type === 'siege') {
-        this.buildSiegeCastle();
+      this.buildFieldTerrain(setup.biome, setup.type === 'siege');
+      if (setup.type === 'siege') this.buildSiegeEnvironment(setup.biome);
+      else {
+        const y = (x: number, z: number): number => getBattleTerrainHeight(x, z, setup.biome);
+        this.addLanternPosts([[-7, 24], [8, 17], [-9, -8], [9, -20]], y);
+        const standard = buildStandard(this.kit, heroBanner, 5.4, 1.7);
+        standard.position.set(-4.5, y(-4.5, 33) - 0.1, 33);
+        this.modeRoot.add(standard);
       }
     }
-
-    this.addDustMotes(this.modeRoot, 140, 65);
-
-    // Pre-allocate pooled projectiles (arrows/bolts/javelins)
-    const boltGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.85, 5);
-    boltGeo.rotateX(Math.PI / 2);
-    const boltMat = new THREE.MeshStandardMaterial({ color: 0xD2C4A0, roughness: 0.7 });
-    for (let i = 0; i < 42; i++) {
-      const m = new THREE.Mesh(boltGeo, boltMat);
-      m.visible = false;
-      this.modeRoot.add(m);
-      this.projectiles.push({ mesh: m, active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, side: 'ally', damage: 24, life: 0, ownerName: '' });
-    }
+    this.particles.setSoil(setup.type === 'naval' ? 0xcfdcdc : setup.type === 'arena' ? 0xcbb17d : lookOf(setup.biome).soil);
+    this.addMotes(setup.type === 'naval' ? 140 : 420, 34);
+    this.buildArrows();
 
     // Build unit queues for reinforcement waves respecting Quality cap
     this.allyQueue = [];
@@ -909,152 +1108,109 @@ export class SolmarEngine {
     const pSpawnZ = setup.type === 'naval' ? 14 : setup.type === 'arena' ? 16 : setup.type === 'siege' ? 38 : 28;
     const pUnit = this.spawnBattleUnit(playerDef, 'ally', true, 0, pSpawnZ, heroBanner.primaryColor);
     this.playerUnitId = pUnit.id;
-    pUnit.yaw = Math.PI;
 
     // Initial wave spawns up to quality cap
-    const halfCap = Math.max(8, Math.floor((spec.maxActiveUnits - 2) / 2));
-    this.spawnWave('ally', halfCap, setup.enemyKingdom === 'bandit' ? '#3A2D28' : undefined, heroBanner.primaryColor);
-    this.spawnWave('enemy', halfCap, '#4A2622', heroBanner.primaryColor);
+    this.allyCloth = heroBanner.primaryColor;
+    this.enemyCloth = '#4A2622';
+    const halfCap = Math.max(8, Math.floor((this.spec.maxActiveUnits - 2) / 2));
+    this.spawnWave('ally', halfCap);
+    this.spawnWave('enemy', halfCap);
+    const behind = pUnit.troopDef.mounted ? 7.6 : 5.8;
+    this.camera.position.set(pUnit.x, pUnit.y + 4, pUnit.z + behind);
 
+    this.finishScene();
     this.pushTelemetry(`Battle engaged: ${setup.title}. Orders ready (F1–F3).`, 'gold');
     this.emitBattleSnapshot();
   }
 
-  private buildFieldTerrain(biome: BiomeType): void {
-    const groundColor =
-      biome === 'desert' ? 0xC4A264 :
-      biome === 'snow' ? 0xC6CED6 :
-      biome === 'forest' ? 0x455834 :
-      biome === 'mountain' ? 0x7A7462 :
-      0x68723E;
-    const geo = new THREE.PlaneGeometry(180, 180, 48, 48);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      pos.setY(i, getBattleTerrainHeight(pos.getX(i), pos.getZ(i), biome));
-    }
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: groundColor, roughness: 0.94, metalness: 0.02 }));
-    mesh.receiveShadow = true;
-    this.modeRoot.add(mesh);
-
-    // Scatter trees & boulders beyond battle corridor
-    this.scatterTrees(this.modeRoot, biome === 'desert' ? 16 : 64, (x, z) => {
-      if (Math.abs(x) < 28 && Math.abs(z) < 42) return null;
-      return getBattleTerrainHeight(x, z, biome);
+  private buildFieldTerrain(biome: BiomeType, siege: boolean): void {
+    const look = lookOf(biome);
+    const height = (x: number, z: number): number => getBattleTerrainHeight(x, z, biome);
+    // A worn track runs down the line of advance, wider and churned at a siege
+    const path = (x: number, z: number): number => 1 - smoothstep(siege ? 2 : 1, siege ? 5.5 : 3.4, Math.abs(x - (siege ? 0 : Math.sin(z * 0.06) * 4)));
+    const ground = new THREE.Mesh(
+      buildTerrainGeometry(190, this.spec.richTerrain ? 150 : 100, 1.55, height, (x, z, _y, out) => {
+        out[0] = biome === 'desert' ? 1 : biome === 'coast' ? 0.5 : 0;
+        out[1] = biome === 'snow' ? 1 : 0;
+        out[2] = biome === 'forest' ? 0.85 : smoothstep(40, 70, Math.hypot(x, z)) * (biome === 'meadow' ? 0.6 : 0.2);
+        out[3] = Math.max(path(x, z), biome === 'mountain' ? 0.3 : 0, siege && z > -16 && z < -4 && Math.abs(x) < 36 ? 0.75 : 0);
+      }),
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.27, grassTint: look.tint })
+    );
+    ground.receiveShadow = true;
+    this.modeRoot.add(ground);
+    this.setGrass({
+      half: 90,
+      height,
+      density: (x, z) => {
+        if (siege && z < -9 && Math.abs(x) < 38) return 0;
+        return look.grass.density * (1 - path(x, z)) * (0.5 + fbm(x * 0.11 + 5, z * 0.11 + 9, 2, 33));
+      },
+      base: look.grass.base,
+      tip: look.grass.tip,
+      blade: look.grass.blade,
     });
+
+    const free = (x: number, z: number): boolean => !(Math.abs(x) < 28 && Math.abs(z) < 42) && !(siege && z < -4 && z > -62 && Math.abs(x) < 44);
+    const place = (seed: number, count: number, lo: number, hi: number, half = 112): Placement[] =>
+      scatter({ half, count: Math.round(count * this.spec.treeCount), seed, clump: 0.03, minScale: lo, maxScale: hi }, (x, z) => (free(x, z) ? height(x, z) : null));
+    this.addPines(place(51, look.pines * 1.6, 0.95, 1.8), { snow: biome === 'snow' });
+    this.foliage.addTrees(this.modeRoot, 'oak', place(52, look.oaks * 1.5, 0.8, 1.35));
+    this.foliage.addBushes(this.modeRoot, place(53, look.bushes, 0.6, 1.5, 80), look.bush);
+    this.foliage.addRocks(this.modeRoot, place(54, look.rocks, 0.5, 2.2, 90), look.rock);
   }
 
-  private buildSiegeCastle(): void {
-    const stoneMat = new THREE.MeshStandardMaterial({ map: this.textures.stoneMap, bumpMap: this.textures.stoneBump, bumpScale: 0.06, roughness: 0.86 });
-    const oakMat = new THREE.MeshStandardMaterial({ map: this.textures.oakMap, bumpMap: this.textures.oakBump, bumpScale: 0.04, roughness: 0.82 });
-
-    // Left & right curtain walls + towers
-    [-19, 19].forEach((wx) => {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(28, 8.5, 4.2), stoneMat);
-      wall.position.set(wx, 4.2, -14);
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      this.modeRoot.add(wall);
-    });
-    [-32, -6.5, 6.5, 32].forEach((tx) => {
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(5.5, 11.5, 5.8), stoneMat);
-      tower.position.set(tx, 5.6, -14);
-      tower.castShadow = true;
-      this.modeRoot.add(tower);
-    });
-
-    // Destructible timber gate
-    const gate = new THREE.Mesh(new THREE.BoxGeometry(7.2, 5.8, 0.9), oakMat);
-    gate.position.set(0, 2.9, -13.6);
-    gate.castShadow = true;
-    this.siegeGateMesh = gate;
-    this.modeRoot.add(gate);
-
-    // Battering ram pushed by attackers
-    const ram = new THREE.Group();
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 6.8), oakMat);
-    roof.position.y = 3.2;
-    ram.add(roof);
-    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 7.6, 8), oakMat);
-    log.rotation.x = Math.PI / 2;
-    log.position.y = 1.65;
-    ram.add(log);
-    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.9, 6), new THREE.MeshStandardMaterial({ map: this.textures.brassMap, metalness: 0.85, roughness: 0.3 }));
-    cap.rotation.x = -Math.PI / 2;
-    cap.position.set(0, 1.65, -4.1);
-    ram.add(cap);
-    ram.position.set(0, 0, this.siegeRamZ);
-    this.siegeRamMesh = ram;
-    this.modeRoot.add(ram);
-
-    // Scaling ladders leaning against walls
-    [-16, 16].forEach((lx) => {
-      const ladder = new THREE.Mesh(new THREE.BoxGeometry(1.4, 9.2, 0.25), oakMat);
-      ladder.position.set(lx, 4.1, -9.8);
-      ladder.rotation.x = -0.35;
-      this.modeRoot.add(ladder);
-    });
+  private buildSiegeEnvironment(biome: BiomeType): void {
+    const defender: BannerConfig = { pattern: 'halved', primaryColor: '#4A2622', secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' };
+    const castle = buildSiegeCastle(this.kit, defender, biome === 'desert');
+    castle.ram.position.set(0, this.sampleBattleY(0, this.siegeRamZ), this.siegeRamZ);
+    this.siegeGateMesh = castle.gate;
+    this.siegeRamMesh = castle.ram;
+    this.siegeRamLog = castle.log;
+    this.modeRoot.add(castle.root);
+    this.addFlames([...castle.torches, new THREE.Vector3(-9, 2.4, 22), new THREE.Vector3(9, 2.4, 22)], 20);
   }
 
   private buildArenaEnvironment(): void {
     const sand = new THREE.Mesh(
-      new THREE.CircleGeometry(30, 40),
-      new THREE.MeshStandardMaterial({ color: 0xCBB17D, roughness: 0.95 })
+      buildTerrainGeometry(31, 24, 1, () => 0, (x, z, _y, out) => {
+        out[0] = 1;
+        out[1] = 0;
+        out[2] = 0;
+        out[3] = 0.25 + 0.35 * smoothstep(14, 4, Math.hypot(x, z));
+      }),
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.3 })
     );
-    sand.rotation.x = -Math.PI / 2;
     sand.receiveShadow = true;
     this.modeRoot.add(sand);
-
-    const wall = new THREE.Mesh(
-      new THREE.CylinderGeometry(30.5, 31.2, 4.8, 36, 1, true),
-      new THREE.MeshStandardMaterial({ map: this.textures.sandstoneMap, side: THREE.DoubleSide, roughness: 0.86 })
-    );
-    wall.position.y = 2.4;
-    this.modeRoot.add(wall);
-
-    // Crowd spectator banners around rim
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, 7.5, 6), new THREE.MeshStandardMaterial({ map: this.textures.oakMap }));
-      post.position.set(Math.cos(a) * 30, 3.7, Math.sin(a) * 30);
-      this.modeRoot.add(post);
-      const b = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.4), new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0x7A2D2A : 0x2B4263, side: THREE.DoubleSide }));
-      b.position.set(Math.cos(a) * 29.2, 6.2, Math.sin(a) * 29.2);
-      b.lookAt(0, 6.2, 0);
-      this.modeRoot.add(b);
-    }
+    const arena = buildArenaStands(this.kit);
+    this.modeRoot.add(arena.root);
+    this.foliage.addCrowd(this.modeRoot, arena.crowd);
+    this.addFlames(arena.torches, 22);
   }
 
   private buildNavalEnvironment(setup: ActiveBattleSetup, allyColor: string): void {
-    const seaGeo = new THREE.PlaneGeometry(360, 360, 32, 32);
-    seaGeo.rotateX(-Math.PI / 2);
-    const seaMat = new THREE.MeshPhysicalMaterial({
-      color: 0x1E4D6B,
-      bumpMap: this.textures.waterNormal,
-      bumpScale: 0.22,
-      roughness: 0.2,
-      metalness: 0.3,
-      clearcoat: 0.72,
-    });
-    const sea = new THREE.Mesh(seaGeo, seaMat);
-    sea.position.y = 0;
-    this.navalWaterMesh = sea;
-    this.modeRoot.add(sea);
+    this.water = new WaterSurface({ half: 420, segments: 1, level: 0, normalMap: this.textures.waterNormal, ripple: 0.34 });
+    this.water.setReflection(this.spec.reflectionScale, this.spec.reflectionInterval);
+    this.scene.add(this.water.mesh);
 
-    const playerShip = buildShipMesh(this.textures, setup.shipType || 'dromon', allyColor);
+    const playerShip = buildShipMesh(this.kit, setup.shipType || 'dromon', allyColor);
     playerShip.position.set(0, 0.1, 14);
     playerShip.rotation.y = Math.PI;
     this.navalPlayerShip = playerShip;
     this.modeRoot.add(playerShip);
 
-    const enemyShip = buildShipMesh(this.textures, 'ghurab', '#4A2220');
+    const enemyShip = buildShipMesh(this.kit, 'ghurab', '#4A2220');
     enemyShip.position.set(0, 0.1, -18);
     this.navalEnemyShip = enemyShip;
     this.modeRoot.add(enemyShip);
+
+    // Sea stacks on the horizon give the haze something to swallow
+    const stacks = scatter({ half: 190, count: 16, seed: 71, minScale: 5, maxScale: 15 }, (x, z) => (Math.hypot(x, z) > 95 ? -1.5 : null));
+    this.foliage.addRocks(this.modeRoot, stacks, 0x7d7a70);
   }
 
-  private spawnWave(side: 'ally' | 'enemy', count: number, enemyCloth = '#4A2622', allyCloth = '#7A2D2A'): void {
+  private spawnWave(side: 'ally' | 'enemy', count: number): void {
     const queue = side === 'ally' ? this.allyQueue : this.enemyQueue;
     const toSpawn = Math.min(count, queue.length);
     const isSiege = this.battleSetup?.type === 'siege';
@@ -1071,7 +1227,7 @@ export class SolmarEngine {
           : isSiege
           ? side === 'ally' ? 28 + row * 2.2 : -18 - row * 2.2
           : side === 'ally' ? 24 + row * 2.5 : -24 - row * 2.5;
-      this.spawnBattleUnit(def, side, false, sx, sz, side === 'ally' ? allyCloth : enemyCloth);
+      this.spawnBattleUnit(def, side, false, sx, sz, side === 'ally' ? this.allyCloth : this.enemyCloth);
     }
   }
 
@@ -1089,7 +1245,8 @@ export class SolmarEngine {
       def.role === 'horse_archer' ? 'horse_archers' :
       'infantry';
 
-    const rig = buildHumanoidRig(this.textures, {
+    const id = this.nextEventId++;
+    const rig = this.rigs.createSoldier({
       culture: def.culture,
       clothColor,
       helmetStyle: def.helmetStyle,
@@ -1097,13 +1254,16 @@ export class SolmarEngine {
       hasShield: def.hasShield,
       mounted: def.mounted && this.battleSetup?.type !== 'naval',
       armorTier: Math.min(5, Math.max(1, def.tier)),
-      scale: isPlayer ? 1.06 : 1.0,
+      scale: isPlayer ? 1.03 : 0.97 + Math.random() * 0.06,
+      skinToneIdx: isPlayer ? 1 : id % 3,
     });
     const y = this.sampleBattleY(x, z);
+    const yaw = side === 'ally' ? Math.PI : 0;
     rig.root.position.set(x, y, z);
+    rig.root.rotation.y = yaw;
     this.modeRoot.add(rig.root);
 
-    const id = this.nextEventId++;
+    const shots = def.weaponKind === 'bow' || def.weaponKind === 'crossbow' ? 18 : def.weaponKind === 'javelin' ? 5 : 0;
     const unit: BattleUnit = {
       id,
       name: isPlayer ? 'You' : def.name,
@@ -1112,25 +1272,31 @@ export class SolmarEngine {
       troopDef: def,
       squad,
       rig,
+      motion: { ...AT_REST },
       x,
       y,
       z,
       vx: 0,
       vz: 0,
-      yaw: side === 'ally' ? Math.PI : 0,
+      yaw,
+      lastYaw: yaw,
       hp: def.hp,
       maxHp: def.hp,
       mountHp: def.mounted ? 110 : 0,
       mountMaxHp: def.mounted ? 110 : 0,
       shieldHp: def.shieldHp,
       shieldMaxHp: def.shieldHp,
-      ammo: def.weaponKind === 'bow' || def.weaponKind === 'crossbow' ? 18 : def.weaponKind === 'javelin' ? 5 : 0,
-      maxAmmo: def.weaponKind === 'bow' || def.weaponKind === 'crossbow' ? 18 : def.weaponKind === 'javelin' ? 5 : 0,
+      ammo: shots,
+      maxAmmo: shots,
       alive: true,
       stunTimer: 0,
-      attackTimer: 0,
       attackCooldown: 0,
-      hitFlash: 0,
+      pending: null,
+      guardTimer: 0,
+      pushX: 0,
+      pushZ: 0,
+      gaitPhase: 0,
+      fallTimer: 0,
       order: side === 'ally' ? this.currentOrder : 'charge',
       targetX: x,
       targetZ: z,
@@ -1142,7 +1308,7 @@ export class SolmarEngine {
 
   private sampleBattleY(x: number, z: number): number {
     if (!this.battleSetup) return 0;
-    if (this.battleSetup.type === 'naval') return 1.35;
+    if (this.battleSetup.type === 'naval') return 1.35; // deck height
     if (this.battleSetup.type === 'arena') return 0;
     return getBattleTerrainHeight(x, z, this.battleSetup.biome);
   }
@@ -1204,7 +1370,7 @@ export class SolmarEngine {
       );
     }
     this.navalEnemyHp = Math.max(0, this.navalEnemyHp - 24);
-    this.spawnSparks(this.navalEnemyShip.position.x, 2.2, this.navalEnemyShip.position.z, 10);
+    this.particles.sparks(this.navalEnemyShip.position.x, 2.2, this.navalEnemyShip.position.z, 10);
     this.pushTelemetry('Deck ballista volley struck enemy hull (-24 HP).', 'positive');
     if (this.navalEnemyHp <= 0 && !this.navalBoarded) {
       this.navalBoarded = true;
@@ -1225,28 +1391,20 @@ export class SolmarEngine {
     this.emitBattleSnapshot();
   }
 
-  // ==================== SPARKS & PROJECTILES ====================
-  private spawnSparks(x: number, y: number, z: number, count = 8): void {
-    for (let i = 0; i < count; i++) {
-      const mat = new THREE.SpriteMaterial({
-        map: this.textures.sparkSprite,
-        transparent: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const sp = new THREE.Sprite(mat);
-      sp.position.set(x, y, z);
-      const scale = 0.14 + Math.random() * 0.16;
-      sp.scale.set(scale, scale, 1);
-      this.modeRoot.add(sp);
-      this.sparks.push({
-        mesh: sp,
-        vx: (Math.random() - 0.5) * 5.2,
-        vy: 1.8 + Math.random() * 3.8,
-        vz: (Math.random() - 0.5) * 5.2,
-        life: 0.28 + Math.random() * 0.18,
-        maxLife: 0.45,
-      });
+  // ==================== PROJECTILES ====================
+  /** Every arrow, bolt and javelin in flight is one instanced draw call. */
+  private buildArrows(): void {
+    const shaft = new THREE.CylinderGeometry(0.012, 0.012, 0.8, 5);
+    shaft.rotateX(Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xcdb98e, roughness: 0.75, metalness: 0 });
+    const mesh = new THREE.InstancedMesh(shaft, mat, PROJECTILES);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    this.arrowMesh = mesh;
+    this.modeRoot.add(mesh);
+    for (let i = 0; i < PROJECTILES; i++) {
+      this.projectiles.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, side: 'ally', damage: 24, life: 0, ownerName: '' });
     }
   }
 
@@ -1261,69 +1419,45 @@ export class SolmarEngine {
     p.active = true;
     p.x = sx; p.y = sy; p.z = sz;
     p.vx = (dx / dist) * spd;
-    p.vy = (dy / dist) * spd + dist * 0.08;
+    // Lob enough to counter gravity over the flight time
+    p.vy = (dy / dist) * spd + (4.9 * dist) / spd;
     p.vz = (dz / dist) * spd;
     p.side = side;
     p.damage = dmg;
     p.life = 2.4;
     p.ownerName = ownerName;
-    p.mesh.visible = true;
-    p.mesh.position.set(sx, sy, sz);
   }
 
-  private scatterTrees(parent: THREE.Group, count: number, sampleY: (x: number, z: number) => number | null): void {
-    const positions: [number, number, number, number][] = [];
-    for (let i = 0; i < count * 3 && positions.length < count; i++) {
-      const x = (Math.random() - 0.5) * 200;
-      const z = (Math.random() - 0.5) * 200;
-      const y = sampleY(x, z);
-      if (y === null) continue;
-      positions.push([x, y, z, 0.78 + Math.random() * 0.55]);
-    }
-    if (positions.length === 0) return;
-
-    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 2.2, 6);
-    const trunkMat = new THREE.MeshStandardMaterial({ map: this.textures.oakMap, roughness: 0.9 });
-    const leafGeo = new THREE.ConeGeometry(1.45, 3.8, 7);
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x2E4A2C, roughness: 0.88 });
-
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, positions.length);
-    const leaves = new THREE.InstancedMesh(leafGeo, leafMat, positions.length);
-    trunks.castShadow = !IS_SOFTWARE_GL;
-    leaves.castShadow = !IS_SOFTWARE_GL;
-    const col = new THREE.Color();
-
-    positions.forEach(([x, y, z, s], i) => {
-      _v1.set(x, y + 1.0 * s, z);
-      _q1.identity();
-      _v2.set(s, s, s);
-      _m1.compose(_v1, _q1, _v2);
-      trunks.setMatrixAt(i, _m1);
-
-      _v1.set(x, y + 3.2 * s, z);
-      _m1.compose(_v1, _q1, _v2);
-      leaves.setMatrixAt(i, _m1);
-      col.setHex(0x28472A).offsetHSL((Math.random() - 0.5) * 0.04, 0, (Math.random() - 0.5) * 0.06);
-      leaves.setColorAt(i, col);
+  private tickProjectiles(dt: number, allies: BattleUnit[], enemies: BattleUnit[]): void {
+    let n = 0;
+    this.projectiles.forEach((p) => {
+      if (!p.active) return;
+      p.life -= dt;
+      p.vy -= 9.8 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      if (p.y < this.sampleBattleY(p.x, p.z) - (this.battleSetup?.type === 'naval' ? 1.35 : 0) || p.life <= 0) {
+        p.active = false;
+        if (p.life > 0) this.particles.puff(p.x, p.y + 0.1, p.z, 0.25);
+        return;
+      }
+      const targets = p.side === 'ally' ? enemies : allies;
+      for (const t of targets) {
+        if (t.alive && Math.hypot(t.x - p.x, t.z - p.z) < 0.85 && Math.abs(t.y + 1.1 - p.y) < 1.2) {
+          this.applyDamage(t, p.damage, p.ownerName, 'Arrow', p.side, t.x - p.vx, t.z - p.vz);
+          p.active = false;
+          return;
+        }
+      }
+      _v1.set(p.vx, p.vy, p.vz).normalize();
+      _m1.compose(_v2.set(p.x, p.y, p.z), _q1.setFromUnitVectors(_forward, _v1), _one);
+      this.arrowMesh?.setMatrixAt(n++, _m1);
     });
-    trunks.computeBoundingSphere();
-    leaves.computeBoundingSphere();
-    parent.add(trunks, leaves);
-  }
-
-  private addDustMotes(parent: THREE.Group, count: number, spread: number, color = 0xEED8AA): void {
-    const arr = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      arr[i * 3] = (Math.random() - 0.5) * spread;
-      arr[i * 3 + 1] = 0.6 + Math.random() * 6.5;
-      arr[i * 3 + 2] = (Math.random() - 0.5) * spread;
+    if (this.arrowMesh) {
+      this.arrowMesh.count = n;
+      this.arrowMesh.instanceMatrix.needsUpdate = true;
     }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    const mat = new THREE.PointsMaterial({ color, size: 0.14, transparent: true, opacity: 0.52, depthWrite: false });
-    const pts = new THREE.Points(geo, mat);
-    this.battleDustPoints = pts;
-    parent.add(pts);
   }
 
   // ==================== POINTER & RAYCAST ====================
@@ -1390,7 +1524,7 @@ export class SolmarEngine {
       }
 
       // Check party pawn click
-      const partyRoots = Array.from(this.campaignPartyMeshes.values());
+      const partyRoots = Array.from(this.campaignPartyMeshes.values(), (p) => p.root);
       const pHits = this.raycaster.intersectObjects(partyRoots, true);
       if (pHits.length > 0) {
         let obj: THREE.Object3D | null = pHits[0].object;
@@ -1467,13 +1601,14 @@ export class SolmarEngine {
     }
 
     const inp = this.input.consume();
+    let visualDt = dt;
 
     if (this.mode === 'menu') {
       const ang = this.elapsed * 0.14;
-      this.camera.position.set(Math.sin(ang) * 9.5 + 1.5, 3.8 + Math.sin(ang * 0.7) * 0.5, Math.cos(ang) * 9.5 + 2.5);
+      const x = Math.sin(ang) * 9.5 + 1.5;
+      const z = Math.cos(ang) * 9.5 + 2.5;
+      this.camera.position.set(x, Math.max(3.8 + Math.sin(ang * 0.7) * 0.5, menuGround(x, z) + 1.2), z);
       this.camera.lookAt(0.5, 2.2, -3.5);
-      const fl = this.modeRoot.getObjectByName('menuFlag');
-      if (fl) fl.rotation.y = Math.sin(this.elapsed * 2.2) * 0.12;
     } else if (this.mode === 'studio' && this.studioHeroGroup) {
       if (!this.dragging) this.studioYaw += dt * 0.42;
       this.studioHeroGroup.rotation.y = this.studioYaw;
@@ -1483,23 +1618,126 @@ export class SolmarEngine {
         this.forgeWeaponGroup.position.y = 0.2 + Math.sin(this.elapsed * 1.4) * 0.08;
       }
       if (this.forgeEmberLight) {
-        this.forgeEmberLight.intensity = 24 + Math.sin(this.elapsed * 7.5) * 4.5 + Math.cos(this.elapsed * 13) * 2.2;
+        const flicker = Math.sin(this.elapsed * 7.5) * 4.5 + Math.cos(this.elapsed * 13) * 2.2;
+        this.forgeEmberLight.intensity = 24 + flicker;
+        this.kit.ember.emissiveIntensity = 5 + flicker * 0.18;
       }
     } else if (this.mode === 'campaign' && this.campaignState) {
       this.tickCampaignCamera(dt, inp.moveX, inp.moveZ, inp.camRotate);
-    } else if (this.mode === 'battle' && this.battleRunning) {
-      const simDt = this.hitstopTimer > 0 ? 0 : dt * (this.slowMo ? 0.15 : 1);
+    } else if (this.mode === 'battle') {
+      visualDt = this.hitstopTimer > 0 ? 0 : dt * (this.slowMo ? 0.15 : 1);
       if (this.hitstopTimer > 0) this.hitstopTimer -= dt;
-      this.tickBattle(simDt, dt, inp);
+      if (this.battleRunning) this.tickBattle(visualDt, dt, inp);
+      else this.tickAftermath(dt);
     }
 
-    if (this.battleDustPoints) {
-      this.battleDustPoints.position.y = Math.sin(this.elapsed * 0.4) * 0.25;
-      this.battleDustPoints.rotation.y += dt * 0.015;
-    }
-
-    this.renderer.render(this.scene, this.camera);
+    this.tickActors(dt);
+    this.renderFrame(dt, visualDt);
     this.scheduleNextTick();
+  }
+
+  /** Characters outside battle, including map pawns gliding towards their simulated position. */
+  private tickActors(dt: number): void {
+    this.actors.forEach((a) => {
+      const root = a.rig.root;
+      a.motion.distance = this.camera.position.distanceTo(root.position) / root.scale.x;
+      if (a.goal) {
+        const px = root.position.x;
+        const pz = root.position.z;
+        if (root.position.distanceTo(a.goal) > 12) root.position.copy(a.goal);
+        const k = 1 - Math.exp(-dt * 7);
+        root.position.lerp(a.goal, k);
+        const dx = root.position.x - px;
+        const dz = root.position.z - pz;
+        const speed = Math.hypot(dx, dz) / Math.max(dt, 0.001) / root.scale.x;
+        a.motion.speed = THREE.MathUtils.damp(a.motion.speed, speed, 6, dt);
+        a.motion.yawRate = 0;
+        if (speed > 0.25) {
+          const want = Math.atan2(dx, dz);
+          const delta = Math.atan2(Math.sin(want - root.rotation.y), Math.cos(want - root.rotation.y));
+          root.rotation.y += delta * (1 - Math.exp(-dt * 6));
+          a.motion.yawRate = delta * 2;
+        }
+      }
+      a.rig.update(dt, a.motion);
+    });
+  }
+
+  private renderFrame(dt: number, visualDt: number): void {
+    const cam = this.camera;
+    cam.updateMatrixWorld();
+    const sunK = Math.min(1.1, this.lighting.sunIntensity / 3.5);
+    this.wind = THREE.MathUtils.damp(this.wind, this.settings.windStrength * (0.85 + 0.25 * Math.sin(this.elapsed * 0.21)), 2, dt);
+    worldUniforms.uTime.value = this.elapsed;
+    worldUniforms.uWind.value = this.wind;
+    worldUniforms.uSunView.value.copy(this.lighting.sunDir).transformDirection(cam.matrixWorldInverse);
+    worldUniforms.uSunTint.value.copy(this.lighting.sunColor).multiplyScalar(sunK);
+
+    const player = this.mode === 'battle' ? this.battleUnits.find((u) => u.id === this.playerUnitId) : undefined;
+    const focus = player ? _v1.set(player.x, player.y, player.z) : this.mode === 'campaign' ? _v1.copy(this.campaignCamFocus) : _v1.set(0, 0, 0);
+    this.lighting.update(this.elapsed, focus);
+    if (this.grass) {
+      const eye = this.battleCamMode === 'overhead' && this.mode === 'battle' ? focus : _v2.copy(cam.position);
+      this.grass.update(visualDt, cam, eye, this.collectBenders(player));
+    }
+    this.flames.forEach((f) => { f.light.intensity = f.base * (0.86 + 0.1 * Math.sin(this.elapsed * 9 + f.seed) + 0.07 * Math.sin(this.elapsed * 17 + f.seed * 2)); });
+    this.updateBlobs();
+
+    const h = this.renderer.getDrawingBufferSize(_size).y;
+    this.particles.update(visualDt, h, cam.fov);
+    if (this.motes) (this.motes.material as THREE.ShaderMaterial).uniforms.uScale.value = h / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
+
+    if (this.post) {
+      this.post.render(
+        this.scene,
+        cam,
+        this.lighting.mood,
+        { dir: this.lighting.sunDir, color: this.lighting.sunColor, outdoor: this.outdoor },
+        { bloom: this.settings.bloom, volumetric: this.settings.volumetricLight, grading: this.settings.colorGrading },
+        this.elapsed
+      );
+    } else {
+      this.renderer.render(this.scene, cam);
+    }
+    this.drawCalls = this.renderer.info.render.calls;
+    if (this.water) {
+      const hidden: THREE.Object3D[] = [];
+      if (this.grass) hidden.push(this.grass.group);
+      if (this.motes) hidden.push(this.motes);
+      this.water.renderReflection(this.renderer, this.scene, cam, hidden);
+    }
+  }
+
+  /** The player first, then the nearest horses, then the nearest boots. */
+  private collectBenders(player: BattleUnit | undefined): GrassBender[] {
+    if (this.mode !== 'battle') {
+      return this.actors.slice(0, MAX_BENDERS).map((a, i) => ({ id: i + 1, x: a.rig.root.position.x, z: a.rig.root.position.z, radius: a.rig.mounted ? 1.15 : 0.5 }));
+    }
+    const cam = this.camera.position;
+    const near: { d: number; b: GrassBender }[] = [];
+    const push = (id: number, x: number, z: number, horse: boolean, first: boolean): void => {
+      const d = Math.hypot(x - cam.x, z - cam.z);
+      if (d < this.spec.grassRadius * 1.5) near.push({ d: first ? -1 : horse ? d * 0.5 : d, b: { id, x, z, radius: horse ? 1.15 : 0.5 } });
+    };
+    this.battleUnits.forEach((u) => { if (u.alive) push(u.id, u.x, u.z, !!u.rig?.mounted, u === player); });
+    this.strays.forEach((s, i) => push(-1 - i, s.horse.root.position.x, s.horse.root.position.z, true, false));
+    return near.sort((a, b) => a.d - b.d).slice(0, MAX_BENDERS).map((n) => n.b);
+  }
+
+  /** Soft contact shadows, only where the renderer cannot afford real ones. */
+  private updateBlobs(): void {
+    if (!this.blobs) return;
+    let n = 0;
+    const put = (root: THREE.Object3D, mounted: boolean): void => {
+      if (n >= 128 || !root.visible) return;
+      const s = root.scale.x;
+      _m1.compose(_v2.set(root.position.x, root.position.y + 0.03, root.position.z), _q1.setFromAxisAngle(_v1.set(0, 1, 0), root.rotation.y), _v1.set((mounted ? 1.5 : 1.15) * s, 1, (mounted ? 3 : 1.15) * s));
+      this.blobs!.setMatrixAt(n++, _m1);
+    };
+    this.actors.forEach((a) => put(a.rig.root, a.rig.mounted));
+    this.battleUnits.forEach((u) => { if (u.alive && u.rig) put(u.rig.root, u.rig.mounted); });
+    this.blobs.count = n;
+    this.blobs.instanceMatrix.needsUpdate = true;
   }
 
   private tickCampaignCamera(dt: number, mx: number, mz: number, rot: number): void {
@@ -1520,26 +1758,23 @@ export class SolmarEngine {
 
     const horiz = Math.cos(this.orbitPitch) * this.orbitDist;
     const vert = Math.sin(this.orbitPitch) * this.orbitDist;
-    this.camera.position.set(
-      this.campaignCamFocus.x + Math.sin(this.orbitYaw) * horiz,
-      vert + 2,
-      this.campaignCamFocus.z + Math.cos(this.orbitYaw) * horiz
-    );
+    const x = this.campaignCamFocus.x + Math.sin(this.orbitYaw) * horiz;
+    const z = this.campaignCamFocus.z + Math.cos(this.orbitYaw) * horiz;
+    this.camera.position.set(x, Math.max(vert + 2, getCampaignHeight(x, z) + 1.5), z);
     this.camera.lookAt(this.campaignCamFocus.x, 0.8, this.campaignCamFocus.z);
 
-    if (this.campaignWaterMesh) {
-      const mat = this.campaignWaterMesh.material as THREE.MeshPhysicalMaterial;
-      if (mat.bumpMap) {
-        mat.bumpMap.offset.x += dt * 0.02;
-        mat.bumpMap.offset.y += dt * 0.015;
-      }
-    }
     this.campaignSettlementGroups.forEach((grp) => {
       const fl = grp.getObjectByName('floatingBanner');
       if (fl) fl.rotation.y = this.orbitYaw + Math.sin(this.elapsed * 2 + grp.position.x) * 0.08;
+      for (let i = 0; i < 2; i++) {
+        const boat = grp.getObjectByName(`mooredBoat_${i}`);
+        if (boat) boat.rotation.z = Math.sin(this.elapsed * 1.5 + i * 2) * 0.05;
+      }
     });
+    if (this.campaignPlayerShip) this.campaignPlayerShip.rotation.z = Math.sin(this.elapsed * 1.3) * 0.04;
   }
 
+  // ==================== BATTLE SIMULATION ====================
   private tickBattle(simDt: number, realDt: number, inp: ReturnType<InputManager['consume']>): void {
     if (inp.justCycleCamera) this.cycleBattleCamera();
     if (inp.justCommandWheel) this.toggleSlowMo();
@@ -1556,192 +1791,37 @@ export class SolmarEngine {
 
     const player = this.battleUnits.find((u) => u.id === this.playerUnitId);
 
-    // Naval steering & hull ramming
-    if (this.battleSetup?.type === 'naval' && this.navalPlayerShip && this.navalEnemyShip) {
-      if (this.navalWaterMesh) {
-        const wm = this.navalWaterMesh.material as THREE.MeshPhysicalMaterial;
-        if (wm.bumpMap) wm.bumpMap.offset.y += realDt * 0.04;
-      }
-      const targetSpd = this.navalSailMode === 'full' ? 8.5 : this.navalSailMode === 'half' ? 5.0 : this.navalSailMode === 'oars' ? 3.8 : 0;
-      this.navalShipSpeed = THREE.MathUtils.damp(this.navalShipSpeed, targetSpd, 1.8, simDt);
-      if (!this.navalBoarded) {
-        this.navalPlayerShip.rotation.y -= inp.moveX * simDt * 0.7;
-        this.navalPlayerShip.position.x += Math.sin(this.navalPlayerShip.rotation.y) * this.navalShipSpeed * simDt;
-        this.navalPlayerShip.position.z += Math.cos(this.navalPlayerShip.rotation.y) * this.navalShipSpeed * simDt;
-        const distShips = this.navalPlayerShip.position.distanceTo(this.navalEnemyShip.position);
-        if (distShips < 9.5 && this.navalShipSpeed > 3.5) {
-          this.navalEnemyHp = Math.max(0, this.navalEnemyHp - 65);
-          this.navalShipSpeed = 0;
-          this.navalBoarded = true;
-          this.battleShake = 0.65;
-          audio.playGateThud();
-          this.spawnSparks(this.navalEnemyShip.position.x, 1.6, this.navalEnemyShip.position.z, 18);
-          this.pushTelemetry('Hull Ram Impact! (-65 enemy ship HP) Boarding underway!', 'gold');
+    if (this.battleSetup?.type === 'naval') this.tickNaval(simDt, inp.moveX);
+    if (this.battleSetup?.type === 'siege') this.tickRam(simDt);
+
+    this.battleUnits.forEach((u) => {
+      u.stunTimer = Math.max(0, u.stunTimer - simDt);
+      u.attackCooldown = Math.max(0, u.attackCooldown - simDt);
+      u.guardTimer = Math.max(0, u.guardTimer - simDt);
+      if (u.pending && u.alive) {
+        u.pending.t -= simDt;
+        if (u.pending.t <= 0) {
+          const { release } = u.pending;
+          u.pending = null;
+          release();
         }
       }
-      this.navalPlayerShip.rotation.z = Math.sin(this.elapsed * 1.6) * 0.035;
-      this.navalEnemyShip.rotation.z = Math.cos(this.elapsed * 1.4) * 0.035;
-    }
+    });
 
-    // Siege battering ram advance toward gate
-    if (this.battleSetup?.type === 'siege' && this.siegeRamMesh && this.siegeGateMesh && this.siegeGateHp > 0) {
-      if (this.siegeRamZ > -9.2) {
-        this.siegeRamZ -= simDt * 1.65;
-        this.siegeRamMesh.position.z = this.siegeRamZ;
-      } else if (Math.sin(this.elapsed * 2.5) > 0.96) {
-        this.siegeGateHp = Math.max(0, this.siegeGateHp - 42);
-        this.battleShake = 0.35;
-        audio.playGateThud();
-        this.spawnSparks(0, 2.2, -13.2, 10);
-        if (this.siegeGateHp <= 0) {
-          this.siegeGateMesh.visible = false;
-          this.pushTelemetry('Castle Gate breached! All squads charge!', 'gold');
-        }
-      }
-    }
+    if (player && player.alive && player.isPlayer) this.tickPlayer(player, simDt, inp);
 
-    // Player movement & combat
-    if (player && player.alive && !player.isPlayer) {
-      // Troop takeover keeps AI camera anchor intact
-    } else if (player && player.alive) {
-      const fwdX = Math.sin(this.battleCamYaw);
-      const fwdZ = Math.cos(this.battleCamYaw);
-      const rightX = -Math.cos(this.battleCamYaw);
-      const rightZ = Math.sin(this.battleCamYaw);
-      const moveSpd = (player.troopDef.speed * (inp.sprint ? 1.25 : 1.0));
-      player.vx = (fwdX * inp.moveZ + rightX * inp.moveX) * moveSpd;
-      player.vz = (fwdZ * inp.moveZ + rightZ * inp.moveX) * moveSpd;
-      player.x = THREE.MathUtils.clamp(player.x + player.vx * simDt, -65, 65);
-      player.z = THREE.MathUtils.clamp(player.z + player.vz * simDt, -65, 65);
-      player.y = this.sampleBattleY(player.x, player.z);
-      player.yaw = this.battleCamYaw;
-
-      if (inp.justMount) {
-        this.pushTelemetry(player.troopDef.mounted ? 'Spurs ready — charge momentum active.' : 'No mount nearby.', 'neutral');
-      }
-
-      if (inp.justKick && player.attackCooldown <= 0) {
-        player.attackCooldown = 0.65;
-        audio.playShieldBlock();
-        this.performPlayerBash(player);
-      }
-
-      if (inp.justAttackDir && player.attackCooldown <= 0) {
-        this.performPlayerAttack(player, inp.justAttackDir);
-      }
-
-      this.animateRig(player, simDt, inp.blocking, Math.hypot(player.vx, player.vz));
-    }
-
-    // Update all AI units
     const aliveAllies = this.battleUnits.filter((u) => u.side === 'ally' && u.alive);
     const aliveEnemies = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive);
 
     this.battleUnits.forEach((u) => {
-      if (!u.alive || u.id === this.playerUnitId) return;
-      u.stunTimer = Math.max(0, u.stunTimer - simDt);
-      u.attackCooldown = Math.max(0, u.attackCooldown - simDt);
-      u.attackTimer = Math.max(0, u.attackTimer - simDt);
-      if (u.stunTimer > 0) return;
-
-      const foes = u.side === 'ally' ? aliveEnemies : aliveAllies;
-      let nearest: BattleUnit | null = null;
-      let bestDist = Infinity;
-      for (const f of foes) {
-        const d = Math.hypot(f.x - u.x, f.z - u.z);
-        if (d < bestDist) {
-          bestDist = d;
-          nearest = f;
-        }
-      }
-
-      if (!nearest) return;
-      const dx = nearest.x - u.x;
-      const dz = nearest.z - u.z;
-      const dist = Math.max(0.01, Math.hypot(dx, dz));
-      u.yaw = Math.atan2(dx, dz);
-
-      const isRanged = u.troopDef.role === 'archer' || u.troopDef.role === 'horse_archer';
-      const engageRange = isRanged && u.ammo > 0 ? 22 : u.troopDef.mounted ? 3.2 : 2.3;
-
-      if (u.order === 'stop' || u.order === 'fallback') {
-        const mult = u.order === 'fallback' ? -0.7 : 0;
-        u.vx = (dx / dist) * u.troopDef.speed * mult;
-        u.vz = (dz / dist) * u.troopDef.speed * mult;
-      } else if (dist > engageRange) {
-        u.vx = (dx / dist) * u.troopDef.speed;
-        u.vz = (dz / dist) * u.troopDef.speed;
-      } else {
-        u.vx *= 0.6;
-        u.vz *= 0.6;
-        if (u.attackCooldown <= 0) {
-          if (isRanged && u.ammo > 0) {
-            u.ammo -= 1;
-            u.attackCooldown = 2.1 + Math.random() * 0.8;
-            this.spawnProjectile(u.x, u.y + 1.5, u.z, nearest.x, nearest.y + 1.1, nearest.z, u.side, u.troopDef.damage, u.name);
-            audio.playBowTwang();
-          } else {
-            u.attackTimer = 0.28;
-            u.attackCooldown = 1.05 + Math.random() * 0.45;
-            this.resolveMeleeHit(u, nearest, u.troopDef.damage, 1.0);
-          }
-        }
-      }
-
-      // Mild separation so crowds never stack into one blob
-      u.x += u.vx * simDt;
-      u.z += u.vz * simDt;
-      if (this.battleSetup?.type === 'arena') {
-        const r = Math.hypot(u.x, u.z);
-        if (r > 28) {
-          u.x = (u.x / r) * 28;
-          u.z = (u.z / r) * 28;
-        }
-      }
-      u.y = this.sampleBattleY(u.x, u.z);
-      this.animateRig(u, simDt, false, Math.hypot(u.vx, u.vz));
+      if (!u.alive || u.isPlayer) return;
+      this.tickTroop(u, u.side === 'ally' ? aliveEnemies : aliveAllies, simDt);
     });
-
-    // Update projectiles
-    this.projectiles.forEach((p) => {
-      if (!p.active) return;
-      p.life -= simDt;
-      p.vy -= 9.8 * simDt;
-      p.x += p.vx * simDt;
-      p.y += p.vy * simDt;
-      p.z += p.vz * simDt;
-      p.mesh.position.set(p.x, p.y, p.z);
-      if (p.y < this.sampleBattleY(p.x, p.z) || p.life <= 0) {
-        p.active = false;
-        p.mesh.visible = false;
-        return;
-      }
-      const targets = p.side === 'ally' ? aliveEnemies : aliveAllies;
-      for (const t of targets) {
-        if (Math.hypot(t.x - p.x, t.z - p.z) < 0.85 && Math.abs(t.y + 1.1 - p.y) < 1.2) {
-          this.applyDamage(t, p.damage, p.ownerName, 'Arrow', p.side);
-          p.active = false;
-          p.mesh.visible = false;
-          break;
-        }
-      }
-    });
-
-    // Update sparks
-    for (let i = this.sparks.length - 1; i >= 0; i--) {
-      const s = this.sparks[i];
-      s.life -= realDt;
-      s.vy -= 9.5 * realDt;
-      s.mesh.position.x += s.vx * realDt;
-      s.mesh.position.y += s.vy * realDt;
-      s.mesh.position.z += s.vz * realDt;
-      (s.mesh.material as THREE.SpriteMaterial).opacity = Math.max(0, s.life / s.maxLife);
-      if (s.life <= 0) {
-        this.modeRoot.remove(s.mesh);
-        s.mesh.material.dispose();
-        this.sparks.splice(i, 1);
-      }
-    }
+    this.separate(aliveAllies, simDt);
+    this.separate(aliveEnemies, simDt);
+    this.battleUnits.forEach((u) => this.poseUnit(u, simDt));
+    this.tickFallen(simDt);
+    this.tickProjectiles(simDt, aliveAllies, aliveEnemies);
 
     // Automatic reinforcement waves when casualties drop active crowd
     if (aliveAllies.length < 8 && this.allyQueue.length > 0) {
@@ -1753,15 +1833,17 @@ export class SolmarEngine {
     }
 
     // Troop Take-Over if player is knocked unconscious
-    if (player && !player.alive && aliveAllies.length > 0) {
-      const nextHost = aliveAllies[0];
-      this.playerUnitId = nextHost.id;
-      this.pushTelemetry(`Taking command over ${nextHost.name} (Troop Take-Over)!`, 'gold');
+    if (player && !player.alive) {
+      const nextHost = aliveAllies.find((u) => u.alive);
+      if (nextHost) {
+        this.playerUnitId = nextHost.id;
+        this.pushTelemetry(`Taking command over ${nextHost.name} (Troop Take-Over)!`, 'gold');
+      }
     }
 
     // Check victory / defeat
-    const remAllies = aliveAllies.length + this.allyQueue.length;
-    const remEnemies = aliveEnemies.length + this.enemyQueue.length;
+    const remAllies = this.battleUnits.filter((u) => u.side === 'ally' && u.alive).length + this.allyQueue.length;
+    const remEnemies = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive).length + this.enemyQueue.length;
     if (remEnemies === 0) {
       this.battleRunning = false;
       this.battleOutcome = 'victory';
@@ -1774,7 +1856,6 @@ export class SolmarEngine {
       this.emitBattleSnapshot();
     }
 
-    // Camera follow (1P / 3P / Overhead Tac-Cam)
     this.updateBattleCamera(realDt, player);
 
     this.snapshotTimer += realDt;
@@ -1784,41 +1865,330 @@ export class SolmarEngine {
     }
   }
 
+  /** After the last blow: bodies finish falling and the winners raise their arms. */
+  private tickAftermath(dt: number): void {
+    const won = this.battleOutcome === 'victory' ? 'ally' : this.battleOutcome === 'defeat' ? 'enemy' : null;
+    this.battleUnits.forEach((u) => {
+      u.vx = 0;
+      u.vz = 0;
+      u.pending = null;
+      this.poseUnit(u, dt, u.side === won);
+    });
+    this.tickFallen(dt);
+    this.tickProjectiles(dt, [], []);
+    this.updateBattleCamera(dt, this.battleUnits.find((u) => u.id === this.playerUnitId));
+  }
+
+  private tickPlayer(player: BattleUnit, dt: number, inp: ReturnType<InputManager['consume']>): void {
+    const fwdX = Math.sin(this.battleCamYaw);
+    const fwdZ = Math.cos(this.battleCamYaw);
+    const rightX = -Math.cos(this.battleCamYaw);
+    const rightZ = Math.sin(this.battleCamYaw);
+    const mounted = !!player.rig?.mounted;
+    const crouch = inp.crouch && !mounted;
+    const moveSpd = player.troopDef.speed * (crouch ? 0.32 : inp.sprint ? 1.25 : 1.0);
+    // Weight: momentum builds and bleeds off instead of snapping
+    const grip = mounted ? 3.6 : 11;
+    player.vx = THREE.MathUtils.damp(player.vx, (fwdX * inp.moveZ + rightX * inp.moveX) * moveSpd, grip, dt);
+    player.vz = THREE.MathUtils.damp(player.vz, (fwdZ * inp.moveZ + rightZ * inp.moveX) * moveSpd, grip, dt);
+    player.x = THREE.MathUtils.clamp(player.x + player.vx * dt, -65, 65);
+    player.z = THREE.MathUtils.clamp(player.z + player.vz * dt, -65, 65);
+    this.confine(player);
+    if (inp.justJump && this.jumpTimer <= 0) this.jumpTimer = 0.72;
+    this.jumpTimer = Math.max(0, this.jumpTimer - dt);
+    player.yaw = this.battleCamYaw;
+    player.motion.crouching = crouch;
+    player.motion.aimPitch = this.battleCamPitch - 0.2;
+    this.playerBlocking = inp.blocking;
+
+    if (inp.justMount) {
+      this.pushTelemetry(player.troopDef.mounted ? 'Spurs ready — charge momentum active.' : 'No mount nearby.', 'neutral');
+    }
+
+    if (inp.justKick && player.attackCooldown <= 0) {
+      player.attackCooldown = 0.65;
+      audio.playShieldBlock();
+      const delay = player.rig?.bash(0.5) ?? 0;
+      player.pending = { t: delay, release: () => this.performPlayerBash(player) };
+    }
+
+    if (inp.justAttackDir && player.attackCooldown <= 0) {
+      this.performPlayerAttack(player, inp.justAttackDir);
+    }
+    this.lastAttackTimer = Math.max(0, this.lastAttackTimer - dt);
+  }
+
+  private tickTroop(u: BattleUnit, foes: BattleUnit[], dt: number): void {
+    if (u.stunTimer > 0) {
+      u.vx = THREE.MathUtils.damp(u.vx, 0, 8, dt);
+      u.vz = THREE.MathUtils.damp(u.vz, 0, 8, dt);
+      return;
+    }
+    let nearest: BattleUnit | null = null;
+    let bestDist = Infinity;
+    for (const f of foes) {
+      if (!f.alive) continue;
+      const d = Math.hypot(f.x - u.x, f.z - u.z);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = f;
+      }
+    }
+    if (!nearest) {
+      u.vx = THREE.MathUtils.damp(u.vx, 0, 5, dt);
+      u.vz = THREE.MathUtils.damp(u.vz, 0, 5, dt);
+      return;
+    }
+
+    const foe = nearest;
+    const dx = foe.x - u.x;
+    const dz = foe.z - u.z;
+    const dist = Math.max(0.01, Math.hypot(dx, dz));
+    const want = Math.atan2(dx, dz);
+    u.yaw += Math.atan2(Math.sin(want - u.yaw), Math.cos(want - u.yaw)) * (1 - Math.exp(-dt * 9));
+
+    const isRanged = u.troopDef.role === 'archer' || u.troopDef.role === 'horse_archer';
+    const engageRange = isRanged && u.ammo > 0 ? 22 : u.troopDef.mounted ? 3.2 : 2.3;
+    const heldAtSea = this.battleSetup?.type === 'naval' && !this.shipsLocked();
+    let tx = 0;
+    let tz = 0;
+
+    if (u.order === 'stop' || u.order === 'fallback') {
+      const mult = u.order === 'fallback' ? -0.7 : 0;
+      tx = (dx / dist) * u.troopDef.speed * mult;
+      tz = (dz / dist) * u.troopDef.speed * mult;
+    } else if (dist > engageRange) {
+      if (!heldAtSea) {
+        tx = (dx / dist) * u.troopDef.speed;
+        tz = (dz / dist) * u.troopDef.speed;
+      }
+    } else if (u.attackCooldown <= 0 && !u.pending) {
+      if (isRanged && u.ammo > 0) {
+        u.ammo -= 1;
+        u.attackCooldown = 2.1 + Math.random() * 0.8;
+        const throwing = u.troopDef.weaponKind === 'javelin';
+        const delay = (throwing ? u.rig?.strike('up', 0.8, true) : u.rig?.shoot(1.25)) ?? 0;
+        u.pending = {
+          t: delay,
+          release: () => {
+            this.spawnProjectile(u.x + Math.sin(u.yaw) * 0.6, u.y + (u.rig?.mounted ? 2.3 : 1.5), u.z + Math.cos(u.yaw) * 0.6, foe.x, foe.y + 1.1, foe.z, u.side, u.troopDef.damage, u.name);
+            audio.playBowTwang();
+          },
+        };
+      } else {
+        u.attackCooldown = 1.05 + Math.random() * 0.45;
+        const dirs: AttackDir[] = ['up', 'left', 'right', 'down'];
+        const delay = u.rig?.strike(dirs[Math.floor(Math.random() * 4)], 0.7) ?? 0;
+        u.pending = {
+          t: delay,
+          release: () => {
+            if (foe.alive && Math.hypot(foe.x - u.x, foe.z - u.z) < engageRange + 1.3) this.resolveMeleeHit(u, foe, u.troopDef.damage, 1.0);
+          },
+        };
+      }
+    }
+    // Lancers level their points for the last stretch of a charge
+    u.motion.couched = u.troopDef.weaponKind === 'lance' && !!u.rig?.mounted && dist < 16 && dist > engageRange && Math.hypot(u.vx, u.vz) > 4;
+    const grip = u.troopDef.mounted ? 3.2 : 7;
+    u.vx = THREE.MathUtils.damp(u.vx, tx, grip, dt);
+    u.vz = THREE.MathUtils.damp(u.vz, tz, grip, dt);
+    u.x += u.vx * dt;
+    u.z += u.vz * dt;
+    this.confine(u);
+  }
+
+  /** Mild separation so crowds never stack into one blob. */
+  private separate(units: BattleUnit[], dt: number): void {
+    const k = Math.min(1, dt * 6);
+    for (let i = 0; i < units.length; i++) {
+      const a = units[i];
+      for (let j = i + 1; j < units.length; j++) {
+        const b = units[j];
+        const gap = (a.rig?.mounted ? 1.05 : 0.5) + (b.rig?.mounted ? 1.05 : 0.5);
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > gap * gap || d2 < 1e-6) continue;
+        const d = Math.sqrt(d2);
+        const push = ((gap - d) / d) * 0.5 * k;
+        if (!a.isPlayer) { a.x -= dx * push; a.z -= dz * push; }
+        if (!b.isPlayer) { b.x += dx * push; b.z += dz * push; }
+      }
+    }
+  }
+
+  /** Arena ring, or the decks the crews stand on. */
+  private confine(u: BattleUnit): void {
+    if (this.battleSetup?.type === 'arena') {
+      const r = Math.hypot(u.x, u.z);
+      if (r > 28) {
+        u.x = (u.x / r) * 28;
+        u.z = (u.z / r) * 28;
+      }
+      return;
+    }
+    if (this.battleSetup?.type !== 'naval' || !this.navalPlayerShip || !this.navalEnemyShip) return;
+    const own = u.side === 'ally' ? this.navalPlayerShip : this.navalEnemyShip;
+    const clampTo = (ship: THREE.Object3D): { x: number; z: number; d: number } => {
+      const c = Math.cos(ship.rotation.y);
+      const s = Math.sin(ship.rotation.y);
+      const rx = u.x - ship.position.x;
+      const rz = u.z - ship.position.z;
+      const lz = THREE.MathUtils.clamp(rx * s + rz * c, -5.2, 5.8);
+      const half = 1.45 * (1 - Math.pow(Math.abs(lz) / 7.2, 2.4));
+      const lx = THREE.MathUtils.clamp(rx * c - rz * s, -half, half);
+      const x = ship.position.x + lx * c + lz * s;
+      const z = ship.position.z - lx * s + lz * c;
+      return { x, z, d: Math.hypot(x - u.x, z - u.z) };
+    };
+    let best = clampTo(own);
+    if (this.shipsLocked()) {
+      const other = clampTo(own === this.navalPlayerShip ? this.navalEnemyShip : this.navalPlayerShip);
+      if (other.d < best.d) best = other;
+    }
+    u.x = best.x;
+    u.z = best.z;
+  }
+
+  private shipsLocked(): boolean {
+    return this.navalBoarded && !!this.navalPlayerShip && !!this.navalEnemyShip && this.navalPlayerShip.position.distanceTo(this.navalEnemyShip.position) < RAM_DISTANCE + 0.4;
+  }
+
+  /** Naval steering, hull ramming, and closing the gap for boarders. The crew rides along. */
+  private tickNaval(dt: number, steer: number): void {
+    const ship = this.navalPlayerShip;
+    const foe = this.navalEnemyShip;
+    if (!ship || !foe) return;
+    const targetSpd = this.navalSailMode === 'full' ? 8.5 : this.navalSailMode === 'half' ? 5.0 : this.navalSailMode === 'oars' ? 3.8 : 0;
+    this.navalShipSpeed = THREE.MathUtils.damp(this.navalShipSpeed, targetSpd, 1.8, dt);
+    const px = ship.position.x;
+    const pz = ship.position.z;
+    const yaw0 = ship.rotation.y;
+    const dist = ship.position.distanceTo(foe.position);
+    if (!this.navalBoarded) {
+      ship.rotation.y -= steer * dt * 0.7;
+      ship.position.x += Math.sin(ship.rotation.y) * this.navalShipSpeed * dt;
+      ship.position.z += Math.cos(ship.rotation.y) * this.navalShipSpeed * dt;
+      if (dist < RAM_DISTANCE && this.navalShipSpeed > 3.5) {
+        this.navalEnemyHp = Math.max(0, this.navalEnemyHp - 65);
+        this.navalShipSpeed = 0;
+        this.navalBoarded = true;
+        this.battleShake = 0.65;
+        audio.playGateThud();
+        const mx = (ship.position.x + foe.position.x) / 2;
+        const mz = (ship.position.z + foe.position.z) / 2;
+        this.particles.sparks(mx, 1.6, mz, 18);
+        this.particles.puff(mx, 0.6, mz, 1.6, 6);
+        this.pushTelemetry('Hull Ram Impact! (-65 enemy ship HP) Boarding underway!', 'gold');
+      }
+    } else {
+      this.navalShipSpeed = 0;
+      if (dist > RAM_DISTANCE) {
+        // A crippled enemy is grappled and hauled in before the crews cross
+        const want = Math.atan2(foe.position.x - px, foe.position.z - pz);
+        ship.rotation.y += Math.atan2(Math.sin(want - ship.rotation.y), Math.cos(want - ship.rotation.y)) * (1 - Math.exp(-dt * 2));
+        ship.position.x += ((foe.position.x - px) / dist) * 4.5 * dt;
+        ship.position.z += ((foe.position.z - pz) / dist) * 4.5 * dt;
+      }
+    }
+    // Canvas set: hauled up to the yard for oars, furling and boarding, so the deck stays in view
+    const set = this.navalBoarded ? 0.14 : this.navalSailMode === 'full' ? 1 : this.navalSailMode === 'half' ? 0.45 : 0.14;
+    [ship, foe].forEach((s, i) => {
+      const sail = s.getObjectByName('sail');
+      const want = i === 0 || this.navalBoarded ? set : 1;
+      if (sail?.userData.lateen) sail.visible = want > 0.2;
+      else if (sail) sail.scale.y = THREE.MathUtils.damp(sail.scale.y, want, 2.5, dt);
+    });
+    const turn = ship.rotation.y - yaw0;
+    const c = Math.cos(turn);
+    const s = Math.sin(turn);
+    this.battleUnits.forEach((u) => {
+      if (u.side !== 'ally' || !u.alive || this.shipsLocked()) return;
+      const rx = u.x - px;
+      const rz = u.z - pz;
+      u.x = ship.position.x + rx * c + rz * s;
+      u.z = ship.position.z - rx * s + rz * c;
+    });
+    ship.rotation.z = Math.sin(this.elapsed * 1.6) * 0.022;
+    foe.rotation.z = Math.cos(this.elapsed * 1.4) * 0.022;
+    // Bow wave
+    if (this.navalShipSpeed > 1.5 && Math.random() < dt * 14) {
+      const f = 6.6;
+      this.particles.puff(ship.position.x + Math.sin(ship.rotation.y) * f, 0.1, ship.position.z + Math.cos(ship.rotation.y) * f, 0.7);
+    }
+  }
+
+  /** Siege battering ram advance toward gate */
+  private tickRam(dt: number): void {
+    if (!this.siegeRamMesh || !this.siegeGateMesh || this.siegeGateHp <= 0) return;
+    if (this.siegeRamZ > -9.2) {
+      this.siegeRamZ -= dt * 1.65;
+      this.siegeRamMesh.position.set(0, this.sampleBattleY(0, this.siegeRamZ), this.siegeRamZ);
+      return;
+    }
+    const swing = Math.sin(this.elapsed * 2.5);
+    if (this.siegeRamLog) this.siegeRamLog.position.z = -swing * 0.95;
+    if (swing > 0.96 && dt > 0) {
+      this.siegeGateHp = Math.max(0, this.siegeGateHp - 42);
+      this.battleShake = 0.35;
+      audio.playGateThud();
+      this.particles.sparks(0, 2.2, -13.0, 10);
+      this.particles.puff(0, 0.4, -13, 1.2, 2);
+      if (this.siegeGateHp <= 0) {
+        this.siegeGateMesh.visible = false;
+        this.particles.puff(0, 1.4, -13.4, 2, 14);
+        this.pushTelemetry('Castle Gate breached! All squads charge!', 'gold');
+      }
+    }
+  }
+
   private performPlayerAttack(player: BattleUnit, dir: AttackDir): void {
-    player.attackTimer = 0.28;
     player.attackCooldown = 0.42;
-    audio.playSwordSwing();
+    this.lastAttackDir = dir;
+    this.lastAttackTimer = 0.5;
     const speedBonus = 1 + Math.min(0.65, Math.hypot(player.vx, player.vz) * 0.08);
     const dirMult = dir === 'up' ? 1.15 : dir === 'down' ? 1.05 : 1.0;
 
     // Ranged attack when slot 2
     if (this.activeWeaponSlot === 2 && player.ammo > 0) {
       player.ammo -= 1;
-      const fx = Math.sin(this.battleCamYaw);
-      const fz = Math.cos(this.battleCamYaw);
-      this.spawnProjectile(player.x, player.y + 1.55, player.z, player.x + fx * 30, player.y + 1.4, player.z + fz * 30, 'ally', 48, 'You');
-      audio.playBowTwang();
+      const delay = player.rig?.shoot(0.6) ?? 0;
+      player.pending = {
+        t: delay,
+        release: () => {
+          const fx = Math.sin(this.battleCamYaw);
+          const fz = Math.cos(this.battleCamYaw);
+          this.spawnProjectile(player.x, player.y + 1.55, player.z, player.x + fx * 30, player.y + 1.4, player.z + fz * 30, 'ally', 48, 'You');
+          audio.playBowTwang();
+        },
+      };
       this.xpEarned += 14;
       return;
     }
 
-    // Melee hit check against nearest enemies in front arc
-    const reach = player.troopDef.mounted ? 3.8 : 3.2;
-    let hitAny = false;
-    this.battleUnits.forEach((t) => {
-      if (t.side === 'ally' || !t.alive) return;
-      const d = Math.hypot(t.x - player.x, t.z - player.z);
-      if (d <= reach) {
-        const dmg = Math.round(player.troopDef.damage * speedBonus * dirMult);
-        this.resolveMeleeHit(player, t, dmg, speedBonus);
-        hitAny = true;
-      }
-    });
-    if (hitAny) {
-      this.hitstopTimer = 0.045;
-      this.battleShake = 0.26;
-      this.xpEarned += 18;
-    }
+    audio.playSwordSwing();
+    const delay = player.rig?.strike(dir, 0.62) ?? 0;
+    player.pending = {
+      t: delay,
+      release: () => {
+        const reach = player.troopDef.mounted ? 3.8 : 3.2;
+        let hitAny = false;
+        this.battleUnits.forEach((t) => {
+          if (t.side === 'ally' || !t.alive) return;
+          const d = Math.hypot(t.x - player.x, t.z - player.z);
+          if (d <= reach) {
+            const dmg = Math.round(player.troopDef.damage * speedBonus * dirMult);
+            this.resolveMeleeHit(player, t, dmg, speedBonus);
+            hitAny = true;
+          }
+        });
+        if (hitAny) {
+          this.hitstopTimer = 0.045;
+          this.battleShake = 0.26;
+          this.xpEarned += 18;
+        }
+      },
+    };
   }
 
   private performPlayerBash(player: BattleUnit): void {
@@ -1827,11 +2197,13 @@ export class SolmarEngine {
       const d = Math.hypot(t.x - player.x, t.z - player.z);
       if (d < 2.8) {
         t.stunTimer = 1.1;
-        const nx = (t.x - player.x) / Math.max(0.1, d);
-        const nz = (t.z - player.z) / Math.max(0.1, d);
-        t.x += nx * 1.4;
-        t.z += nz * 1.4;
-        this.spawnSparks(t.x, t.y + 1.2, t.z, 8);
+        t.pending = null;
+        // Same 1.4 m shove as before, spread over a few frames
+        t.pushX += ((t.x - player.x) / Math.max(0.1, d)) * 1.4;
+        t.pushZ += ((t.z - player.z) / Math.max(0.1, d)) * 1.4;
+        t.rig?.jolt(1);
+        this.particles.shieldFlash(t.x, t.y + 1.2, t.z);
+        this.particles.puff(t.x, t.y, t.z, 0.6, 2);
         this.pushTelemetry(`Shield Bash stunned ${t.name}!`, 'positive');
       }
     });
@@ -1841,35 +2213,62 @@ export class SolmarEngine {
     const blocked = defender.shieldHp > 0 && Math.random() < (defender.isPlayer && this.settings.autoBlockAssist ? 0.52 : 0.28);
     if (blocked) {
       defender.shieldHp = Math.max(0, defender.shieldHp - rawDmg * 0.65);
+      defender.guardTimer = 0.55;
+      defender.rig?.jolt(0.45);
       audio.playShieldBlock();
-      this.spawnSparks(defender.x, defender.y + 1.25, defender.z, 9);
+      this.particles.shieldFlash(
+        defender.x + (attacker.x - defender.x) * 0.3,
+        defender.y + (defender.rig?.mounted ? 2 : 1.3),
+        defender.z + (attacker.z - defender.z) * 0.3
+      );
       if (attacker.isPlayer || defender.isPlayer) {
         this.pushTelemetry(`Shield deflect! (${Math.round(rawDmg * 0.65)} absorbed) · Speed ${(speedMult * 4.5).toFixed(1)} m/s`, 'neutral');
       }
       return;
     }
-    this.applyDamage(defender, rawDmg, attacker.name, attacker.troopDef.weaponName, attacker.side);
+    this.applyDamage(defender, rawDmg, attacker.name, attacker.troopDef.weaponName, attacker.side, attacker.x, attacker.z);
   }
 
-  private applyDamage(target: BattleUnit, rawDmg: number, attackerName: string, weaponName: string, side: 'ally' | 'enemy'): void {
+  private applyDamage(target: BattleUnit, rawDmg: number, attackerName: string, weaponName: string, side: 'ally' | 'enemy', fromX: number, fromZ: number): void {
     const absorbed = Math.min(rawDmg * 0.48, target.troopDef.armor * 0.35);
     const finalDmg = Math.max(5, Math.round(rawDmg - absorbed));
     target.hp = Math.max(0, target.hp - finalDmg);
-    target.hitFlash = 0.2;
     target.stunTimer = Math.max(target.stunTimer, 0.16);
     audio.playMetalClang(0.8);
-    this.spawnSparks(target.x, target.y + 1.25, target.z, 7);
+
+    const dx = target.x - fromX;
+    const dz = target.z - fromZ;
+    const d = Math.max(0.1, Math.hypot(dx, dz));
+    const front = -(dx * Math.sin(target.yaw) + dz * Math.cos(target.yaw)) / d;
+    const side01 = (dx * Math.cos(target.yaw) - dz * Math.sin(target.yaw)) / d;
+    const chestY = target.y + (target.rig?.mounted ? 2 : 1.25);
+    this.particles.sparks(target.x - (dx / d) * 0.25, chestY, target.z - (dz / d) * 0.25, 7);
+    target.rig?.jolt(0.5 + Math.min(0.5, finalDmg / 60), side01);
+    if (!target.rig?.mounted) {
+      target.pushX += (dx / d) * 0.22;
+      target.pushZ += (dz / d) * 0.22;
+    }
 
     if (side === 'ally' && attackerName === 'You') {
       this.pushTelemetry(`Hit ${target.name} for ${finalDmg} (${Math.round(absorbed)} absorbed by armor) +12 XP`, 'positive');
+      this.damagePopups.push({ id: this.nextEventId++, amount: finalDmg, label: target.hp <= 0 ? 'Knocked down' : 'Hit', isMount: !!target.rig?.mounted, until: this.elapsed + 1.1 });
     } else if (target.isPlayer) {
       this.pushTelemetry(`Glancing blow: -${finalDmg} HP (${Math.round(absorbed)} armor absorb)`, 'negative');
     }
 
     if (target.hp <= 0 && target.alive) {
       target.alive = false;
-      target.rig.root.rotation.x = Math.PI / 2;
-      target.rig.root.position.y = target.y + 0.18;
+      target.pending = null;
+      if (target.rig) {
+        target.rig.root.position.set(target.x, target.y, target.z);
+        const { settle, horse } = target.rig.fall(front > 0);
+        target.fallTimer = settle + 0.15;
+        if (this.battleSetup?.type !== 'naval') this.particles.puff(target.x, target.y, target.z, 0.8, 3);
+        if (horse) {
+          this.modeRoot.add(horse.root);
+          this.strays.push({ horse, yaw: horse.root.rotation.y, speed: Math.max(4, Math.hypot(target.vx, target.vz)), t: 0 });
+        }
+      }
       const isBlunt = weaponName.toLowerCase().includes('mace') || weaponName.toLowerCase().includes('club');
       const outcome: BattleKillFeedItem['outcome'] = isBlunt ? 'Unconscious' : Math.random() < 0.45 ? 'Knocked Out' : 'Defeated';
       if (side === 'ally') {
@@ -1888,30 +2287,119 @@ export class SolmarEngine {
     }
   }
 
-  private animateRig(u: BattleUnit, dt: number, blocking: boolean, moveSpeed: number): void {
-    u.rig.root.position.set(u.x, u.y, u.z);
-    u.rig.root.rotation.y = u.yaw;
+  // ==================== POSING ====================
+  private slopeAt(x: number, z: number, yaw: number): number {
+    const fx = Math.sin(yaw) * 0.7;
+    const fz = Math.cos(yaw) * 0.7;
+    return Math.atan2(this.sampleBattleY(x + fx, z + fz) - this.sampleBattleY(x - fx, z - fz), 1.4);
+  }
 
-    const gait = moveSpeed > 0.3 ? Math.sin(this.elapsed * (u.troopDef.mounted ? 11 : 8) + u.id) * 0.45 : 0;
-    u.rig.leftLeg.rotation.x = gait;
-    u.rig.rightLeg.rotation.x = -gait;
-    if (u.rig.horseLegs) {
-      u.rig.horseLegs[0].rotation.x = gait;
-      u.rig.horseLegs[1].rotation.x = -gait;
-      u.rig.horseLegs[2].rotation.x = -gait;
-      u.rig.horseLegs[3].rotation.x = gait;
+  /** Hands the simulated state to the rig: foot speed, facing, guard, slope and level of detail. */
+  private poseUnit(u: BattleUnit, dt: number, cheering = false): void {
+    const rig = u.rig;
+    if (!rig) return;
+    if (u.pushX !== 0 || u.pushZ !== 0) {
+      const k = 1 - Math.exp(-dt * 12);
+      u.x += u.pushX * k;
+      u.z += u.pushZ * k;
+      u.pushX *= 1 - k;
+      u.pushZ *= 1 - k;
+      if (Math.abs(u.pushX) + Math.abs(u.pushZ) < 0.01) { u.pushX = 0; u.pushZ = 0; }
+      this.confine(u);
     }
+    const ground = this.sampleBattleY(u.x, u.z);
+    const hop = u.isPlayer && this.jumpTimer > 0 ? this.jumpTimer / 0.72 : 0;
+    u.y = ground;
+    const m = u.motion;
+    m.distance = Math.hypot(this.camera.position.x - u.x, this.camera.position.y - u.y, this.camera.position.z - u.z);
+    if (u.alive) {
+      rig.root.position.set(u.x, ground + 4 * hop * (1 - hop) * (rig.mounted ? 0.85 : 0.6), u.z);
+      rig.root.rotation.y = u.yaw;
+      const fwd = u.vx * Math.sin(u.yaw) + u.vz * Math.cos(u.yaw);
+      const left = u.vx * Math.cos(u.yaw) - u.vz * Math.sin(u.yaw);
+      m.speed = Math.hypot(u.vx, u.vz) / rig.root.scale.x;
+      m.angle = Math.atan2(left, fwd);
+      if (dt > 0) m.yawRate = THREE.MathUtils.damp(m.yawRate, Math.atan2(Math.sin(u.yaw - u.lastYaw), Math.cos(u.yaw - u.lastYaw)) / dt, 12, dt);
+      u.lastYaw = u.yaw;
+      m.blocking = (u.isPlayer && this.playerBlocking && this.battleRunning) || u.guardTimer > 0;
+      m.stunned = u.stunTimer > 0.3;
+      m.airborne = hop > 0;
+      m.cheering = cheering;
+      m.slope = m.distance < 45 ? this.slopeAt(u.x, u.z, u.yaw) : 0;
+    }
+    rig.update(dt, m);
 
-    // Swing animation vs resting / block
-    if (u.attackTimer > 0) {
-      u.rig.rightArm.rotation.x = THREE.MathUtils.damp(u.rig.rightArm.rotation.x, -1.65, 16, dt);
-      u.rig.rightArm.rotation.z = THREE.MathUtils.damp(u.rig.rightArm.rotation.z, 0.35, 14, dt);
-    } else {
-      u.rig.rightArm.rotation.x = THREE.MathUtils.damp(u.rig.rightArm.rotation.x, -0.35, 8, dt);
-      u.rig.rightArm.rotation.z = THREE.MathUtils.damp(u.rig.rightArm.rotation.z, 0, 8, dt);
+    // Hoof and boot dust, timed to the footfalls
+    if (u.alive && this.battleSetup?.type !== 'naval' && m.distance < 55) {
+      const phase = rig.gaitPhase;
+      const beat = Math.floor(phase * 2);
+      if (beat !== u.gaitPhase && m.speed > (rig.mounted ? 3 : 4.6)) {
+        const back = rig.mounted ? 0.7 : 0.15;
+        this.particles.puff(u.x - Math.sin(u.yaw) * back, ground, u.z - Math.cos(u.yaw) * back, rig.mounted ? Math.min(1, m.speed / 9) : 0.28);
+      }
+      u.gaitPhase = beat;
     }
-    u.rig.leftArm.rotation.x = blocking ? -0.95 : -0.25;
-    u.rig.cape.rotation.x = 0.14 + Math.min(0.45, moveSpeed * 0.06) + Math.sin(this.elapsed * 3.5 + u.id) * 0.05;
+  }
+
+  /** Settled bodies become static meshes; loose horses run off, slow down and are frozen too. */
+  private tickFallen(dt: number): void {
+    this.battleUnits.forEach((u) => {
+      if (u.alive || !u.rig) return;
+      u.fallTimer -= dt;
+      if (u.fallTimer > 0) return;
+      this.keepFallen(u.rig.bake());
+      u.rig.dispose();
+      u.rig = null;
+    });
+    this.battleUnits = this.battleUnits.filter((u) => u.alive || u.rig || u.id === this.playerUnitId);
+    for (let i = this.strays.length - 1; i >= 0; i--) {
+      const s = this.strays[i];
+      s.t += dt;
+      const p = s.horse.root.position;
+      s.speed = s.t < 2.2 ? THREE.MathUtils.damp(s.speed, 7.5, 1.5, dt) : THREE.MathUtils.damp(s.speed, 0, 0.9, dt);
+      if (s.speed < 0.3) s.speed = 0;
+      // Curve away from the press of bodies
+      s.yaw += (p.x > 0 ? 0.35 : -0.35) * Math.min(1, s.speed / 4) * dt;
+      p.x += Math.sin(s.yaw) * s.speed * dt;
+      p.z += Math.cos(s.yaw) * s.speed * dt;
+      p.y = this.sampleBattleY(p.x, p.z);
+      s.horse.root.rotation.y = s.yaw;
+      s.horse.update(dt, s.speed, this.slopeAt(p.x, p.z, s.yaw));
+      if (s.speed === 0 && s.t > 8) {
+        this.keepFallen(s.horse.bake());
+        s.horse.dispose();
+        this.strays.splice(i, 1);
+      }
+    }
+  }
+
+  private keepFallen(mesh: THREE.Object3D): void {
+    this.modeRoot.add(mesh);
+    this.lighting.adopt(mesh);
+    this.fallenMeshes.push(mesh);
+    while (this.fallenMeshes.length > this.spec.maxFallen) {
+      const old = this.fallenMeshes.shift()!;
+      this.disposeTree(old);
+      old.removeFromParent();
+    }
+  }
+
+  /** How far the chase camera steps aside so no ship's mast stands between it and the player. */
+  private mastSidestep(player: BattleUnit, yaw: number, dist: number): number {
+    if (this.battleSetup?.type !== 'naval') return 0;
+    const sin = Math.sin(yaw);
+    const cos = Math.cos(yaw);
+    let side = 0;
+    [this.navalPlayerShip, this.navalEnemyShip].forEach((ship) => {
+      if (!ship) return;
+      const dx = ship.position.x + Math.sin(ship.rotation.y) * MAST_Z - player.x;
+      const dz = ship.position.z + Math.cos(ship.rotation.y) * MAST_Z - player.z;
+      const behind = -(dx * sin + dz * cos);
+      const across = -(dx * cos - dz * sin);
+      if (behind < -0.4 || behind > dist + 1.5 || Math.abs(across) > 1.5) return;
+      side = across > 0 ? -1.9 : 1.9;
+    });
+    return side;
   }
 
   private updateBattleCamera(dt: number, player?: BattleUnit): void {
@@ -1920,24 +2408,32 @@ export class SolmarEngine {
     const sy = (Math.random() - 0.5) * this.battleShake;
 
     if (!player) return;
-    if (this.battleCamMode === '1p') {
-      const eyeH = player.troopDef.mounted ? 2.55 : 1.72;
-      this.camera.position.set(player.x + sx, player.y + eyeH + sy, player.z);
+    const firstPerson = this.battleCamMode === '1p' && player.alive;
+    this.battleUnits.forEach((u) => { if (u.rig && u.alive) u.rig.setFirstPerson(firstPerson && u === player); });
+    const yaw = player.isPlayer ? this.battleCamYaw : player.yaw;
+    if (firstPerson) {
+      const eyeH = player.rig?.mounted ? 2.55 : 1.72;
+      if (player.rig) player.rig.headPosition(_v1);
+      else _v1.set(player.x, player.y + eyeH, player.z);
+      this.camera.position.set(_v1.x + Math.sin(yaw) * 0.12 + sx, _v1.y + 0.12 + sy, _v1.z + Math.cos(yaw) * 0.12);
       this.camera.lookAt(
-        player.x + Math.sin(this.battleCamYaw) * 14,
-        player.y + eyeH - Math.sin(this.battleCamPitch) * 6,
-        player.z + Math.cos(this.battleCamYaw) * 14
+        _v1.x + Math.sin(yaw) * 14,
+        _v1.y - Math.sin(this.battleCamPitch - 0.12) * 14,
+        _v1.z + Math.cos(yaw) * 14
       );
     } else if (this.battleCamMode === 'overhead') {
       this.camera.position.set(player.x, player.y + 38, player.z + 24);
       this.camera.lookAt(player.x, player.y, player.z - 4);
     } else {
-      const dist = player.troopDef.mounted ? 7.6 : 5.8;
-      const height = player.troopDef.mounted ? 3.8 : 2.9;
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, player.x - Math.sin(this.battleCamYaw) * dist + sx, 8, dt);
+      const mounted = !!player.troopDef.mounted;
+      const dist = mounted ? 7.6 : 5.8;
+      const height = mounted ? 3.8 : 2.9;
+      const side = this.mastSidestep(player, yaw, dist);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, player.x - Math.sin(yaw) * dist - Math.cos(yaw) * side + sx, 8, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, player.y + height + this.battleCamPitch * 4 + sy, 8, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, player.z - Math.cos(this.battleCamYaw) * dist, 8, dt);
-      this.camera.lookAt(player.x + Math.sin(this.battleCamYaw) * 3, player.y + 1.4, player.z + Math.cos(this.battleCamYaw) * 3);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, player.z - Math.cos(yaw) * dist + Math.sin(yaw) * side, 8, dt);
+      if (this.battleSetup?.type !== 'naval') this.camera.position.y = Math.max(this.camera.position.y, this.sampleBattleY(this.camera.position.x, this.camera.position.z) + 0.6);
+      this.camera.lookAt(player.x + Math.sin(yaw) * 3, player.y + 1.4, player.z + Math.cos(yaw) * 3);
     }
   }
 
@@ -1949,6 +2445,8 @@ export class SolmarEngine {
   private emitBattleSnapshot(): void {
     if (!this.onBattleSnapshot || !this.battleSetup) return;
     const player = this.battleUnits.find((u) => u.id === this.playerUnitId);
+    this.damagePopups = this.damagePopups.filter((d) => d.until > this.elapsed);
+    const aim = player ? this.enemyInSight(player) : null;
     const allyAlive = this.battleUnits.filter((u) => u.side === 'ally' && u.alive).length;
     const enemyAlive = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive).length;
     this.onBattleSnapshot({
@@ -1996,8 +2494,27 @@ export class SolmarEngine {
       xpEarned: this.xpEarned,
       activeUnitCount: allyAlive + enemyAlive,
       fps: Math.round(this.liveFps),
-      drawCalls: this.renderer.info.render.calls,
+      drawCalls: this.drawCalls,
+      attackDir: this.lastAttackTimer > 0 ? this.lastAttackDir ?? undefined : undefined,
+      isBlocking: !!player?.isPlayer && this.playerBlocking,
+      targetName: aim?.name,
+      targetDistance: aim?.distance,
+      damagePopups: this.damagePopups.map(({ until: _until, ...d }) => d),
     });
+  }
+
+  /** Closest living enemy inside a narrow cone ahead of the camera. */
+  private enemyInSight(player: BattleUnit): { name: string; distance: number } | null {
+    let best: { name: string; distance: number } | null = null;
+    this.battleUnits.forEach((u) => {
+      if (u.side === 'ally' || !u.alive) return;
+      const dx = u.x - player.x;
+      const dz = u.z - player.z;
+      const d = Math.hypot(dx, dz);
+      const facing = (dx * Math.sin(this.battleCamYaw) + dz * Math.cos(this.battleCamYaw)) / Math.max(0.1, d);
+      if (d < 40 && facing > 0.94 && (!best || d < best.distance)) best = { name: u.name, distance: d };
+    });
+    return best;
   }
 
   public dispose(): void {
@@ -2015,6 +2532,15 @@ export class SolmarEngine {
     dom.removeEventListener('webglcontextlost', this.onContextLostB);
     dom.removeEventListener('webglcontextrestored', this.onContextRestoredB);
     this.clearModeScene();
+    this.rigs.dispose();
+    this.particles.dispose();
+    this.post?.dispose();
+    this.lighting.dispose();
+    this.foliage.dispose();
+    this.kit.dispose();
+    this.terrainArrays.albedo.dispose();
+    this.terrainArrays.detail.dispose();
+    this.surfaces.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {

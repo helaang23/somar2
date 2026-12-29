@@ -30,6 +30,15 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showSquadBanners: true,
   showTelemetry: true,
   warSailsNaval: true,
+  csmShadows: true,
+  grassDensity: 1,
+  windStrength: 1,
+  dustMotes: true,
+  forceProcedural: false,
+  planarReflections: true,
+  bloom: true,
+  volumetricLight: true,
+  colorGrading: true,
   hudElements: DEFAULT_HUD_ELEMENTS,
 };
 

@@ -576,6 +576,19 @@ export interface GameSettings {
   showSquadBanners: boolean;
   showTelemetry: boolean;
   warSailsNaval: boolean;
+  /** Cascaded sun shadows; off falls back to one small camera-following map. */
+  csmShadows: boolean;
+  /** 0..1.5 multiplier on the preset's blade budget. */
+  grassDensity: number;
+  /** 0..2 multiplier for grass, foliage, cloth and motes. */
+  windStrength: number;
+  dustMotes: boolean;
+  /** Ignore public/models/*.glb and always use the built-in articulated rigs. */
+  forceProcedural: boolean;
+  planarReflections: boolean;
+  bloom: boolean;
+  volumetricLight: boolean;
+  colorGrading: boolean;
   hudElements: Record<string, MobileHudElementConfig>;
 }
 

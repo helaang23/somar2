@@ -2,13 +2,40 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+const OPTIONAL_MODELS = ['soldier_base.glb', 'horse_base.glb', 'weapon_sword.glb', 'shield_round.glb', 'tree_pine.glb'];
+
+// Tells the game which optional GLB files really exist in public/models, so a missing file is
+// never requested (no 404s) and the procedural model is used instead.
+function solmarModels(): Plugin {
+  const id = 'virtual:solmar-models';
+  const dir = path.resolve(__dirname, 'public/models');
+  return {
+    name: 'solmar-models',
+    resolveId: (source) => (source === id ? `\0${id}` : null),
+    load(source) {
+      if (source !== `\0${id}`) return null;
+      const present = OPTIONAL_MODELS.filter((f) => fs.existsSync(path.join(dir, f)));
+      return `export default ${JSON.stringify(present)};`;
+    },
+    configureServer(server) {
+      const refresh = (file: string): void => {
+        if (!OPTIONAL_MODELS.includes(path.basename(file))) return;
+        const mod = server.moduleGraph.getModuleById(`\0${id}`);
+        if (mod) server.moduleGraph.invalidateModule(mod);
+      };
+      server.watcher.on('add', refresh).on('unlink', refresh);
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      solmarModels(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

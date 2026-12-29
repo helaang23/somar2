@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Phones held sideways: too short for a single column */
+@custom-variant short (@media (max-height: 500px));
+
 @layer base {
   :root {
     --obsidian: #161412;

@@ -14,6 +14,14 @@ interface Props {
 }
 
 const QUALITIES: QualityPreset[] = ['auto', 'low', 'medium', 'high', 'ultra'];
+const EFFECTS: ['csmShadows' | 'planarReflections' | 'bloom' | 'volumetricLight' | 'colorGrading' | 'dustMotes', string][] = [
+  ['csmShadows', 'Cascaded Shadows'],
+  ['planarReflections', 'Water Reflections'],
+  ['bloom', 'Bloom'],
+  ['volumetricLight', 'Volumetric Light'],
+  ['colorGrading', 'Color Grading'],
+  ['dustMotes', 'Dust Motes'],
+];
 const MOODS: TimeMood[] = ['daylight', 'golden', 'sunset', 'night', 'dawn'];
 
 export const SettingsModal: React.FC<Props> = ({
@@ -66,6 +74,24 @@ export const SettingsModal: React.FC<Props> = ({
                   {m}
                 </button>
               ))}
+            </div>
+            <div className="flex flex-wrap gap-3 pt-1">
+              {EFFECTS.map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={settings[key]} onChange={(e) => onUpdate({ [key]: e.target.checked })} />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                <div className="text-[#B8AA92] mb-1">Grass Density</div>
+                <input type="range" min="0" max="1.5" step="0.1" value={settings.grassDensity} onChange={(e) => onUpdate({ grassDensity: Number(e.target.value) })} className="solmar-range w-full" />
+              </label>
+              <label>
+                <div className="text-[#B8AA92] mb-1">Wind Strength</div>
+                <input type="range" min="0" max="2" step="0.1" value={settings.windStrength} onChange={(e) => onUpdate({ windStrength: Number(e.target.value) })} className="solmar-range w-full" />
+              </label>
             </div>
             <div className="flex flex-wrap gap-3 pt-1">
               <label className="flex items-center gap-2 cursor-pointer">

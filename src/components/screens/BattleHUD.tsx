@@ -15,6 +15,8 @@ interface Props {
   onFinishBattle: () => void;
   onSailMode?: (m: 'furl' | 'half' | 'full' | 'oars') => void;
   onFireVolley?: () => void;
+  /** On-screen touch controls own the lower corners, so the status panel moves to the top left. */
+  touch?: boolean;
 }
 
 const SQUADS: { id: SquadGroup; label: string }[] = [
@@ -50,6 +52,7 @@ export const BattleHUD: React.FC<Props> = ({
   onFinishBattle,
   onSailMode,
   onFireVolley,
+  touch = false,
 }) => {
   const [cmdOpen, setCmdOpen] = useState(false);
 
@@ -216,7 +219,7 @@ export const BattleHUD: React.FC<Props> = ({
       <div className="relative z-10 flex items-end justify-between gap-2 w-full">
         {/* Bottom-Left Telemetry */}
         <div className="flex flex-col gap-1 max-w-xs">
-          {showTelemetry && snap.telemetry.map((t) => (
+          {showTelemetry && !touch && snap.telemetry.map((t) => (
             <div
               key={t.id}
               className={`px-2 py-0.5 rounded text-[10px] bg-[#16120E]/75 border border-[#5B4728]/50 ${
@@ -230,12 +233,16 @@ export const BattleHUD: React.FC<Props> = ({
           ))}
 
           <div className="flex flex-wrap gap-1.5 pointer-events-auto pt-1">
-            <button onClick={() => { setCmdOpen((c) => !c); onToggleSlowMo(); }} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
-              <Flag className="w-3.5 h-3.5 text-[#E0B866]" /> Orders
-            </button>
-            <button onClick={onCycleCamera} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
-              <Crosshair className="w-3.5 h-3.5" /> {snap.cameraMode.toUpperCase()}
-            </button>
+            {!touch && (
+              <>
+                <button onClick={() => { setCmdOpen((c) => !c); onToggleSlowMo(); }} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
+                  <Flag className="w-3.5 h-3.5 text-[#E0B866]" /> Orders
+                </button>
+                <button onClick={onCycleCamera} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
+                  <Crosshair className="w-3.5 h-3.5" /> {snap.cameraMode.toUpperCase()}
+                </button>
+              </>
+            )}
             <button onClick={onRetreat} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] cursor-pointer">
               Retreat
             </button>
@@ -261,7 +268,7 @@ export const BattleHUD: React.FC<Props> = ({
         </div>
 
         {/* Bottom-Center Damage Delivered Stack + Target Name (Refs #2 & #7) */}
-        <div className="hidden sm:flex flex-col items-center gap-0.5 pb-1 pointer-events-none">
+        <div className={`hidden sm:flex flex-col items-center gap-0.5 pointer-events-none ${touch ? 'fixed bottom-[68px] left-1/2 -translate-x-1/2' : 'pb-1'}`}>
           {(snap.damagePopups || []).slice(-3).map((dp) => (
             <div
               key={dp.id}
@@ -283,7 +290,7 @@ export const BattleHUD: React.FC<Props> = ({
         </div>
 
         {/* Bottom-Right Ornate Circular Portrait + Curved HP/Mount/Shield Bars + Ammo */}
-        <div className="bronze-frame rounded p-2 flex items-center gap-2.5 text-[11px] tabular-nums bg-[#17120D]/88">
+        <div className={`bronze-frame rounded p-2 flex items-center gap-2.5 text-[11px] tabular-nums bg-[#17120D]/88 ${touch ? 'fixed top-9 left-3' : ''}`}>
           <div className="space-y-1 w-36">
             <div>
               <div className="flex justify-between text-[10px] text-[#F0E4CE]">

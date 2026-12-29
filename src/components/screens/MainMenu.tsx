@@ -21,11 +21,11 @@ export const MainMenu: React.FC<Props> = ({
   onOpenSettings,
 }) => {
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-12 pointer-events-none">
+    <div className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-12 short:p-4 pointer-events-none">
       {/* Calm scrim on left for readable serif title over live 3D citadel */}
       <div className="fixed inset-0 bg-gradient-to-r from-[#140F0B]/88 via-[#18120D]/45 to-transparent pointer-events-none" />
 
-      <div className="relative z-10 max-w-md flex flex-col items-start gap-5 pt-4 md:pt-10 pointer-events-auto">
+      <div className="relative z-10 max-w-md flex flex-col items-start gap-5 pt-4 md:pt-10 pointer-events-auto short:max-w-2xl short:grid short:grid-cols-[1fr_260px] short:gap-x-8 short:gap-y-3 short:pt-8 short:content-start">
         <div className="flex items-center gap-3">
           <SunsplitEmblem size={68} />
           <div>
@@ -44,7 +44,7 @@ export const MainMenu: React.FC<Props> = ({
           {LORE_SUMMARY.body}
         </p>
 
-        <div className="w-full max-w-xs flex flex-col gap-2.5 pt-2">
+        <div className="w-full max-w-xs flex flex-col gap-2.5 pt-2 short:col-start-2 short:row-start-1 short:row-span-4 short:pt-0">
           <button
             onClick={onNewCampaign}
             className="btn-solmar-primary w-full py-3.5 px-6 rounded text-sm font-semibold flex items-center justify-center gap-2.5 cursor-pointer"

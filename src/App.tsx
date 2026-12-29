@@ -75,7 +75,7 @@ export default function App() {
   const [arenaMode, setArenaMode] = useState<'town' | 'quick'>('quick');
   const [isTouchDevice, setIsTouchDevice] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [perfStats, setPerfStats] = useState({ fps: 60, drawCalls: 0, activeUnits: 0 });
+  const [perfStats, setPerfStats] = useState({ fps: 60, drawCalls: 0, activeUnits: 0, models: '', grassBlades: 0, cascades: 0 });
   const [saveExists, setSaveExists] = useState(() => hasAnySave());
 
   const campaignRef = useRef<CampaignState | null>(null);
@@ -561,6 +561,7 @@ export default function App() {
             onFinishBattle={handleFinishBattle}
             onSailMode={(m) => engineRef.current?.setSailMode(m)}
             onFireVolley={() => engineRef.current?.fireNavalVolley()}
+            touch={showMobileControls}
           />
           {showMobileControls && engineRef.current && (
             <TouchControls
@@ -920,6 +921,9 @@ export default function App() {
         fps={perfStats.fps}
         drawCalls={perfStats.drawCalls}
         activeUnits={perfStats.activeUnits}
+        models={perfStats.models}
+        grassBlades={perfStats.grassBlades}
+        cascades={perfStats.cascades}
         settings={settings}
         onUpdateSettings={updateSettings}
         onGrantResources={() => {
