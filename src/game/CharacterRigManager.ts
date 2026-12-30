@@ -4,7 +4,9 @@ import modelFiles from 'virtual:solmar-models';
 import { CULTURES } from '../data/cultures';
 import type { AttackDir, CultureId, FaceDNA, TroopDef, WeaponKind } from '../data/types';
 import { FALL } from './Fallen';
-import { EXPRESSIONS, buildFaceGeometry, faceKey, type Expression } from '../three/characterMeshBuilder';
+import { EXPRESSIONS, buildFaceGeometry, buildHairGeometry, faceKey, type Expression } from '../three/characterMeshBuilder';
+import { hairKey, hasHair } from '../three/hairBuilder';
+import { createHairMaterial } from '../three/hairMaterial';
 import { SKIN_PALETTE, bodyScale } from '../three/faceDna';
 import {
   ACTION_TIMING, ATTACK_CLIP, HORSE_LOCO, HUMAN_LOCO, clipOf, drawsOver,
@@ -88,6 +90,9 @@ interface Layer {
   speed: number;
 }
 
+/** Slot of the hair among a body's near meshes, after body and face. */
+const HAIR = 2;
+
 /**
  * Skeleton + meshes + mixer for one body, procedural or GLB. Locomotion clips are split into a
  * lower and an upper half so strikes, blocks and bow draws can replace the torso while the legs run.
@@ -158,7 +163,8 @@ class AnimatedBody {
   }
 
   public shadows(on: boolean): void {
-    this.near.forEach((m) => { m.castShadow = on; });
+    // The scalp under it already throws the shadow of the hair
+    this.near.forEach((m, i) => { m.castShadow = on && (i !== HAIR || !!this.glb); });
     this.far.forEach((m) => { m.castShadow = on; });
   }
 
@@ -486,7 +492,7 @@ export class CharacterRig {
     const grip: Grip = o.unarmed ? { hold: 'none', shield: false, over: drawsOver(held) } : { hold: held, shield };
     const tint = this.tint();
     this.body = this.manager.buildBody(this.spec(kind, shield), grip, tint, !!o.detailedPortrait);
-    this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, wearsOver(o.helmetStyle ?? 'none'), tint, !!o.detailedPortrait) : null;
+    this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, wearsOver(o.helmetStyle ?? 'none'), tint, !!o.detailedPortrait, !!o.look && o.look.cape !== 'none') : null;
     if (!this.castsShadow) { this.body.shadows(false); }
     if (o.mounted) {
       this.horse = this.manager.buildHorse({ coat: o.skinToneIdx ?? 0, barded: (o.armorTier ?? 3) >= 4, breed: o.breed, tack: o.tack, lod: 0 }, grip, tint, !!o.detailedPortrait);
@@ -786,6 +792,9 @@ export class CharacterRig {
     this.headHidden = on;
     const head = this.body.nodes.head;
     if (head) head.scale.setScalar(on ? 0.001 : 1);
+    const hair = this.body.near[HAIR];
+    // Locks on the shoulders follow the chest, so shrinking the head bone would leave them hanging
+    if (hair && !this.body.glb) hair.layers.set(on ? 31 : 0);
     ['cape1'].forEach((n) => this.body.nodes[n]?.scale.setScalar(on ? 0.001 : 1));
   }
 
@@ -943,7 +952,9 @@ export class CharacterRigManager {
   }
 
   /** Adds the sculpted head to a body, on the same skeleton. */
-  public addFace(body: AnimatedBody, dna: FaceDNA, covered: boolean, tint: Tint, portrait: boolean): THREE.SkinnedMesh {
+  private hairMat: THREE.MeshStandardMaterial | null = null;
+
+  public addFace(body: AnimatedBody, dna: FaceDNA, covered: boolean, tint: Tint, portrait: boolean, bulk = false): THREE.SkinnedMesh {
     const g = this.geometry(`f|${covered}|${portrait}|${faceKey(dna)}`, () => {
       // Sliders create a new face on every step; only the latest few stay in memory
       const old = [...this.geometries.keys()].filter((k) => k.startsWith('f|'));
@@ -951,6 +962,16 @@ export class CharacterRigManager {
       return buildFaceGeometry(dna, covered, portrait, !portrait);
     });
     body.dressAs('near', 1, g, this.materials(tint, false, false));
+    if (!covered && hasHair(dna)) {
+      const hair = this.geometry(`r|${bulk}|${portrait}|${hairKey(dna)}`, () => {
+        const old = [...this.geometries.keys()].filter((k) => k.startsWith('r|'));
+        if (old.length > 40) this.faceTrash.push(...old.slice(0, old.length - 40));
+        return buildHairGeometry(dna, !portrait, bulk)!;
+      });
+      const mat = (this.hairMat ??= createHairMaterial());
+      body.dressAs('near', HAIR, hair, mat);
+      (body.near[HAIR] as THREE.SkinnedMesh).castShadow = false;
+    }
     return body.near[1] as THREE.SkinnedMesh;
   }
 
@@ -990,6 +1011,7 @@ export class CharacterRigManager {
     const near = this.geometry(`${key}#0`, () => build(0));
     body.dressAs('near', 0, near, this.materials(tint, false, this.physical));
     body.dressAs('near', 1, null);
+    body.dressAs('near', HAIR, null);
     if (portrait) return;
     // Distant bodies are one draw call: groups are dropped along with the detail
     const far = this.geometry(`${key}#1`, () => {
@@ -1081,6 +1103,9 @@ export class CharacterRigManager {
   public dispose(): void {
     this.disposed = true;
     this.clear();
+    this.hairMat?.map?.dispose();
+    this.hairMat?.dispose();
+    this.hairMat = null;
     this.library?.dispose();
     this.library = null;
   }

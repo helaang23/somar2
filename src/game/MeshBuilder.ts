@@ -53,7 +53,13 @@ export interface GridOpts {
   /** Texture coordinates laid flat instead of following the grid. */
   flat?: (p: THREE.Vector3) => [number, number];
   /** Bends normals towards a direction away from this point: soft shading for hair. */
-  soft?: V3;
+  soft?: V3 | ((p: THREE.Vector3) => V3);
+  /** How far normals are bent, 0..1. */
+  softness?: number;
+  /** Texture coordinates by grid position. */
+  uvAt?: (row: number, col: number) => [number, number];
+  /** Direction the strands run, for materials that shine along them. */
+  along?: (row: number, col: number) => THREE.Vector3;
   /** Per-vertex colour override. */
   paint?: (p: THREE.Vector3, row: number, col: number, out: THREE.Color) => void;
 }
@@ -81,6 +87,7 @@ export class Builder {
   private wave: number[] = [];
   private si: number[] = [];
   private sw: number[] = [];
+  private way: number[] = [];
   private idx: number[][] = [[], [], []];
   /** Positions only: used for expression targets that share another build's topology. */
   public quick = false;
@@ -142,7 +149,8 @@ export class Builder {
       }
     }
     const flip = facing < 0;
-    const soft = o.soft ? new THREE.Vector3(...o.soft) : null;
+    const soft = o.soft ? new THREE.Vector3(...(typeof o.soft === 'function' ? o.soft(pts[0][0]) : o.soft)) : null;
+    const bent = o.softness ?? 0.55;
     if (soft) this.warp?.(soft);
     const s = o.surf;
     let along = 0;
@@ -157,10 +165,15 @@ export class Builder {
         const n = normals[i][j];
         if (n.userPole) n.negate();
         else if (flip) n.negate();
-        if (soft) n.multiplyScalar(0.45).addScaledVector(a.copy(p).sub(soft).normalize(), 0.55).normalize();
+        if (soft) {
+          if (typeof o.soft === 'function') soft.set(...o.soft(p));
+          n.multiplyScalar(1 - bent).addScaledVector(a.copy(p).sub(soft).normalize(), bent).normalize();
+        }
         this.pos.push(p.x, p.y, p.z);
         this.nrm.push(n.x, n.y, n.z);
-        if (o.flat) this.uv.push(...o.flat(p));
+        if (o.along) this.way.push(...o.along(i, j).toArray());
+        if (o.uvAt) this.uv.push(...o.uvAt(i, j));
+        else if (o.flat) this.uv.push(...o.flat(p));
         else this.uv.push((j / (cols - 1)) * uSpan, along * dens);
         this.c.setHex(s.color);
         if (o.paint) o.paint(p, i, j, this.c);
@@ -261,6 +274,7 @@ export class Builder {
     g.setAttribute('color', f(this.col, 3));
     g.setAttribute('aSurf', f(this.surf, 4));
     g.setAttribute('aWave', f(this.wave, 1));
+    if (this.way.length === this.pos.length) g.setAttribute('aAlong', f(this.way, 3));
     g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(this.si), 4));
     g.setAttribute('skinWeight', f(this.sw, 4));
     const all = this.idx.flat();

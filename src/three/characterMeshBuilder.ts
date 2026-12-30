@@ -5,7 +5,8 @@ import { buildNeck } from '../game/BodyForm';
 import { Builder, S, hairOf, headLocal, headScale, only, skinOf, type Surface, type V3 } from '../game/MeshBuilder';
 import { valueNoise } from '../game/noise';
 import { LAYER } from '../game/SurfaceArrays';
-import { BEARD_STYLES, HAIR_PALETTE, HAIR_STYLES, IRIS_PALETTE, MARKINGS, SKIN_PALETTE } from './faceDna';
+import { agedHair, braid, buildKnots, growHair, hairHex, hairline, hasHair } from './hairBuilder';
+import { BEARD_STYLES, HAIR_PALETTE, IRIS_PALETTE, MARKINGS, SKIN_PALETTE } from './faceDna';
 
 /** Facial poses blended on top of the sculpted face, in morph target order. */
 export const EXPRESSIONS = ['jaw', 'smile', 'frown', 'blink', 'brow'] as const;
@@ -20,7 +21,7 @@ const { smoothstep, clamp, lerp } = THREE.MathUtils;
 const bump = (x: number, y: number, sx: number, sy: number): number => Math.exp(-((x * x) / (sx * sx) + (y * y) / (sy * sy)));
 
 /** Everything the sliders decide, turned into metres around the skull centre. */
-class FaceShape {
+export class FaceShape {
   public readonly eyeX: number; public readonly eyeY: number; public readonly eyeR: number;
   public readonly browY: number; public readonly mouthY: number; public readonly mouthW: number;
   public readonly noseY: number; public readonly chinY: number;
@@ -143,40 +144,10 @@ class FaceShape {
   }
 }
 
-interface HairCut { front: number; side: number; back: number }
-const CUTS: Record<(typeof HAIR_STYLES)[number], HairCut | null> = {
-  bald: null,
-  short: { front: 0.064, side: 0.012, back: -0.045 },
-  slicked: { front: 0.072, side: 0.008, back: -0.062 },
-  wavy: { front: 0.062, side: -0.012, back: -0.075 },
-  long: { front: 0.066, side: -0.03, back: -0.09 },
-  bun: { front: 0.068, side: 0.004, back: -0.055 },
-  warrior_braids: { front: 0.068, side: -0.01, back: -0.08 },
-  braided: { front: 0.068, side: 0.0, back: -0.06 },
-  bowl: { front: 0.047, side: -0.012, back: -0.05 },
-  topknot: { front: 0.07, side: 0.03, back: -0.02 },
-  shaved_sides: { front: 0.066, side: 0.02, back: -0.045 },
-  curly: { front: 0.058, side: -0.005, back: -0.06 },
-};
-
-/** Three strands crossing: lobes that overlap by half, round a core that keeps the light out of the gaps. */
-function braid(b: Builder, from: V3, to: V3, r: number, hair: Surface, bone: number, n = 9): void {
-  const long = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-  const m = Math.max(n, Math.round(long / (r * 1.15)));
-  const at = (t: number, sway: number): V3 => [lerp(from[0], to[0], t) + sway, lerp(from[1], to[1], t), lerp(from[2], to[2], t) + Math.sin(t * Math.PI) * 0.01];
-  for (let i = 0; i < m; i++) {
-    const t = i / (m - 1);
-    const k = r * (1 - t * 0.45);
-    b.ball(at(t, (i % 2 ? 1 : -1) * k * 0.36), [k * 0.82, k * 1.25, k * 0.8], n > 7 ? 5 : 4, 6, hair, bone, (p, _i, _j, c) => { c.multiplyScalar(0.7 + 0.45 * smoothstep(Math.abs(p.x - lerp(from[0], to[0], t)), 0, k)); });
-  }
-  b.ball(at(0.985, 0), [r * 0.62, r * 0.45, r * 0.62], 5, 8, S.brass, bone);
-}
-
 function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
   const d = f.d;
   const skinHex = f.tones?.skin ?? SKIN_PALETTE[d.skinTone % SKIN_PALETTE.length];
-  const grey = smoothstep(d.age, 44, 76) * 0.85;
-  const aged = (i: number): number => new THREE.Color(f.tones?.hair ?? HAIR_PALETTE[i % HAIR_PALETTE.length]).lerp(new THREE.Color(0xb9b4ac), grey).getHex();
+  const aged = (i: number): number => agedHair(d, f.tones?.hair ?? HAIR_PALETTE[i % HAIR_PALETTE.length]);
   const skin = skinOf(skinHex);
   const hair = hairOf(aged(d.hairColor));
   const beardTone = aged(d.beardColor);
@@ -192,7 +163,7 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
   b.warp = null;
   buildNeck(b, skin, neck, q(18, 10));
   b.warp = fit;
-  const edge = CUTS[HAIR_STYLES[d.hairStyle % HAIR_STYLES.length]] ? hairline(f) : null;
+  const edge = hairline(f);
 
   // Rows crowd the eyes and the mouth line, which needs its own row to part when the jaw drops
   const ys: number[] = [];
@@ -246,7 +217,7 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
       // Roots show through the skin along the hairline, so hair never starts as a hard rim
       if (edge) {
         const root = edge(Math.atan2(p.x, p.z - 0.008)) + (valueNoise(p.x * 420, p.y * 260 + p.z * 420, 9) - 0.5) * 0.012;
-        c.lerp(white.set(hair.color).multiplyScalar(0.6), smoothstep(y, root - 0.004, root + 0.008) * 0.86);
+        c.lerp(white.set(hair.color).multiplyScalar(0.6), smoothstep(y, root - 0.007, root + 0.013) * 0.86);
       }
     },
   });
@@ -338,7 +309,11 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
   });
 
   buildBeard(b, f, e, style, beard);
-  if (!covered) buildHair(b, f, hair);
+  if (!covered) {
+    buildKnots(b, f, hair);
+    // Soldiers carry their hair on their own mesh; a named face wears it as a mesh of its own
+    if (f.tones) growHair(b, f, hair, true);
+  }
   buildMarking(b, f, e, skinHex);
 }
 
@@ -405,177 +380,6 @@ function buildBeard(b: Builder, f: FaceShape, e: Pose, style: (typeof BEARD_STYL
   }
 }
 
-/** Lowest height of the hair for an angle around the head, shared by the scalp's tint and the hair itself. */
-function hairline(f: FaceShape): (a: number) => number {
-  const id = HAIR_STYLES[f.d.hairStyle % HAIR_STYLES.length];
-  const cut = CUTS[id]!;
-  const front = f.fromBase(cut.front);
-  return (a) => {
-    const c = Math.cos(a);
-    const s = Math.abs(Math.sin(a));
-    const ragged = (valueNoise(a * 9 + 40, 3, 5) - 0.5) * 0.004;
-    if (c <= 0) return lerp(cut.side + 0.012, cut.back, Math.pow(-c, 0.5)) + ragged;
-    if (id === 'bowl') return lerp(cut.side, front, smoothstep(c, 0.1, 0.45)) + ragged;
-    // Up the temple, round the corner of the forehead, a slight peak in the middle
-    const temple = smoothstep(c, 0.12, 0.42);
-    const corner = Math.exp(-Math.pow((c - 0.66) / 0.17, 2)) * 0.011;
-    return lerp(cut.side - 0.014 * s, front, temple) + corner - (c > 0.94 ? (c - 0.94) * 0.05 : 0) + ragged;
-  };
-}
-
-/** How the locks of a cut lie: where they grow from, where they are combed to, and their size. */
-interface Lay { to: 'down' | 'back' | 'up'; n: number; len: number; w: number; lift: number; curl?: number; crest?: boolean }
-const LAYS: Partial<Record<(typeof HAIR_STYLES)[number], Lay>> = {
-  short: { to: 'down', n: 150, len: 0.44, w: 0.0125, lift: 0.0062 },
-  slicked: { to: 'back', n: 120, len: 0.8, w: 0.0135, lift: 0.0062 },
-  wavy: { to: 'down', n: 130, len: 0.72, w: 0.0165, lift: 0.0115, curl: 0.35 },
-  long: { to: 'down', n: 110, len: 1.15, w: 0.0165, lift: 0.0085, curl: 0.12 },
-  bun: { to: 'back', n: 110, len: 0.95, w: 0.0135, lift: 0.0052 },
-  warrior_braids: { to: 'back', n: 110, len: 0.8, w: 0.0135, lift: 0.0068 },
-  braided: { to: 'back', n: 110, len: 0.9, w: 0.0135, lift: 0.0055 },
-  bowl: { to: 'down', n: 140, len: 0.8, w: 0.0145, lift: 0.0105 },
-  topknot: { to: 'up', n: 70, len: 0.62, w: 0.0125, lift: 0.0042 },
-  shaved_sides: { to: 'back', n: 64, len: 0.7, w: 0.014, lift: 0.0125, crest: true },
-  curly: { to: 'down', n: 170, len: 0.34, w: 0.0155, lift: 0.0165, curl: 1 },
-};
-
-/**
- * Hair is a dark scalp cap under overlapping layers of tapered locks. Every lock follows the skull,
- * lies on the ones below it, and runs from dark roots to light tips; normals are bent outward so the
- * whole head shades softly instead of as separate strips.
- */
-function buildHair(b: Builder, f: FaceShape, hair: Surface): void {
-  const id = HAIR_STYLES[f.d.hairStyle % HAIR_STYLES.length];
-  const cut = CUTS[id];
-  const lay = LAYS[id];
-  if (!cut || !lay) return;
-  const top = f.fromBase(0.118);
-  const edgeAt = hairline(f);
-  const lite = f.lite;
-  const mid: V3 = [0, CY + 0.012, -0.006];
-  const wild = (n: number, k: number): number => valueNoise(n * 3.17 + k * 11.3, k * 5.1, 31);
-
-  const R = lite ? 8 : 13;
-  const C = lite ? 21 : 37;
-  b.grid(R, C, (i, j) => {
-    const a = (j / (C - 1)) * Math.PI * 2 - Math.PI;
-    const t = i / (R - 1);
-    const y = top - (top - edgeAt(a) - 0.002) * (1 - Math.cos(t * Math.PI * 0.5)) - 0.0004;
-    const crest = lay.crest || id === 'topknot' ? 0.25 : 1;
-    return f.at(Math.min(top - 0.0002, y), a, NEUTRAL, Math.max(0.0004, (lite ? 0.75 : 0.42) * lay.lift * crest * (1 - Math.pow(t, 3))));
-  }, {
-    surf: hair, wrap: true, weights: only(H), from: mid, soft: mid,
-    paint: (p, i, j, c) => { c.multiplyScalar((lite ? 0.72 : 0.5) + 0.24 * valueNoise(j * 1.3, p.y * 40, 17) - (i === R - 1 ? 0.12 : 0)); },
-  });
-
-  // Locks: roots spread evenly over the scalp, laid from the nape up so upper layers cover lower ones
-  const dir = new THREE.Vector3();
-  const flow = new THREE.Vector3();
-  const crown = new THREE.Vector3(0.12, 0.95, -0.3).normalize();
-  const goal = lay.to === 'up' ? new THREE.Vector3(0, 0.98, -0.2) : new THREE.Vector3(0, 0.22, -0.97);
-  const height = (v: THREE.Vector3): number => (v.y > 0 ? v.y * top : v.y * 0.118);
-  const total = lite ? Math.round(lay.n * 0.24) : lay.n;
-  const roots: THREE.Vector3[] = [];
-  for (let i = 0; i < total * 2.2; i++) {
-    const y = 1 - ((i + 0.5) / (total * 2.2)) * 1.62;
-    const r = Math.sqrt(Math.max(0, 1 - y * y));
-    const a = i * 2.39996 + (wild(i, 1) - 0.5) * 0.5;
-    const v = new THREE.Vector3(Math.sin(a) * r, y, Math.cos(a) * r);
-    if (height(v) < edgeAt(a) + 0.003) continue;
-    if (lay.crest && Math.abs(v.x) > 0.42) continue;
-    roots.push(v);
-  }
-  roots.reverse();
-  const rows = lite ? 4 : 6;
-  const grow = lite ? 1.75 : 1;
-  roots.forEach((root, n) => {
-    const len = lay.len * (0.75 + wild(n, 2) * 0.5);
-    const steps: THREE.Vector3[] = [];
-    dir.copy(root);
-    for (let i = 0; i < rows; i++) {
-      steps.push(dir.clone());
-      if (lay.to === 'down') {
-        flow.copy(dir).sub(crown);
-        // A loose parting: the front falls to the side instead of straight over the brow
-        if (dir.z > 0.2 && id !== 'bowl') flow.x += (dir.x > -0.12 ? 0.5 : -0.6) * dir.z;
-      } else flow.copy(goal).sub(dir);
-      flow.addScaledVector(dir, -flow.dot(dir));
-      if (flow.lengthSq() < 1e-5) flow.set(0.3, 0, -1);
-      flow.normalize();
-      flow.x += (wild(n, 3) - 0.5) * 0.5;
-      const left = lay.to === 'down' ? 1 : Math.min(1, dir.distanceTo(goal) * 2);
-      const next = dir.clone().addScaledVector(flow, (len / (rows - 1)) * left).normalize();
-      // Stop at the hairline; only the last few millimetres may fall past it
-      if (height(next) < edgeAt(Math.atan2(next.x, next.z)) - 0.007) next.copy(dir).addScaledVector(flow, 0.012).normalize();
-      dir.copy(next);
-    }
-    const w = lay.w * grow * (0.8 + wild(n, 4) * 0.45);
-    const lift = lay.lift * (0.75 + wild(n, 5) * 0.6);
-    const tone = 0.86 + wild(n, 6) * 0.3;
-    const phase = wild(n, 7) * 6.28;
-    const across = new THREE.Vector3();
-    b.grid(rows, 3, (i, j) => {
-      const t = i / (rows - 1);
-      const at = steps[i];
-      across.copy(steps[Math.min(rows - 1, i + 1)]).sub(steps[Math.max(0, i - 1)]).cross(at);
-      if (across.lengthSq() < 1e-9) across.set(1, 0, 0);
-      across.normalize();
-      const curl = lay.curl ? Math.sin(t * 7 + phase) * lay.curl : 0;
-      const half = w * (t < 0.35 ? 0.7 + t * 0.86 : 1 - Math.pow((t - 0.35) / 0.65, 1.6) * 0.9);
-      const off = lift * (0.35 + 0.65 * Math.sin(Math.min(1, t * 1.25 + 0.12) * Math.PI)) * (1 + (lay.curl ?? 0) * 0.45 * Math.cos(t * 9 + phase)) + (j === 1 ? 0.0022 : 0) + 0.0008;
-      const p = f.at(Math.min(top - 0.0002, height(at)), Math.atan2(at.x, at.z), NEUTRAL, off);
-      const s = (j - 1) * half + curl * 0.0052;
-      return [p[0] + across.x * s, p[1] + across.y * s, p[2] + across.z * s];
-    }, {
-      surf: hair, weights: only(H), from: mid, soft: mid,
-      paint: (_p, i, j, c) => { c.multiplyScalar(tone * lerp(0.5, 1.42, Math.pow(i / (rows - 1), 0.85)) * (j === 1 ? 1.06 : 0.78)); },
-    });
-  });
-
-  /** Hair past the jaw: layered hanging locks over a plain dark backing, following the shoulders. */
-  const curtain = (len: number, open: number, wave: number): void => {
-    const hang = (a: number, t: number, out: number, l: number): V3 => {
-      const p = f.at(lerp(0.045, -0.03, Math.min(1, t * 2.2)), a, NEUTRAL, 0.0004 + (0.0075 + out) * smoothstep(t, 0, 0.3));
-      const fall = Math.max(0, t - 0.25) / 0.75;
-      const sway = Math.sin(t * 9 + a * 2) * 0.004 * wave;
-      return [p[0] * (1 + fall * 0.2) + sway * Math.cos(a), CY + 0.045 - t * (0.105 + l), p[2] * (1 + fall * 0.08) - fall * 0.016 + sway];
-    };
-    const weights = (p: THREE.Vector3): [number, number, number] => [H, HB.chest, clamp((1.52 - p.y) * 5, 0, 0.8)];
-    const r = lite ? 6 : 9;
-    const cc = lite ? 13 : 21;
-    b.grid(r, cc, (i, j) => hang(Math.PI + ((j / (cc - 1)) * 2 - 1) * (Math.PI - open), i / (r - 1), 0, len * (0.86 + 0.1 * Math.sin(j * 2.4))), {
-      surf: hair, weights, from: [0, CY - 0.05, 0.02], paint: (_p, i, j, c) => { c.multiplyScalar((0.46 + 0.26 * (i / r)) * (0.85 + 0.3 * valueNoise(j * 1.7, 1, 17))); },
-    });
-    const locks = lite ? 11 : 34;
-    const lr = lite ? 5 : 8;
-    for (let n = 0; n < locks; n++) {
-      const a0 = Math.PI + (((n + 0.5) / locks) * 2 - 1) * (Math.PI - open + 0.05);
-      const l = len * (0.78 + wild(n, 12) * 0.4);
-      const half = (lite ? 0.24 : 0.1) * (0.85 + wild(n, 13) * 0.4);
-      const tone = 0.84 + wild(n, 14) * 0.34;
-      b.grid(lr, 3, (i, j) => {
-        const t = i / (lr - 1);
-        const k = t < 0.5 ? 1 : 1 - Math.pow((t - 0.5) / 0.5, 1.7) * 0.86;
-        return hang(a0 + (j - 1) * half * k + Math.sin(t * 6 + n * 1.9) * 0.035 * wave, t, 0.0035 + (n % 2) * 0.0035 + (j === 1 ? 0.0026 : 0), l);
-      }, { surf: hair, weights, from: [0, CY - 0.05, 0.02], soft: [0, CY - 0.06, 0], paint: (_p, i, j, c) => { c.multiplyScalar(tone * lerp(0.62, 1.4, i / (lr - 1)) * (j === 1 ? 1.06 : 0.76)); } });
-    }
-  };
-  if (id === 'long') curtain(0.17, 1.1, 1);
-  else if (id === 'wavy') curtain(0.05, 1.35, 1.6);
-  else if (id === 'warrior_braids') {
-    curtain(0.11, 1.55, 0.6);
-    [1, -1].forEach((sd) => braid(b, [sd * 0.079, CY - 0.015, 0.024], [sd * 0.086, CY - 0.18, 0.07], 0.0095, hair, H, lite ? 6 : 11));
-  } else if (id === 'braided') braid(b, [0, CY - 0.03, -0.098], [0.012, CY - 0.27, -0.128], 0.0175, hair, HB.neck, lite ? 7 : 12);
-  else if (id === 'bun') {
-    b.ball([0, CY + 0.045, -0.112], [0.034, 0.032, 0.028], lite ? 6 : 9, lite ? 8 : 14, hair, H, (p, i, j, c) => { c.multiplyScalar(0.72 + 0.4 * Math.abs(Math.sin(j * 1.4 + i * 0.7)) - (p.z > -0.104 ? 0.25 : 0)); });
-    b.rod([-0.05, CY + 0.06, -0.115], [0.05, CY + 0.034, -0.115], 0.0022, 0.0022, 6, S.brass, H);
-  } else if (id === 'topknot') {
-    b.ball([0, CY + top + 0.006, -0.03], [0.021, 0.017, 0.021], lite ? 5 : 8, lite ? 7 : 12, hair, H);
-    b.rod([0, CY + top + 0.012, -0.034], [0, CY + top - 0.02, -0.125], 0.014, 0.005, lite ? 5 : 9, hair, H);
-    b.loft([{ c: [0, CY + top + 0.001, -0.029], rx: 0.0145, rz: 0.0145 }, { c: [0, CY + top + 0.008, -0.03], rx: 0.0145, rz: 0.0145 }], 10, { surf: S.brass, weights: only(H) }, 'none');
-  }
-}
-
 function buildMarking(b: Builder, f: FaceShape, e: Pose, skinHex: number): void {
   const id = MARKINGS[f.d.marking % MARKINGS.length];
   if (id === 'none' || f.d.markingOpacity <= 0.01) return;
@@ -635,6 +439,19 @@ export function buildFaceGeometry(dna: FaceDNA, covered: boolean, animated = tru
       return new THREE.BufferAttribute(p, 3);
     });
   }
+  return g;
+}
+
+/** Hair for a face: its own mesh, for the one see-through material. `bulk` clears a cloak or mantle on the shoulders. */
+export function buildHairGeometry(dna: FaceDNA, lite: boolean, bulk: boolean): THREE.BufferGeometry | null {
+  if (!hasHair(dna)) return null;
+  const b = new Builder();
+  growHair(b, new FaceShape(dna, lite), hairOf(hairHex(dna)), false, bulk ? 1 : 0);
+  const g = b.build();
+  g.clearGroups();
+  // Only the character shader reads these
+  g.deleteAttribute('aSurf');
+  g.deleteAttribute('aWave');
   return g;
 }
 
