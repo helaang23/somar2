@@ -200,7 +200,7 @@ const standard = (effect: string): Draw => (p) => {
   );
 };
 
-const pickDraw = (it: ItemDef): Draw => {
+export const pickDraw = (it: ItemDef): Draw => {
   const id = it.id;
   const find = (t: Record<string, Draw>, rules: [string, string][], or: string): Draw => t[rules.find(([k]) => id.includes(k))?.[1] ?? or] ?? t[or];
   switch (it.category) {

@@ -33,10 +33,10 @@ export function shieldOf(it?: ItemDef): ShieldShape | undefined {
   if (!it || it.category !== 'shield') return undefined;
   return ({ shield_plank: 'plank', shield_heater: 'heater', shield_raven: 'broad', shield_kite: 'kite' } as Record<string, ShieldShape>)[it.id] ?? 'round';
 }
-const capeOf = (it?: ItemDef): GearLook['cape'] => (!it ? 'none' : it.armorMaterial === 'mail' ? 'mail' : it.armorMaterial === 'lamellar' || it.armorMaterial === 'plate' ? 'pauldrons' : 'wool');
-const handsOf = (it?: ItemDef): GearLook['hands'] => (!it ? 'bare' : it.armorMaterial === 'plate' ? 'plate' : it.armorMaterial === 'cloth' ? 'wraps' : 'leather');
-const legsOf = (it?: ItemDef): GearLook['legs'] => (!it ? 'bare' : it.armorMaterial === 'plate' || it.armorMaterial === 'mail' ? 'greaves' : (it.armor ?? 0) >= 6 ? 'boots' : 'shoes');
-const BREEDS: Record<string, HorseSpec['breed']> = { mount_mule: 'mule', mount_rouncy: 'rouncy', mount_steppe: 'steppe', mount_destrier: 'destrier' };
+export const capeOf = (it?: ItemDef): GearLook['cape'] => (!it ? 'none' : it.armorMaterial === 'mail' ? 'mail' : it.armorMaterial === 'lamellar' || it.armorMaterial === 'plate' ? 'pauldrons' : 'wool');
+export const handsOf = (it?: ItemDef): GearLook['hands'] => (!it ? 'bare' : it.armorMaterial === 'plate' ? 'plate' : it.armorMaterial === 'cloth' ? 'wraps' : 'leather');
+export const legsOf = (it?: ItemDef): GearLook['legs'] => (!it ? 'bare' : it.armorMaterial === 'plate' || it.armorMaterial === 'mail' ? 'greaves' : (it.armor ?? 0) >= 6 ? 'boots' : 'shoes');
+export const BREEDS: Record<string, HorseSpec['breed']> = { mount_mule: 'mule', mount_rouncy: 'rouncy', mount_steppe: 'steppe', mount_destrier: 'destrier' };
 
 export interface LookOptions {
   loadout?: LoadoutType;
