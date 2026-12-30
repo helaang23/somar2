@@ -1,10 +1,15 @@
-// Sound of Sunsplit: Realms of Solmar. Everything is synthesised (src/audio/synth.ts), nothing is downloaded.
+// Sound of Sunsplit: Realms of Solmar. Blows and surroundings are recordings (src/assets/audio), instruments are worked out by src/audio/synth.ts.
 import BankWorker from '../audio/bank.worker?worker&inline';
+import field from '../assets/audio/field.json';
+import fieldUrl from '../assets/audio/field.ogg?url';
 import { RATE, RECIPES, render, type Sample } from '../audio/synth';
 
 export type AmbientMode = 'none' | 'wind' | 'forge' | 'battle' | 'crowd' | 'tavern' | 'sea';
 /** Share of music and ambience left while somebody speaks. */
 export const DUCK_LEVEL = 0.4;
+/** Steel leads in a battle; the score carries it from below. */
+const UNDER_BATTLE = 0.62;
+const SFX_LIFT = 1.7;
 
 export interface Take { buffer: AudioBuffer; midi: number; loop?: [number, number] }
 export interface FxOptions {
@@ -19,7 +24,7 @@ export interface FxOptions {
 /** Sounds going at once; a battle of hundreds must neither drown the phone nor the ear. */
 const MOST_VOICES = 22;
 /** Shortest gap between two of the same sound, milliseconds. */
-const GAP: Record<string, number> = { blade: 45, plate: 45, mail: 45, cloth: 45, wood: 50, bow: 40, whiz: 90, stick: 60, grunt: 130, hoof: 35, cry: 900, crash: 120, step: 90, click: 30 };
+const GAP: Record<string, number> = { blade: 45, plate: 45, mail: 45, cloth: 45, wood: 50, bow: 40, whiz: 90, stick: 60, grunt: 130, hoof: 35, cry: 900, crash: 120, fall: 90, neigh: 1500, draw: 200, step: 90, click: 30 };
 
 class SolmarAudio {
   private ctx: AudioContext | null = null;
@@ -91,6 +96,7 @@ class SolmarAudio {
         this.noiseBuffer = this.createNoiseBuffer();
         this.applyVolumes();
         this.fillBank();
+        void this.loadField();
         this.unlockHooks.splice(0).forEach((f) => f());
         // A phone put away or a tab left behind falls silent, and picks up where it stopped
         document.addEventListener('visibilitychange', () => { void (document.hidden ? this.ctx?.suspend() : this.ctx?.resume()); });
@@ -108,10 +114,30 @@ class SolmarAudio {
     if (!this.ctx) return;
     const buffer = this.ctx.createBuffer(1, s.data.length, RATE);
     buffer.getChannelData(0).set(s.data);
-    const list = this.bank.get(s.name) ?? [];
-    list.push({ buffer, midi: s.midi ?? 60, loop: s.loop });
-    this.bank.set(s.name, list);
-    if (s.name === BED[this.ambientMode]) this.startBed(this.ambientMode);
+    this.keepTake(s.name, { buffer, midi: s.midi ?? 60, loop: s.loop });
+  }
+  private keepTake(name: string, take: Take): void {
+    const list = this.bank.get(name) ?? [];
+    list.push(take);
+    this.bank.set(name, list);
+  }
+  /** One file holds every recording end to end; it is cut up once and the long strip let go. */
+  private async loadField(again = 2): Promise<void> {
+    if (!this.ctx) return;
+    try {
+      const raw = await (await fetch(fieldUrl)).arrayBuffer();
+      // Unpacked at its own rate, which on a phone saves a third of the memory
+      const strip = await new OfflineAudioContext(1, 1, field.rate).decodeAudioData(raw);
+      const all = strip.getChannelData(0);
+      for (const [name, at, len] of field.takes as [string, number, number, number][]) {
+        const buffer = this.ctx.createBuffer(1, len, strip.sampleRate);
+        buffer.getChannelData(0).set(all.subarray(at, at + len));
+        this.keepTake(name, { buffer, midi: 60 });
+      }
+      if (this.ambientMode !== 'none') this.startBed(this.ambientMode);
+    } catch {
+      if (again) window.setTimeout(() => void this.loadField(again - 1), 1500);
+    }
   }
   /** Worked out beside the game; where workers are not allowed, one sound at a time between frames. */
   private fillBank(): void {
@@ -236,8 +262,8 @@ class SolmarAudio {
     const now = this.ctx.currentTime;
     const k = this.ducked ? DUCK_LEVEL : 1;
     this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVol, now, 0.04);
-    this.sfxGain.gain.setTargetAtTime(this.sfxVol, now, 0.04);
-    this.musicGain.gain.setTargetAtTime(this.musicVol * k, now, ease);
+    this.sfxGain.gain.setTargetAtTime(this.sfxVol * SFX_LIFT, now, 0.04);
+    this.musicGain.gain.setTargetAtTime(this.musicVol * k * (this.ambientMode === 'battle' ? UNDER_BATTLE : 1), now, ease);
     this.ambienceGain.gain.setTargetAtTime(this.ambienceVol * k, now, ease);
     this.voiceGain.gain.setTargetAtTime(this.voiceVol, now, 0.04);
   }
@@ -259,6 +285,7 @@ class SolmarAudio {
     this.ambientTimer = null;
     this.stopBed();
     this.setRoom(mode === 'tavern' || mode === 'forge' ? 0.5 : mode === 'crowd' ? 0.25 : 0);
+    this.applyVolumes(0.6);
     if (mode === 'none') return;
     this.onUnlock(() => { if (this.ambientMode === mode) this.startBed(mode); });
     this.ambientTimer = window.setInterval(() => {
@@ -268,7 +295,7 @@ class SolmarAudio {
       else if (mode === 'crowd') { if (r < 0.12) this.around('hammer', 0.05); else if (r < 0.2) this.around('bell', 0.035); else if (r < 0.34) this.around('hoof', 0.12); else if (r < 0.42) this.around('coin', 0.05); }
       else if (mode === 'tavern' && r < 0.25) this.around(r < 0.12 ? 'wood' : 'coin', 0.06);
       else if (mode === 'forge' && r < 0.4) this.playEmberHiss(0.14);
-      else if (mode === 'sea' && r < 0.2) this.around('wood', 0.07);
+      else if (mode === 'sea' && r < 0.3) this.around(r < 0.14 ? 'gull' : 'wood', r < 0.14 ? 0.09 : 0.05);
     }, 2300);
   }
   /** Something heard from a random side, a little way off. */

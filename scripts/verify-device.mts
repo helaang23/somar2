@@ -1,5 +1,7 @@
 /** Frame pacing on phones of different strength, and every synthesised sound. */
 import { FramePacer } from '../src/game/FramePacer';
+import fs from 'fs';
+import { pickDroid } from '../src/audio/voices';
 import { RECIPES, render } from '../src/audio/synth';
 
 let bad = 0;
@@ -49,5 +51,23 @@ RECIPES.forEach((r, i) => {
   if (Math.abs(data[0]) > 0.35) flaws.push(`${r.name}: starts with a crack`);
 });
 ok(!flaws.length, `${RECIPES.length} sounds, ${seconds.toFixed(0)} s, all clean ${flaws.join('; ')}`);
+
+// Every sound the game asks for by name must exist, recorded or worked out
+const field = JSON.parse(fs.readFileSync('src/assets/audio/field.json', 'utf8')) as { rate: number; takes: [string, number, number, number][] };
+const known = new Set([...field.takes.map((x) => x[0]), ...RECIPES.map((x) => x.name)]);
+const asked = new Set<string>();
+for (const f of ['src/core/audio.ts', 'src/game/SolmarEngine.ts', 'src/App.tsx']) for (const m of fs.readFileSync(f, 'utf8').matchAll(/(?:fx|around)\(([^;]*?)[,)]\s*(?:\{|vol|Math|r |0)/g)) for (const n of m[1].matchAll(/'([a-z]+)'/g)) asked.add(n[1]);
+const missing = [...asked].filter((n) => !known.has(n));
+ok(asked.size > 20 && !missing.length, `${asked.size} sounds asked for by name all exist ${missing.join(' ')}`);
+const size = fs.statSync('src/assets/audio/field.ogg').size;
+ok(field.takes.every(([, at, len], i) => len > 1000 && (!i || at >= field.takes[i - 1][1] + field.takes[i - 1][2])) && size < 1.5e6, `${field.takes.length} recordings lie in order, ${(size / 1024).toFixed(0)} KB`);
+
+// The phone's own voices: the right sex where one is known, bent where not
+const google = ['idc', 'idd', 'ide', 'dfz'].map((x) => ({ name: `id-id-x-${x}-local`, lang: 'id-ID', quality: 400 }));
+const man = pickDroid('id', 'male_deep', 5, google);
+const woman = pickDroid('id', 'female_warm', 5, google);
+ok(/ide|dfz/.test(man!.voice.name) && /idc|idd/.test(woman!.voice.name) && man!.bend === 1, 'Indonesian men and women speak with their own voices');
+const plain = pickDroid('id', 'male_deep', 5, [{ name: 'xyz', lang: 'id-ID', quality: 300 }]);
+ok(plain!.bend < 0.85 && pickDroid('id', 'male_deep', 5, []) === null, 'a phone with one voice lowers it for men; without any, the line stays silent');
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED');
 process.exit(bad ? 1 : 0);

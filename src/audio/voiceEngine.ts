@@ -1,18 +1,18 @@
 import { audio } from '../core/audio';
 import type { Expression as FaceMood, VoiceArchetype } from '../data/types';
 import { getLanguage } from '../i18n/core';
+import { pickDroid, TIMBRE, type DroidVoice } from './voices';
 
-interface Timbre { pitch: number; rate: number; female: boolean }
-const TIMBRE: Record<VoiceArchetype, Timbre> = {
-  male_deep: { pitch: 0.8, rate: 0.92, female: false },
-  male_young: { pitch: 1.04, rate: 1.03, female: false },
-  male_elder: { pitch: 0.88, rate: 0.87, female: false },
-  female_noble: { pitch: 1.14, rate: 0.94, female: true },
-  female_warm: { pitch: 1.2, rate: 1.0, female: true },
-  gruff_bandit: { pitch: 0.74, rate: 1.06, female: false },
-};
 const FEMALE = /female|woman|zira|samantha|victoria|karen|moira|tessa|fiona|susan|hazel|gadis|damayanti|sonia|aria|jenny|libby|serena|google uk english female/i;
 const MALE = /\bmale|\bman\b|david|mark|daniel|alex|fred|george|ryan|guy|ardi|thomas|rishi|google uk english male/i;
+
+/** What the Android app offers in place of speechSynthesis, which a WebView lacks (android/src/…/Voice.java). */
+interface Droid {
+  voices(): string;
+  speak(id: string, text: string, name: string, lang: string, pitch: number, rate: number, volume: number): boolean;
+  stop(): void;
+}
+interface Bridged extends Window { SolmarVoice?: Droid; __solmarVoice?: (what: 'start' | 'word' | 'done' | 'fail', id: string, at: number) => void }
 
 const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(b, v));
 
@@ -38,14 +38,14 @@ export interface Utterance {
 }
 
 /**
- * Speaks through the browser's own voices. Where none exists for the language, or the browser
- * never starts talking, a soft syllable murmur carries the line so mouth and subtitles still move.
+ * Speaks through the browser's own voices, or the phone's in the Android app. Where none exists for the
+ * language the line passes in silence: mouth and subtitles move, and nothing pretends to be a voice.
  */
 class VoiceEngine {
   public enabled = true;
   public speaking = false;
   /** Which path carried the last line. */
-  public mode: 'speech' | 'murmur' | 'silent' = 'silent';
+  public mode: 'speech' | 'mute' | 'silent' = 'silent';
   /** Characters spoken so far, for subtitle highlighting. */
   public progress = 0;
   private token = 0;
@@ -55,7 +55,6 @@ class VoiceEngine {
   private pulse = 0;
   private lastPulseAt = 0;
   private timers: number[] = [];
-  private nodes: OscillatorNode[] = [];
   private readonly listeners = new Set<() => void>();
 
   public subscribe = (f: () => void): (() => void) => {
@@ -66,6 +65,29 @@ class VoiceEngine {
 
   private synth(): SpeechSynthesis | null {
     return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined' ? window.speechSynthesis : null;
+  }
+
+  private droid(): Droid | null { return typeof window !== 'undefined' ? (window as Bridged).SolmarVoice ?? null : null; }
+  private droidVoices: DroidVoice[] = [];
+  private speakDroid(d: Droid, u: Utterance, text: string, pitch: number, rate: number, mine: number): boolean {
+    if (!this.droidVoices.length) { try { this.droidVoices = JSON.parse(d.voices() || '[]') as DroidVoice[]; } catch { return false; } }
+    const who = pickDroid(getLanguage(), u.archetype, u.seed, this.droidVoices);
+    if (!who) return false;
+    const id = `s${mine}`;
+    let started = false;
+    (window as Bridged).__solmarVoice = (what, from, at) => {
+      if (from !== id || mine !== this.token) return;
+      if (what === 'start') { started = true; this.begin('speech'); }
+      else if (what === 'word') { this.progress = at; this.pulse = 1; this.lastPulseAt = performance.now(); this.changed(); }
+      else if (what === 'done' || started) this.finish();
+      else this.hush(text, rate, mine);
+    };
+    // The phone's voices already sound like people; the archetype only leans on them
+    const lean = 1 + (pitch - (TIMBRE[u.archetype].female ? 1.12 : 0.92)) * 0.75;
+    if (!d.speak(id, text, who.voice.name, who.voice.lang, clamp(who.bend * lean, 0.6, 1.5), rate * 0.97, audio.speechVolume)) return false;
+    this.timers.push(window.setTimeout(() => { if (mine === this.token && !started) { d.stop(); this.hush(text, rate, mine); } }, 4000));
+    this.timers.push(window.setTimeout(() => { if (mine === this.token && this.speaking) this.finish(); }, this.length * 2500 + 6000));
+    return true;
   }
 
   /** Best installed voice for the active language and the speaker's sex. */
@@ -97,10 +119,15 @@ class VoiceEngine {
     }
     const { pitch, rate } = voiceOf(u.archetype, u.seed, u.slider);
     this.length = Math.max(1, (text.length / 14.5) / rate);
+    const droid = this.droid();
+    if (droid) {
+      if (!this.speakDroid(droid, u, text, pitch, rate, mine)) this.hush(text, rate, mine);
+      return;
+    }
     const synth = this.synth();
     const voice = this.pick(u.archetype, u.seed);
     if (!synth || !voice) {
-      this.murmur(text, pitch, rate, mine);
+      this.hush(text, rate, mine);
       return;
     }
     const line = new SpeechSynthesisUtterance(text);
@@ -113,23 +140,23 @@ class VoiceEngine {
     line.onstart = () => { if (mine !== this.token) return; started = true; this.begin('speech'); };
     line.onboundary = (e) => { if (mine !== this.token) return; this.progress = e.charIndex; this.pulse = 1; this.lastPulseAt = performance.now(); };
     line.onend = () => { if (mine === this.token) this.finish(); };
-    line.onerror = (e) => { if (mine !== this.token || e.error === 'canceled' || e.error === 'interrupted') return; if (started) this.finish(); else this.murmur(text, pitch, rate, mine); };
+    line.onerror = (e) => { if (mine !== this.token || e.error === 'canceled' || e.error === 'interrupted') return; if (started) this.finish(); else this.hush(text, rate, mine); };
     try {
       synth.speak(line);
     } catch {
-      this.murmur(text, pitch, rate, mine);
+      this.hush(text, rate, mine);
       return;
     }
     // Some browsers accept a line and never say it
-    this.timers.push(window.setTimeout(() => { if (mine === this.token && !started) { synth.cancel(); this.murmur(text, pitch, rate, mine); } }, 1600));
+    this.timers.push(window.setTimeout(() => { if (mine === this.token && !started) { synth.cancel(); this.hush(text, rate, mine); } }, 1600));
     this.timers.push(window.setTimeout(() => { if (mine === this.token && this.speaking) this.finish(); }, this.length * 2500 + 5000));
   }
 
-  private begin(mode: 'speech' | 'murmur'): void {
+  private begin(mode: 'speech' | 'mute'): void {
     this.mode = mode;
     this.speaking = true;
     this.startedAt = performance.now();
-    audio.duck(true);
+    audio.duck(mode === 'speech');
     this.changed();
   }
   private finish(): void {
@@ -141,42 +168,16 @@ class VoiceEngine {
   }
   private clear(): void {
     this.timers.splice(0).forEach((t) => window.clearTimeout(t));
-    this.nodes.splice(0).forEach((n) => { try { n.stop(); } catch { /* already stopped */ } });
     this.speaking = false;
     this.current = null;
     audio.duck(false);
   }
 
-  /** Vowel-like syllable tones at the speaker's pitch. */
-  private murmur(text: string, pitch: number, rate: number, mine: number): void {
+  /** No voice to be had: the line goes by at reading pace without a sound. */
+  private hush(text: string, rate: number, mine: number): void {
     if (mine !== this.token) return;
-    const syllables = Math.min(90, Math.max(2, (text.match(/[aeiouy]+/gi) ?? []).length));
-    const step = 0.155 / rate;
-    this.length = syllables * step + 0.2;
-    this.begin('murmur');
-    const g = audio.graph();
-    if (g && g.ctx.state === 'running') {
-      const t0 = g.ctx.currentTime + 0.03;
-      const base = 128 * pitch;
-      for (let i = 0; i < syllables; i++) {
-        const at = t0 + i * step;
-        const o = g.ctx.createOscillator();
-        const f = g.ctx.createBiquadFilter();
-        const e = g.ctx.createGain();
-        o.type = 'sawtooth';
-        o.frequency.setValueAtTime(base * (1 + Math.sin(i * 1.7) * 0.09 - (i / syllables) * 0.08), at);
-        f.type = 'bandpass';
-        f.frequency.value = [520, 760, 1050, 640, 880][(text.charCodeAt(i % text.length) + i) % 5];
-        f.Q.value = 3.2;
-        e.gain.setValueAtTime(0.0001, at);
-        e.gain.linearRampToValueAtTime(0.16, at + step * 0.25);
-        e.gain.exponentialRampToValueAtTime(0.0001, at + step * 0.95);
-        o.connect(f).connect(e).connect(g.voice);
-        o.start(at);
-        o.stop(at + step);
-        this.nodes.push(o);
-      }
-    }
+    this.length = Math.max(1, text.length / 16 / rate);
+    this.begin('mute');
     const tick = (): void => {
       if (mine !== this.token) return;
       const k = (performance.now() - this.startedAt) / 1000 / this.length;
@@ -191,7 +192,7 @@ class VoiceEngine {
     this.token++;
     const was = this.speaking;
     this.clear();
-    try { this.synth()?.cancel(); } catch { /* nothing to cancel */ }
+    try { this.droid()?.stop(); this.synth()?.cancel(); } catch { /* nothing to cancel */ }
     if (was) this.changed();
   }
 

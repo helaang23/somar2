@@ -4,6 +4,10 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <!-- The game never goes online; some WebView versions refuse even in-app pages without this. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- From Android 11 on the phone's speech engine can only be found when it is asked for by name. -->
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
     <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Game" android:allowBackup="true" android:hardwareAccelerated="true" android:largeHeap="true"
         android:appCategory="game" android:usesCleartextTraffic="false">

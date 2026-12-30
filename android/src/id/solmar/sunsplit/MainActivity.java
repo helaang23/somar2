@@ -6,6 +6,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -37,11 +38,12 @@ public class MainActivity extends Activity {
     private static final Map<String, String> TYPES = new HashMap<>();
     static {
         String[][] t = {{"html", "text/html"}, {"js", "text/javascript"}, {"css", "text/css"}, {"wasm", "application/wasm"}, {"json", "application/json"},
-            {"woff2", "font/woff2"}, {"png", "image/png"}, {"jpg", "image/jpeg"}, {"webp", "image/webp"}, {"svg", "image/svg+xml"}, {"mp3", "audio/mpeg"}, {"glb", "model/gltf-binary"}};
+            {"woff2", "font/woff2"}, {"png", "image/png"}, {"jpg", "image/jpeg"}, {"webp", "image/webp"}, {"svg", "image/svg+xml"}, {"mp3", "audio/mpeg"}, {"ogg", "audio/ogg"}, {"glb", "model/gltf-binary"}};
         for (String[] p : t) TYPES.put(p[0], p[1]);
     }
 
     private WebView web;
+    private Voice voice;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -76,6 +78,11 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setTextZoom(100);
         web.setWebViewClient(new Client());
+        // Only the game's own pages ever load here, see Client
+        voice = new Voice(this, web);
+        web.addJavascriptInterface(voice, "SolmarVoice");
+        // Volume keys turn the game down, also in a silent moment
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         setContentView(web, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         web.loadUrl("https://" + HOST + "/index.html");
         hideBars();
@@ -109,6 +116,7 @@ public class MainActivity extends Activity {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Android took the memory back: start again from the title screen, saves are intact
+            hush();
             ((ViewGroup) view.getParent()).removeView(view);
             view.destroy();
             web = null;
@@ -154,6 +162,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         // The page hears "hidden": it saves the campaign and stops the sound
+        if (voice != null) voice.stop();
         if (web != null) web.onPause();
         super.onPause();
     }
@@ -162,14 +171,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null) web.onResume();
-        
     }
 
     @Override
     protected void onDestroy() {
+        hush();
         if (web != null) web.destroy();
         super.onDestroy();
     }
+
+    private void hush() { if (voice != null) voice.close(); voice = null; }
 
     private static boolean tooOld() {
         PackageInfo p = WebView.getCurrentWebViewPackage();
