@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { AT_REST, CharacterRigManager, type SoldierOptions } from '../game/CharacterRigManager';
 import { headScale } from '../game/MeshBuilder';
-import { createCharacterSurfaceArray } from '../game/SurfaceArrays';
+import { createCharacterSurfaces } from '../game/SurfaceArrays';
 import { FaceShape } from '../three/characterMeshBuilder';
 import { bodyScale, defaultFace } from '../three/faceDna';
 
@@ -32,7 +32,7 @@ export function mountProportionView(host: HTMLElement): void {
   gl.setSize(W, H);
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   gl.setScissorTest(true);
-  const rigs = new CharacterRigManager(gl, createCharacterSurfaceArray(1), { physical: false, nearDistance: 99, forceProcedural: true }, () => undefined, () => undefined);
+  const rigs = new CharacterRigManager(gl, createCharacterSurfaces(1, 256), { physical: false, nearDistance: 99, forceProcedural: true }, () => undefined, () => undefined);
   const look: SoldierOptions['look'] = { body: 'tunic', cape: 'none', hands: 'bare', legs: 'shoes', slung: [] };
   const cells = (['male', 'female'] as const).flatMap((g) => [0, Math.PI / 4, Math.PI / 2].map((yaw) => {
     const scene = new THREE.Scene();

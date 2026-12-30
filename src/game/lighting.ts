@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CSM } from 'three/addons/csm/CSM.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { TimeMood } from '../data/types';
 import { MOOD_CONFIGS, type MoodConfig } from './GraphicsProfile';
 import { SkySystem } from './SkySystem';
@@ -13,6 +14,16 @@ const STREET_FILL: Record<TimeMood, { sky: number; ground: number; power: number
   sunset: { sky: 0x9ea0c0, ground: 0x7c5c46, power: 1.4 },
   night: { sky: 0x4a7c90, ground: 0x3c3a34, power: 1.3 },
 };
+
+/** Soft boxes all round, for portraits, icons and the showcase; the open world reflects its own sky. */
+export function studioRoom(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const { texture } = pmrem.fromScene(room, 0.04);
+  room.dispose();
+  pmrem.dispose();
+  return texture;
+}
 
 type CompileHook = THREE.Material['onBeforeCompile'];
 

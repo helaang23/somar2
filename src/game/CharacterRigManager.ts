@@ -14,6 +14,7 @@ import {
   type ClipId, type Grip, type HorseLoco, type HumanLoco, type UpperAction,
 } from './CharacterClips';
 import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, wearsOver, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
+import type { CharacterSurfaces } from './SurfaceArrays';
 import { createCharacterMaterial, type Tint } from './CharacterMaterial';
 import { RIDER_ROOT, boneInverses, createBones, type RigKind } from './CharacterSkeleton';
 import type { GlbLibrary, GlbRig } from './GlbAssets';
@@ -845,7 +846,7 @@ export class CharacterRigManager {
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
-    private readonly surfaces: THREE.Texture,
+    private readonly surfaces: CharacterSurfaces,
     opts: { physical: boolean; nearDistance: number; forceProcedural: boolean },
     /** Lets the lighting system register new materials. */
     public readonly onMaterials: (root: THREE.Object3D) => void,

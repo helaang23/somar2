@@ -8,7 +8,7 @@ import { CULTURES } from '../data/cultures';
 import type { TroopDef } from '../data/types';
 import { motionOf, type ClipId, type Grip } from './CharacterClips';
 import { buildHorseGeometry, buildHumanGeometry, holdClassOf, plainFace } from './CharacterGeometry';
-import { LAYER } from './SurfaceArrays';
+import { LAYER, type CharacterSurfaces } from './SurfaceArrays';
 import { SKIN_PALETTE } from '../three/faceDna';
 import { createCharacterMaterial } from './CharacterMaterial';
 import { HB, BONES, RIDER_ROOT, boneInverses, type RigKind } from './CharacterSkeleton';
@@ -235,7 +235,7 @@ export class CrowdRenderer {
   public drawn = 0;
 
   /** `farAt`: metres beyond which the plainest silhouettes take over. */
-  constructor(private readonly parent: THREE.Object3D, private readonly surfaces: THREE.Texture, private readonly shadows: boolean, private readonly farAt: number, private readonly onNew: (o: THREE.Object3D) => void) {}
+  constructor(private readonly parent: THREE.Object3D, private readonly surfaces: CharacterSurfaces, private readonly shadows: boolean, private readonly farAt: number, private readonly onNew: (o: THREE.Object3D) => void) {}
 
   private book(kind: RigKind, grip: Grip): PoseBook {
     const key = kind === 'horse' ? 'horse' : `${grip.hold}${grip.shield}`;

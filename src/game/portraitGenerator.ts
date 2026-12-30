@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AT_REST, CharacterRigManager, type SoldierOptions } from './CharacterRigManager';
-import { createCharacterSurfaceArray } from './SurfaceArrays';
+import { bakedSize, createCharacterSurfaces } from './SurfaceArrays';
+import { studioRoom } from './lighting';
 import { IS_SOFTWARE_GL } from './lighting';
 
 const W = 176;
@@ -23,12 +24,14 @@ class PortraitStudio {
     this.renderer.setSize(W * k, H * k, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.25;
-    this.rigs = new CharacterRigManager(this.renderer, createCharacterSurfaceArray(1), { physical: false, nearDistance: 99, forceProcedural: true }, () => undefined, () => undefined);
+    this.rigs = new CharacterRigManager(this.renderer, createCharacterSurfaces(4, bakedSize()), { physical: false, nearDistance: 99, forceProcedural: true }, () => undefined, () => undefined);
     const key = new THREE.DirectionalLight(0xffdfb4, 3.4);
     key.position.set(2.2, 3.4, 4);
     const rim = new THREE.DirectionalLight(0x9db8d8, 2.2);
     rim.position.set(-3, 2.5, -3);
-    this.scene.add(key, rim, new THREE.HemisphereLight(0xcfc4b4, 0x3a2c20, 1.5));
+    this.scene.add(key, rim, new THREE.HemisphereLight(0xcfc4b4, 0x3a2c20, 0.55));
+    this.scene.environment = studioRoom(this.renderer);
+    this.scene.environmentIntensity = 0.62;
   }
 
   public paint(look: SoldierOptions, close: boolean): string {

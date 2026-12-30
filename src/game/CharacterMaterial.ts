@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bindWorldUniforms, patchMaterial } from './materials';
+import { ALBEDO_GAIN, type CharacterSurfaces } from './SurfaceArrays';
 import { patchCharacterFx } from './SurfaceFx';
 
 export interface Tint {
@@ -10,16 +11,18 @@ export interface Tint {
 /**
  * One shader for every character surface. Colour, roughness, metalness and pattern come from
  * vertex data; the faction tint is multiplied in only where the vertex tint mask allows it, so
- * skin, hair and bare steel can never take a team colour.
+ * skin, hair and bare steel can never take a team colour. The texture arrays add thread, rings,
+ * rivets and rust: `tDye.a` is bare metal, so the gaps in mail stay dull and rivets shine on cloth.
  */
-export function createCharacterMaterial(surfaces: THREE.Texture, tint: Tint, slot: 'all' | 'body' | 'cloth' | 'metal'): THREE.MeshStandardMaterial {
+export function createCharacterMaterial(surfaces: CharacterSurfaces, tint: Tint, slot: 'all' | 'body' | 'cloth' | 'metal'): THREE.MeshStandardMaterial {
   const base = { vertexColors: true, side: THREE.DoubleSide, roughness: 1, metalness: 1 };
   let mat: THREE.MeshStandardMaterial;
   if (slot === 'cloth') mat = new THREE.MeshPhysicalMaterial({ ...base, sheen: 0.35, sheenRoughness: 0.75, sheenColor: new THREE.Color(0xffeedd) });
   else if (slot === 'metal') mat = new THREE.MeshPhysicalMaterial({ ...base, anisotropy: 0.6, anisotropyRotation: Math.PI / 2 });
   else mat = new THREE.MeshStandardMaterial(base);
   const uniforms = {
-    tSurf: { value: surfaces },
+    tSurf: { value: surfaces.detail },
+    tDye: { value: surfaces.albedo },
     uCloth: { value: new THREE.Color(tint.cloth) },
     uTrim: { value: new THREE.Color(tint.trim) },
   };
@@ -44,7 +47,7 @@ export function createCharacterMaterial(surfaces: THREE.Texture, tint: Tint, slo
       .replace(
         '#include <common>',
         /* glsl */ `#include <common>
-        uniform highp sampler2DArray tSurf;
+        uniform highp sampler2DArray tSurf, tDye;
         uniform vec3 uCloth, uTrim;
         varying vec4 vSurf;
         varying vec2 vSUv;`
@@ -53,11 +56,18 @@ export function createCharacterMaterial(surfaces: THREE.Texture, tint: Tint, slo
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
         vec4 sDet = texture(tSurf, vec3(vSUv, floor(vSurf.w + 0.5)));
+        vec4 sDye = texture(tDye, vec3(vSUv, floor(vSurf.w + 0.5)));
         float mCloth = step(0.75, vSurf.z), mTrim = step(0.25, vSurf.z) - mCloth;
-        diffuseColor.rgb *= mix(mix(vec3(1.0), uTrim, mTrim), uCloth, mCloth) * mix(1.0, sDet.a, 0.85);`
+        vec3 dyed = mix(mix(vec3(1.0), uTrim, mTrim), uCloth, mCloth);
+        // Plant dyes: never as loud as the banner they are matched to
+        dyed = mix(dyed, vec3(dot(dyed, vec3(0.3, 0.55, 0.15))) * vec3(1.06, 1.0, 0.92), 0.3 * max(mCloth, mTrim));
+        float plated = step(0.5, vSurf.y);
+        float stud = sDye.a * (1.0 - plated);
+        diffuseColor.rgb = mix(diffuseColor.rgb * dyed, vec3(0.5, 0.37, 0.18), stud);
+        diffuseColor.rgb *= sDye.rgb * %GAIN% * mix(1.0, sDet.a, 0.6);`.replace('%GAIN%', ALBEDO_GAIN.toFixed(1))
       )
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(vSurf.x * sDet.b, 0.08, 1.0);')
-      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.y;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(mix(vSurf.x, 0.42, stud) * sDet.b * 1.3, 0.08, 1.0);')
+      .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = mix(stud, vSurf.y * sDye.a, plated);')
       .replace(
         '#include <normal_fragment_maps>',
         /* glsl */ `

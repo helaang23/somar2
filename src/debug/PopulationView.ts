@@ -5,7 +5,7 @@ import { TROOPS } from '../data/troops';
 import type { CultureId } from '../data/types';
 import { AT_REST, CharacterRigManager, type SoldierOptions } from '../game/CharacterRigManager';
 import { civilDress } from '../game/characterEquipmentSync';
-import { createCharacterSurfaceArray } from '../game/SurfaceArrays';
+import { createCharacterSurfaces } from '../game/SurfaceArrays';
 import { faceFromSeed, heightCm, soldierScale } from '../three/faceDna';
 
 /** `?debug=rakyat&budaya=qazari&wajah=1`: townsfolk and soldiers of one realm in a row, drawn from its profile. */
@@ -22,7 +22,7 @@ export function mountPopulationView(host: HTMLElement): void {
   gl.setSize(W, H);
   gl.toneMapping = THREE.ACESFilmicToneMapping;
   gl.setScissorTest(true);
-  const rigs = new CharacterRigManager(gl, createCharacterSurfaceArray(1), { physical: false, nearDistance: 99, forceProcedural: true }, () => undefined, () => undefined);
+  const rigs = new CharacterRigManager(gl, createCharacterSurfaces(1, 256), { physical: false, nearDistance: 99, forceProcedural: true }, () => undefined, () => undefined);
   const dyes = ['#7a5a3a', '#5f6b46', '#7d4a38', '#4c5f70', '#8a7448', '#6a4a5c', '#565248'];
   const folk: { o: SoldierOptions; cm: number }[] = Array.from({ length: close ? 14 : 9 }, (_, n) => {
     const i = n + first;

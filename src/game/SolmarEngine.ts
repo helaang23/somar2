@@ -87,7 +87,7 @@ import { FieldBadges } from './FieldBadges';
 import { fbm, smoothstep } from './noise';
 import { CombatParticles, createDustMotes } from './Particles';
 import { PostPipeline } from './PostPipeline';
-import { createCharacterSurfaceArray, createTerrainArrays, type TerrainArrays } from './SurfaceArrays';
+import { createCharacterSurfaces, createTerrainArrays, type CharacterSurfaces, type TerrainArrays } from './SurfaceArrays';
 import { buildTerrainGeometry, createTerrainMaterial } from './TerrainMaterial';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { WaterSurface } from './WaterSurface';
@@ -386,7 +386,7 @@ export class SolmarEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextureSet;
-  private surfaces: THREE.Texture;
+  private surfaces: CharacterSurfaces;
   private terrainArrays: TerrainArrays;
   private kit: PropKit;
   private foliage: FoliageLibrary;
@@ -648,7 +648,7 @@ export class SolmarEngine {
 
     const aniso = IS_SOFTWARE_GL ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.textures = createProceduralTextures(aniso);
-    this.surfaces = createCharacterSurfaceArray(aniso);
+    this.surfaces = createCharacterSurfaces(aniso, this.spec.tier === 'low' ? 128 : 256);
     this.terrainArrays = createTerrainArrays(aniso);
     setSurfaceProfile(this.spec.fx);
     this.kit = new PropKit(this.textures, this.spec.physical);
@@ -5025,7 +5025,8 @@ export class SolmarEngine {
     this.kit.dispose();
     this.terrainArrays.albedo.dispose();
     this.terrainArrays.detail.dispose();
-    this.surfaces.dispose();
+    this.surfaces.detail.dispose();
+    this.surfaces.albedo.dispose();
     this.textures.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {

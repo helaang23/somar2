@@ -19,25 +19,40 @@ export interface Surface {
 export type Weights = [number, number, number]; // bone a, bone b, weight of b
 export type V3 = [number, number, number];
 
-const cloth = (color: number, tint = 0): Surface => ({ slot: 1, color, rough: 0.92, metal: 0, layer: LAYER.weave, tint, density: 11 });
+const cloth = (color: number, tint = 0): Surface => ({ slot: 1, color, rough: 0.94, metal: 0, layer: LAYER.weave, tint, density: 9 });
+const iron = (color: number, rough: number, layer: number, density: number, metal = 0.9): Surface => ({ slot: 2, color, rough, metal, layer, density });
+const hide = (color: number, rough: number, layer: number, density: number): Surface => ({ slot: 0, color, rough, metal: 0, layer, density });
+/** Undyed wool and linen, vegetable-tanned hides, iron that has seen weather and old gold: nothing here shouts. */
 export const S = {
-  tintCloth: cloth(0xffffff, 1),
-  tintTrim: { ...cloth(0xffffff, 0.5), layer: LAYER.weave },
-  linen: cloth(0xa4926f),
-  quilt: { ...cloth(0x94835f), layer: LAYER.weave, density: 9 },
-  darkCloth: cloth(0x3a322a),
-  mail: { slot: 2, color: 0xa7adb2, rough: 0.38, metal: 0.85, layer: LAYER.mail, density: 9 } as Surface,
-  lamellar: { slot: 2, color: 0xb4b6b4, rough: 0.34, metal: 0.84, layer: LAYER.lamellar, density: 4.2 } as Surface,
-  lamellarBrass: { slot: 2, color: 0xc89a4c, rough: 0.34, metal: 0.86, layer: LAYER.lamellar, density: 4.2 } as Surface,
-  steel: { slot: 2, color: 0xc4cad0, rough: 0.3, metal: 0.92, layer: LAYER.steel, density: 3 } as Surface,
-  darkSteel: { slot: 2, color: 0x6e757c, rough: 0.36, metal: 0.88, layer: LAYER.steel, density: 3 } as Surface,
-  blade: { slot: 2, color: 0xdde3e8, rough: 0.22, metal: 0.95, layer: LAYER.steel, density: 1.4 } as Surface,
-  brass: { slot: 2, color: 0xb88f48, rough: 0.33, metal: 0.9, layer: LAYER.steel, density: 3 } as Surface,
-  leather: { slot: 0, color: 0x6a4a30, rough: 0.78, metal: 0, layer: LAYER.leather, density: 4 } as Surface,
-  darkLeather: { slot: 0, color: 0x3c2a1e, rough: 0.74, metal: 0, layer: LAYER.leather, density: 4 } as Surface,
-  wood: { slot: 0, color: 0x8a6844, rough: 0.82, metal: 0, layer: LAYER.wood, density: 2 } as Surface,
-  fur: { slot: 0, color: 0x5a4331, rough: 0.98, metal: 0, layer: LAYER.hair, density: 6 } as Surface,
-  string: { slot: 0, color: 0xd8ccb0, rough: 0.8, metal: 0, layer: LAYER.plain } as Surface,
+  tintCloth: cloth(0xf4efe6, 1),
+  tintTrim: cloth(0xf4efe6, 0.5),
+  /** Side colour on a rivetted coat of plates, on plaid and on padding. */
+  tintBrig: { ...cloth(0xf0e8dc, 1), layer: LAYER.brigandine, density: 3.4 },
+  tintPlaid: { ...cloth(0xffffff, 1), layer: LAYER.tartan, density: 3 },
+  tintQuilt: { ...cloth(0xf4efe6, 1), layer: LAYER.quilt, density: 4 },
+  linen: cloth(0xa39474),
+  ochre: cloth(0x8f7440),
+  quilt: { ...cloth(0x978864), layer: LAYER.quilt, density: 4 },
+  darkCloth: cloth(0x40382f),
+  mail: iron(0x8f9494, 0.46, LAYER.mail, 9),
+  lamellar: iron(0x92928c, 0.46, LAYER.lamellar, 4.2),
+  lamellarBrass: iron(0x967242, 0.46, LAYER.lamellar, 4.2),
+  scale: iron(0x90938f, 0.46, LAYER.scale, 4),
+  scaleBrass: iron(0x937040, 0.46, LAYER.scale, 4),
+  brigandine: { ...cloth(0x5a4a3a), layer: LAYER.brigandine, density: 3.4 },
+  steel: iron(0x9ea3a5, 0.42, LAYER.steel, 3, 0.94),
+  darkSteel: iron(0x62676b, 0.42, LAYER.steel, 3),
+  blade: iron(0xd2d6d8, 0.24, LAYER.steel, 0.9, 0.96),
+  brass: iron(0x947140, 0.45, LAYER.steel, 3),
+  chased: iron(0xa07c46, 0.42, LAYER.chased, 9),
+  leather: hide(0x654831, 0.74, LAYER.leather, 4),
+  darkLeather: hide(0x3b2b20, 0.7, LAYER.leather, 4),
+  wood: hide(0x82664a, 0.82, LAYER.wood, 2),
+  plank: hide(0x86694c, 0.84, LAYER.plank, 2),
+  fur: hide(0x5a4838, 1, LAYER.fur, 5),
+  string: hide(0xcbbfa4, 0.8, LAYER.plain, 4),
+  /** Openings one cannot see into. */
+  gap: hide(0x0a0908, 1, LAYER.plain, 4),
 };
 export const skinOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.8, metal: 0, tint: 0.12, layer: LAYER.skin, density: 30 });
 export const hairOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.86, metal: 0, layer: LAYER.hair, density: 6 });
@@ -165,6 +180,8 @@ export class Builder {
     const width = pts[Math.floor(rows / 2)].reduce((w, p, j, r) => (j ? w + p.distanceTo(r[j - 1]) : 0), 0);
     const dens = s.density ?? 4;
     // Whole repeats around a ring keep its UV seam invisible
+    // Scales, lames and rivet rows hang downwards whichever way the grid was laid
+    const hung = (s.layer === LAYER.scale || s.layer === LAYER.brigandine || s.layer === LAYER.lamellar) && centroids[rows - 1].y > centroids[0].y ? -1 : 1;
     const uSpan = o.wrap ? Math.max(1, Math.round(width * dens)) : width * dens;
     for (let i = 0; i < rows; i++) {
       if (i) along += centroids[i].distanceTo(centroids[i - 1]) || pts[i][0].distanceTo(pts[i - 1][0]);
@@ -182,7 +199,7 @@ export class Builder {
         if (o.along) this.way.push(...o.along(i, j).toArray());
         if (o.uvAt) this.uv.push(...o.uvAt(i, j));
         else if (o.flat) this.uv.push(...o.flat(p));
-        else this.uv.push((j / (cols - 1)) * uSpan, along * dens);
+        else this.uv.push((j / (cols - 1)) * uSpan, along * dens * hung);
         this.c.setHex(s.color);
         if (o.paint) o.paint(p, i, j, this.c);
         this.col.push(this.c.r, this.c.g, this.c.b);

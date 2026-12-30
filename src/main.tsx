@@ -7,4 +7,5 @@ const root = document.getElementById('root')!;
 const debug = new URLSearchParams(location.search).get('debug');
 if (debug === 'proporsi') void import('./debug/ProportionView').then((m) => m.mountProportionView(root));
 else if (debug === 'rakyat') void import('./debug/PopulationView').then((m) => m.mountPopulationView(root));
+else if (debug === 'pameran') void import('./debug/ShowcaseView').then((m) => m.mountShowcase(root));
 else createRoot(root).render(<App />);

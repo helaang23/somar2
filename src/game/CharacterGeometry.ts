@@ -356,10 +356,10 @@ function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): v
     }
     case 'great': {
       lathe([[-0.135, 0.108], [-0.06, 0.114], [0.03, 0.116], [0.09, 0.108], [0.125, 0.09], [0.135, 0.05]], S.steel, 0.004, 1.1, 'end');
-      b.box([0, cy + 0.018, 0.13], [0.19, 0.012, 0.012], { ...S.darkSteel, color: 0x08080a, metal: 0, rough: 1 }, H);
+      b.box([0, cy + 0.018, 0.13], [0.19, 0.012, 0.012], S.gap, H);
       b.box([0, cy - 0.045, 0.133], [0.018, 0.17, 0.012], S.brass, H);
       b.box([0, cy + 0.04, 0.131], [0.18, 0.018, 0.012], S.brass, H);
-      if (hi) for (let i = 0; i < 8; i++) b.ball([(i % 2 ? 1 : -1) * (0.03 + (i >> 2) * 0.022), cy - 0.05 - ((i >> 1) % 2) * 0.03, 0.128], [0.005, 0.005, 0.004], 4, 6, { ...S.darkSteel, color: 0x08080a, metal: 0 }, H);
+      if (hi) for (let i = 0; i < 8; i++) b.ball([(i % 2 ? 1 : -1) * (0.03 + (i >> 2) * 0.022), cy - 0.05 - ((i >> 1) % 2) * 0.03, 0.128], [0.005, 0.005, 0.004], 4, 6, S.gap, H);
       curtain(S.mail, -0.1, -0.2, 0.106, 0.15, 0.4);
       return;
     }
