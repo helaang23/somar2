@@ -248,7 +248,9 @@ export const WalkScreen: React.FC = () => {
 /** Thumb stick; the rest of the screen turns the view. */
 const Stick: React.FC<{ engine: NonNullable<ReturnType<typeof useGame>['engine']>; left: boolean }> = ({ engine, left }) => {
   const { input } = engine;
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  // Moved by hand: redrawing the interface for every touch report costs frames
+  const knob = useRef<HTMLElement>(null);
+  const setKnob = (k: { x: number; y: number }): void => { if (knob.current) knob.current.style.transform = `translate(${k.x}px, ${k.y}px)`; };
   const from = useRef<{ x: number; y: number } | null>(null);
   const drop = (): void => { from.current = null; setKnob({ x: 0, y: 0 }); input.touchMoveX = 0; input.touchMoveZ = 0; input.touchSprint = false; };
   useEffect(() => drop, []);
@@ -266,7 +268,7 @@ const Stick: React.FC<{ engine: NonNullable<ReturnType<typeof useGame>['engine']
   return (
     <div data-joystick className="pointer-events-auto absolute bottom-6 flex h-28 w-28 items-center justify-center rounded-full border-2 border-gold/60 bg-ink/55" style={{ [left ? 'left' : 'right']: 24, touchAction: 'none' }}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); from.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; move(e); }} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
-      <i className="h-12 w-12 rounded-full border-2 border-gold bg-on/80" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
+      <i className="h-12 w-12 rounded-full border-2 border-gold bg-on/80" ref={knob} />
     </div>
   );
 };

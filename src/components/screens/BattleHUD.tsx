@@ -202,9 +202,12 @@ const Helm: React.FC<{ b: BattleSnapshot; engine: SolmarEngine; touch: boolean }
 const Touch: React.FC<{ engine: SolmarEngine; settings: GameSettings; ranged: boolean; b: BattleSnapshot }> = ({ engine, settings, ranged, b }) => {
   const { input } = engine;
   const cfg = settings.hudElements;
-  const [knob, setKnob] = useState({ x: 0, y: 0 });
+  // Moved by hand: redrawing the interface for every touch report costs frames
+  const knob = useRef<HTMLElement>(null);
+  const setKnob = (k: { x: number; y: number }): void => { if (knob.current) knob.current.style.transform = `translate(${k.x}px, ${k.y}px)`; };
   const joy = useRef<{ x: number; y: number } | null>(null);
   const atk = useRef<{ x: number; y: number } | null>(null);
+  const blk = useRef<{ x: number; y: number } | null>(null);
   const next = useRef(0);
   const near = settings.leftHanded ? 'left' : 'right';
   const far = settings.leftHanded ? 'right' : 'left';
@@ -227,13 +230,13 @@ const Touch: React.FC<{ engine: SolmarEngine; settings: GameSettings; ranged: bo
   const dirOf = (dx: number, dy: number): AttackDir => (Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy < 0 ? 'up' : 'down');
   return (
     <div data-touch>
-      <div className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-gold/60 bg-ink/55" style={spot('joystick', far, 116)} data-joystick onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); joy.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; move(e); }} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}><div className="h-12 w-12 rounded-full border border-gold/60 bg-gold/70" style={{ transform: `translate(${knob.x}px,${knob.y}px)` }} /></div>
+      <div className="pointer-events-auto absolute flex items-center justify-center rounded-full border-2 border-gold/60 bg-ink/55" style={spot('joystick', far, 116)} data-joystick onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); joy.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; move(e); }} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}><div className="h-12 w-12 rounded-full border border-gold/60 bg-gold/70" ref={knob as React.RefObject<HTMLDivElement>} /></div>
       <button className={round} style={spot('attack', near, 82)} data-attack aria-label={t('bhud.attack')}
         onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); atk.current = { x: e.clientX, y: e.clientY }; if (ranged) input.touchAiming = true; }}
-        onPointerMove={(e) => { if (atk.current && ranged) { engine.look(e.movementX, e.movementY); } }}
+        onPointerMove={(e) => { if (atk.current && ranged) { engine.look(e.clientX - atk.current.x, e.clientY - atk.current.y); atk.current = { x: e.clientX, y: e.clientY }; } }}
         onPointerUp={(e) => { const s = atk.current; atk.current = null; if (!s) return; if (ranged) { input.touchAiming = false; input.triggerRangedRelease(); return; } const dx = e.clientX - s.x; const dy = e.clientY - s.y; if (Math.hypot(dx, dy) > 16) input.triggerAttack(dirOf(dx, dy)); else if (settings.simpleTapAttack) input.triggerAttack((['right', 'left', 'up'] as const)[next.current++ % 3]); }}
         onPointerCancel={() => { atk.current = null; input.touchAiming = false; }}>{ranged ? <Target size={30} /> : <Sword size={30} />}</button>
-      <button className={round} style={spot('block', near, 62)} data-block aria-label={t('bhud.block')} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); atk.current = null; input.touchBlocking = true; if (b.incomingDir) input.setStance(b.incomingDir); }} onPointerMove={(e) => { if (input.touchBlocking && Math.hypot(e.movementX, e.movementY) > 3) input.setStance(dirOf(e.movementX, e.movementY)); }} onPointerUp={() => { input.touchBlocking = false; }} onPointerCancel={() => { input.touchBlocking = false; }}><Shield size={24} /></button>
+      <button className={round} style={spot('block', near, 62)} data-block aria-label={t('bhud.block')} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); blk.current = { x: e.clientX, y: e.clientY }; input.touchBlocking = true; if (b.incomingDir) input.setStance(b.incomingDir); }} onPointerMove={(e) => { const o = blk.current; if (!o || !input.touchBlocking) return; const dx = e.clientX - o.x; const dy = e.clientY - o.y; if (Math.hypot(dx, dy) > 12) { input.setStance(dirOf(dx, dy)); blk.current = { x: e.clientX, y: e.clientY }; } }} onPointerUp={() => { input.touchBlocking = false; }} onPointerCancel={() => { input.touchBlocking = false; }}><Shield size={24} /></button>
       <button className={round} style={spot('jump', near, 48)} aria-label={t('bhud.jump')} onClick={() => input.triggerJump()}><ArrowUp size={20} /></button>
       <button className={round} style={spot('kick', near, 48)} aria-label={t('bhud.kick')} onClick={() => input.triggerKick()}><Footprints size={18} /></button>
       <button className={`${round} flex-col text-[10px] leading-none`} style={spot('weaponArc', near, 52)} data-weapon aria-label={t('bhud.weapon')} onClick={() => input.triggerCycleWeapon()}><Repeat size={15} />{b.maxAmmo > 0 ? b.ammo : ''}</button>

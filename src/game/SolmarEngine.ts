@@ -615,6 +615,7 @@ export class SolmarEngine {
   // Bound event listeners
   private onPointerDownB: (e: PointerEvent) => void;
   private onPointerMoveB: (e: PointerEvent) => void;
+  private onPointerCancelB: (e: PointerEvent) => void;
   private onPointerUpB: (e: PointerEvent) => void;
   private onWheelB: (e: WheelEvent) => void;
   private onContextMenuB: (e: MouseEvent) => void;
@@ -680,6 +681,7 @@ export class SolmarEngine {
     this.onPointerDownB = (e) => this.handlePointerDown(e);
     this.onPointerMoveB = (e) => this.handlePointerMove(e);
     this.onPointerUpB = (e) => this.handlePointerUp(e);
+    this.onPointerCancelB = (e) => this.handlePointerUp(e, true);
     this.onWheelB = (e) => this.handleWheel(e);
     this.onContextMenuB = (e) => { e.preventDefault(); };
     this.onContextLostB = (e) => { e.preventDefault(); this.contextLost = true; };
@@ -690,7 +692,7 @@ export class SolmarEngine {
     dom.addEventListener('pointerdown', this.onPointerDownB);
     window.addEventListener('pointermove', this.onPointerMoveB);
     window.addEventListener('pointerup', this.onPointerUpB);
-    window.addEventListener('pointercancel', this.onPointerUpB);
+    window.addEventListener('pointercancel', this.onPointerCancelB);
     dom.addEventListener('wheel', this.onWheelB, { passive: true });
     dom.addEventListener('contextmenu', this.onContextMenuB);
     dom.addEventListener('webglcontextlost', this.onContextLostB);
@@ -1490,6 +1492,9 @@ export class SolmarEngine {
     this.onStroll({ near, door: door ? door.to : null, tags, alarm: w.alarm, watched: w.people.some((p) => p.guard && Math.hypot(p.actor.rig.root.position.x - w.x, p.actor.rig.root.position.z - w.z) < 12) });
   }
 
+  /** Length of the arm the camera hangs on, eased. */
+  private boom = 3.9;
+  private readonly pivot = { y: NaN, side: 0.62 };
   /** Over the shoulder, pulled in whenever a wall or a stack of goods would come between. */
   private tickWalkCamera(dt: number): void {
     const w = this.walk;
@@ -1516,11 +1521,9 @@ export class SolmarEngine {
       dist = k;
     }
     const cam = this.camera.position;
-    const g = 1 - Math.exp(-dt * 13);
-    cam.x += (tx - dx * dist - cam.x) * g;
-    cam.y += (ty - dy * dist - cam.y) * g;
-    cam.z += (tz - dz * dist - cam.z) * g;
-    if (dt >= 1) cam.set(tx - dx * dist, ty - dy * dist, tz - dz * dist);
+    // The lens turns about the hero as one piece; only its distance is eased, quick to close and slow to open
+    this.boom = dt >= 1 ? dist : THREE.MathUtils.damp(this.boom, dist, dist < this.boom ? 16 : 5, dt);
+    cam.set(tx - dx * this.boom, ty - dy * this.boom, tz - dz * this.boom);
     this.camera.lookAt(cam.x + dx * 10, cam.y + dy * 10, cam.z + dz * 10);
   }
 
@@ -1654,6 +1657,8 @@ export class SolmarEngine {
     this.campaignCamFocus.set(state.partyX, 1.5, state.partyZ);
     this.orbitDist = 42;
     this.orbitPitch = 0.72;
+    this.mapFree = false;
+    this.mapEye.y = NaN;
     this.finishScene();
   }
 
@@ -2778,8 +2783,7 @@ export class SolmarEngine {
   public look(dx: number, dy: number): void {
     this.input.addLookDelta(dx, dy);
     const k = 0.005 * this.settings.lookSensitivity;
-    this.battleCamYaw -= dx * k;
-    this.battleCamPitch = Math.max(-0.5, Math.min(0.85, this.battleCamPitch + dy * k * 0.8));
+    this.turn(-dx * k, dy * k * 0.8);
   }
 
   public setPaused(on: boolean): void {
@@ -3040,10 +3044,15 @@ export class SolmarEngine {
     audio.unlock();
     if (e.pointerType === 'touch') {
       this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.fingers.size === 2) { this.spread = this.fingerSpread(); this.twist = this.fingerAngle(); return; }
+      if (this.fingers.size === 2) { this.spread = this.fingerSpread(); this.twist = this.fingerAngle(); this.pinchAt = this.fingerMiddle(); return; }
+      // The finger already turning the view keeps it
+      if (this.fingers.size > 2 || (this.dragging && this.fingers.has(this.lookId))) return;
     }
+    this.lookId = e.pointerId;
     this.dragging = true;
     this.dragDist = 0;
+    this.downX = e.clientX;
+    this.downY = e.clientY;
     this.lastPx = e.clientX;
     this.lastPy = e.clientY;
     if (this.mode === 'battle' && this.commanding) {
@@ -3056,9 +3065,42 @@ export class SolmarEngine {
       if (e.pointerType === 'mouse' && this.battleRunning && document.pointerLockElement !== this.renderer.domElement) {
         try { void Promise.resolve(this.renderer.domElement.requestPointerLock?.()).catch(() => undefined); } catch { /* drag to look instead */ }
       }
+      // A thumb on the field only looks around; blows have their own button
+      if (e.pointerType !== 'mouse') return;
       if (e.button === 0) this.input.setMouseAttack(true);
       if (e.button === 2) this.input.setRightBlock(true);
     }
+  }
+  /** The pointer that turns the view. The other thumb, on the stick, must never be taken for it. */
+  private lookId = -1;
+  private downX = 0;
+  private downY = 0;
+  private pinchAt = { x: 0, y: 0 };
+  private fingerMiddle(): { x: number; y: number } {
+    const [a, b] = [...this.fingers.values()];
+    return b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } : { x: 0, y: 0 };
+  }
+
+  /** Turning still owed to the view, in radians. Paid out over a few frames, so uneven touch reports look even. */
+  private readonly owed = { yaw: 0, pitch: 0 };
+  private turn(yaw: number, pitch: number): void { this.owed.yaw += yaw; this.owed.pitch += pitch; }
+  private payTurn(dt: number): void {
+    const o = this.owed;
+    if (!o.yaw && !o.pitch) return;
+    const rate = document.pointerLockElement === this.renderer.domElement ? 60 : this.mode === 'campaign' || this.mode === 'studio' ? 13 : 24;
+    const k = Math.abs(o.yaw) + Math.abs(o.pitch) < 0.0004 ? 1 : 1 - Math.exp(-dt * rate);
+    const yaw = o.yaw * k;
+    const pitch = o.pitch * k;
+    o.yaw -= yaw;
+    o.pitch -= pitch;
+    if (this.mode === 'campaign') {
+      this.orbitYaw += yaw;
+      this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + pitch, 0.32, 1.22);
+    } else if (this.mode === 'studio') this.studioYaw += yaw;
+    else if (this.mode === 'walk' || this.mode === 'battle') {
+      this.battleCamYaw += yaw;
+      this.battleCamPitch = THREE.MathUtils.clamp(this.battleCamPitch + pitch, this.mode === 'walk' ? -0.3 : -0.5, this.mode === 'walk' ? 0.8 : 0.85);
+    } else o.yaw = o.pitch = 0;
   }
 
   private twist = 0;
@@ -3074,20 +3116,26 @@ export class SolmarEngine {
   private handlePointerMove(e: PointerEvent): void {
     const finger = this.fingers.get(e.pointerId);
     if (finger) { finger.x = e.clientX; finger.y = e.clientY; }
-    if (this.spread && this.fingers.size > 1 && this.mode !== 'battle') {
+    if (this.spread && this.fingers.size > 1 && this.mode !== 'battle' && this.mode !== 'walk') {
+      if (!finger) return;
       const now = this.fingerSpread();
       const by = Math.log(this.spread / now);
       this.spread = now;
       const angle = this.fingerAngle();
       const turn = Math.atan2(Math.sin(angle - this.twist), Math.cos(angle - this.twist));
       this.twist = angle;
-      if (this.mode === 'campaign') this.orbitYaw += turn;
+      const mid = this.fingerMiddle();
+      if (this.mode === 'campaign') {
+        this.turn(turn, 0);
+        this.panMap(mid.x - this.pinchAt.x, mid.y - this.pinchAt.y);
+      }
+      this.pinchAt = mid;
       if (this.mode === 'campaign') this.orbitDist = Math.max(16, Math.min(110, this.orbitDist * Math.exp(by)));
       if (this.mode === 'studio') this.zoomStudio(by * 1.2);
       return;
     }
     const locked = this.mode === 'battle' && document.pointerLockElement === this.renderer.domElement;
-    if (!this.dragging && !locked) return;
+    if (!locked && (!this.dragging || e.pointerId !== this.lookId)) return;
     // Browsers report one wild jump when the pointer is captured
     const jump = locked && !this.wasLocked;
     this.wasLocked = locked;
@@ -3097,7 +3145,8 @@ export class SolmarEngine {
     const dy = locked ? cap(e.movementY) : e.clientY - this.lastPy;
     this.lastPx = e.clientX;
     this.lastPy = e.clientY;
-    this.dragDist += Math.hypot(dx, dy);
+    // How far from where it landed, not how much it trembled on the way
+    this.dragDist = Math.max(this.dragDist, Math.hypot(e.clientX - this.downX, e.clientY - this.downY));
     if (this.mode === 'battle' && this.commanding) {
       const g = this.drag ? this.groundAt(e) : null;
       if (g && this.drag) { this.drag.bx = g.x; this.drag.bz = g.z; }
@@ -3105,7 +3154,7 @@ export class SolmarEngine {
     }
 
     if (this.mode === 'studio') {
-      this.studioYaw += dx * 0.012;
+      this.turn(dx * 0.012, 0);
       this.studioSpin = false;
     } else if (this.mode === 'forge' && this.forgeWeaponGroup) {
       this.forgeWeaponGroup.rotation.y += dx * 0.014;
@@ -3113,26 +3162,35 @@ export class SolmarEngine {
     } else if (this.mode === 'dialogue') {
       this.dialogueSway = THREE.MathUtils.clamp(this.dialogueSway + dx * 0.004, -0.5, 0.5);
     } else if (this.mode === 'campaign') {
-      this.orbitYaw -= dx * 0.006;
-      this.orbitPitch = Math.max(0.32, Math.min(1.22, this.orbitPitch + dy * 0.005));
+      if (this.dragDist >= this.slop(e)) this.turn(-dx * 0.006, dy * 0.005);
     } else if (this.mode === 'walk') {
       const k = 0.0055 * this.settings.lookSensitivity;
-      this.battleCamYaw -= dx * k;
-      this.battleCamPitch = THREE.MathUtils.clamp(this.battleCamPitch + dy * k * 0.7, -0.3, 0.8);
+      this.turn(-dx * k, dy * k * 0.7);
     } else if (this.mode === 'battle') {
       this.input.addLookDelta(dx, dy);
       const k = (locked ? 0.0026 : 0.005) * this.settings.lookSensitivity;
-      this.battleCamYaw -= dx * k;
-      this.battleCamPitch = Math.max(-0.5, Math.min(0.85, this.battleCamPitch + dy * k * 0.8));
+      this.turn(-dx * k, dy * k * 0.8);
     }
   }
 
-  private handlePointerUp(e: PointerEvent): void {
-    this.fingers.delete(e.pointerId);
+  /** A fingertip rolls as it lifts; a mouse does not. */
+  private slop(e: PointerEvent): number { return e.pointerType === 'mouse' ? 6 : 14; }
+
+  private handlePointerUp(e: PointerEvent, cancelled = false): void {
+    const mineToo = this.fingers.delete(e.pointerId);
     const pinched = this.spread > 0;
-    if (!this.fingers.size) this.spread = 0;
+    if (this.fingers.size < 2) this.spread = 0;
+    if (pinched && this.fingers.size === 1 && this.mode !== 'battle' && this.mode !== 'walk') {
+      // The finger left behind takes over from where it is, and no longer counts as a tap
+      const [[id, at]] = [...this.fingers];
+      this.lookId = id; this.lastPx = at.x; this.lastPy = at.y; this.dragging = true; this.dragDist = 999;
+      return;
+    }
+    // Another thumb lifting (off the stick, say) does not end the turn
+    if (this.dragging && e.pointerId !== this.lookId) return;
+    if (!this.dragging && !mineToo && e.pointerType !== 'mouse') return;
     // A press that began on a button or panel is never a click on the world
-    const wasClick = this.dragging && !pinched && this.dragDist < 8;
+    const wasClick = this.dragging && !cancelled && !pinched && this.dragDist < this.slop(e);
     this.dragging = false;
     if (this.mode === 'battle' && this.commanding) { if (this.drag) this.commitDrag(); return; }
     if (this.mode === 'battle') {
@@ -3178,6 +3236,7 @@ export class SolmarEngine {
         const pt = gHits[0].point;
         const clampedX = Math.max(-WORLD_HALF_SIZE + 8, Math.min(WORLD_HALF_SIZE - 8, pt.x));
         const clampedZ = Math.max(-WORLD_HALF_SIZE + 8, Math.min(WORLD_HALF_SIZE - 8, pt.z));
+        this.mapFree = false;
         const onWater = getCampaignBiome(clampedX, clampedZ) === 'sea';
         audio.playClick();
         this.onCampaignMoveTarget?.(clampedX, clampedZ, onWater);
@@ -3242,6 +3301,7 @@ export class SolmarEngine {
     }
 
     const inp = this.input.consume();
+    this.payTurn(dt);
     let visualDt = dt;
 
     if (this.mode === 'menu') {
@@ -3420,30 +3480,49 @@ export class SolmarEngine {
   }
 
   private stockTick = 0;
+  /** Set while the player looks elsewhere than at the own party; a new order brings the view back. */
+  private mapFree = false;
+  private readonly mapEye = { y: NaN };
+  /** Two fingers drag the land along with them. */
+  private panMap(dx: number, dy: number): void {
+    const k = (this.orbitDist * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) / Math.max(200, this.renderer.domElement.clientHeight);
+    const away = (dy * k) / Math.max(0.45, Math.sin(this.orbitPitch));
+    const { orbitYaw: a, campaignCamFocus: f } = this;
+    f.x += -Math.cos(a) * dx * k - Math.sin(a) * away;
+    f.z += Math.sin(a) * dx * k - Math.cos(a) * away;
+    if (Math.abs(dx) + Math.abs(dy) > 0.5) this.mapFree = true;
+  }
   private tickCampaignCamera(dt: number, mx: number, mz: number): void {
-    const fwdX = -Math.sin(this.orbitYaw);
-    const fwdZ = -Math.cos(this.orbitYaw);
-    const rightX = Math.cos(this.orbitYaw);
-    const rightZ = -Math.sin(this.orbitYaw);
-
+    const f = this.campaignCamFocus;
+    const sin = Math.sin(this.orbitYaw);
+    const cos = Math.cos(this.orbitYaw);
     if (Math.abs(mx) > 0.05 || Math.abs(mz) > 0.05) {
-      const panSpd = this.orbitDist * 0.85 * dt;
-      this.campaignCamFocus.x += (fwdX * mz + rightX * mx) * panSpd;
-      this.campaignCamFocus.z += (fwdZ * mz + rightZ * mx) * panSpd;
-    } else if (this.campaignState) {
-      this.campaignCamFocus.x = THREE.MathUtils.damp(this.campaignCamFocus.x, this.campaignState.partyX, 3.2, dt);
-      this.campaignCamFocus.z = THREE.MathUtils.damp(this.campaignCamFocus.z, this.campaignState.partyZ, 3.2, dt);
+      const go = this.orbitDist * 0.85 * dt;
+      f.x += (-sin * mz + cos * mx) * go;
+      f.z += (-cos * mz - sin * mx) * go;
+      this.mapFree = true;
+    } else if (this.campaignState && !this.mapFree) {
+      // Follows the figure as drawn, which glides, and not the map position, which moves in steps
+      const s = this.campaignState;
+      const at = s.partyOnShip ? this.campaignPlayerShip?.position : this.campaignPlayerPawn?.rig.root.position;
+      f.x = THREE.MathUtils.damp(f.x, at?.x ?? s.partyX, 5, dt);
+      f.z = THREE.MathUtils.damp(f.z, at?.z ?? s.partyZ, 5, dt);
     }
 
     const edge = WORLD_HALF_SIZE - 10;
-    this.campaignCamFocus.x = THREE.MathUtils.clamp(this.campaignCamFocus.x, -edge, edge);
-    this.campaignCamFocus.z = THREE.MathUtils.clamp(this.campaignCamFocus.z, -edge, edge);
+    f.x = THREE.MathUtils.clamp(f.x, -edge, edge);
+    f.z = THREE.MathUtils.clamp(f.z, -edge, edge);
     const horiz = Math.cos(this.orbitPitch) * this.orbitDist;
     const vert = Math.sin(this.orbitPitch) * this.orbitDist;
-    const x = this.campaignCamFocus.x + Math.sin(this.orbitYaw) * horiz;
-    const z = this.campaignCamFocus.z + Math.cos(this.orbitYaw) * horiz;
-    this.camera.position.set(x, Math.max(vert + 2, getCampaignHeight(x, z) + 1.5), z);
-    this.camera.lookAt(this.campaignCamFocus.x, 0.8, this.campaignCamFocus.z);
+    const x = f.x + sin * horiz;
+    const z = f.z + cos * horiz;
+    // Rises ahead of a hill and sinks slowly behind it, instead of riding every bump
+    const e = this.mapEye;
+    const floor = Math.max(getCampaignHeight(x, z), getCampaignHeight(x + sin * 3, z + cos * 3), getCampaignHeight(x - sin * 3, z - cos * 3)) + 1.8;
+    const want = Math.max(vert + 2, floor);
+    e.y = Number.isNaN(e.y) || Math.abs(e.y - want) > 60 ? want : THREE.MathUtils.damp(e.y, want, want > e.y ? 14 : 8, dt);
+    this.camera.position.set(x, Math.max(e.y, getCampaignHeight(x, z) + 0.8), z);
+    this.camera.lookAt(f.x, 0.8, f.z);
 
     if (this.elapsed - this.stockTick > 0.18) { this.stockTick = this.elapsed; this.stockTowns(1); }
     this.campaignSettlementGroups.forEach((grp) => {
@@ -3850,7 +3929,7 @@ export class SolmarEngine {
     this.crouching = crouch;
     this.walking = inp.walk;
     if (inp.justDrop) this.dropWeapon(player);
-    if (inp.justSheathe) this.sheathe(player);
+    if (inp.justSheathe) { this.sheathe(player); audio.fx('draw', { vol: 0.5 }); }
     if (inp.justToggleGrip) this.cycleGrip(player);
     if (inp.justLock) this.toggleLock(player);
     this.trackLock(player, realDt);
@@ -4610,7 +4689,9 @@ export class SolmarEngine {
     const k = mine ? 1 : 0.72;
     if (glancing) audio.playMetalClang(0.6 * k, t.x, t.z);
     else audio.fx(armor >= 26 ? 'plate' : armor >= 11 ? 'mail' : 'cloth', { ...at, vol: 0.8 * k, rate: heavy ? 0.82 : 1 });
-    if (!glancing && Math.random() < (mine ? 0.5 : 0.22)) audio.fx('grunt', { ...at, vol: 0.4 * k, delay: 0.05 });
+    // The hero feels the weight of a blow under the ring of it
+    if (mine && !glancing) audio.fx('cloth', { ...at, vol: heavy ? 0.6 : 0.4, rate: 0.8 });
+    if (!glancing && Math.random() < (mine ? 0.4 : 0.14)) audio.fx('grunt', { ...at, vol: 0.45 * k, delay: 0.05 });
   }
   /** A host raises its voice; the more men, the deeper the roar. */
   private shout(side: Side, vol: number, delay = 0.7): void {
@@ -4667,9 +4748,10 @@ export class SolmarEngine {
 
   private feed(a: BattleUnit | null, t: BattleUnit, weapon: string, outcome: BattleKillFeedItem['outcome']): void {
     if (outcome !== 'unhorsed') {
-      audio.fx('grunt', { vol: 0.5, rate: 0.86, x: t.x, z: t.z });
+      audio.fx('fall', { vol: 0.62, x: t.x, z: t.z, delay: 0.32 });
+      if (Math.random() < 0.5) audio.fx('grunt', { vol: 0.5, rate: 0.9, x: t.x, z: t.z });
       if (t.isHero && !t.isPlayer) { music.sting(t.side === 'enemy'); this.shout(t.side === 'enemy' ? 'ally' : 'enemy', 0.8, 0.5); }
-    } else audio.fx('hoof', { vol: 0.7, rate: 0.6, x: t.x, z: t.z });
+    } else { audio.fx('neigh', { vol: 0.6, x: t.x, z: t.z }); audio.fx('fall', { vol: 0.7, rate: 0.85, x: t.x, z: t.z, delay: 0.25 }); }
     this.battleKillFeed.unshift({ id: this.nextEventId++, attacker: a?.name ?? '@hud.ballista', victim: t.name, weapon, side: t.side === 'enemy' ? 'ally' : 'enemy', outcome, byPlayer: !!a?.isPlayer });
     if (this.battleKillFeed.length > 6) this.battleKillFeed.pop();
   }
@@ -5017,16 +5099,18 @@ export class SolmarEngine {
       cam.lookAt(player.x + Math.sin(yaw) * 6, player.y, player.z + Math.cos(yaw) * 6);
     } else {
       // Over the right shoulder, so the crosshair stays clear of the hero's back
-      const side = 0.62 + this.mastSidestep(player, yaw, 3.9);
-      const ty = player.y + (player.mounted ? 2.75 : 1.95);
+      const p = this.pivot;
+      const wantSide = 0.62 + this.mastSidestep(player, yaw, 3.9);
+      const wantY = player.y + (player.mounted ? 2.75 : 1.95);
+      const jump = !settled || Number.isNaN(p.y) || Math.abs(p.y - wantY) > 3;
+      p.side = jump ? wantSide : THREE.MathUtils.damp(p.side, wantSide, 7, dt);
+      p.y = jump ? wantY : THREE.MathUtils.damp(p.y, wantY, 12, dt);
+      const { side, y: ty } = p;
       const full = (player.mounted ? 5.6 : 3.9) * (this.drawTime > 0 ? 0.72 : 1);
       const at = (k: number): THREE.Vector3 => _v1.set(player.x - dx * k - Math.cos(yaw) * side + sx, ty - dy * k + sy, player.z - dz * k + Math.sin(yaw) * side);
       const dist = this.clearDistance(player, at, full);
-      at(dist);
-      const k = settled ? 14 : 60;
-      cam.position.x = THREE.MathUtils.damp(cam.position.x, _v1.x, k, dt);
-      cam.position.y = THREE.MathUtils.damp(cam.position.y, _v1.y, k, dt);
-      cam.position.z = THREE.MathUtils.damp(cam.position.z, _v1.z, k, dt);
+      this.boom = settled ? THREE.MathUtils.damp(this.boom, dist, dist < this.boom ? 16 : 5, dt) : dist;
+      cam.position.copy(at(this.boom));
       if (this.battleSetup?.type !== 'naval') cam.position.y = Math.max(cam.position.y, this.sampleBattleY(cam.position.x, cam.position.z) + 0.5);
       cam.lookAt(cam.position.x + dx * 10, cam.position.y + dy * 10, cam.position.z + dz * 10);
     }
@@ -5151,7 +5235,7 @@ export class SolmarEngine {
     dom.removeEventListener('pointerdown', this.onPointerDownB);
     window.removeEventListener('pointermove', this.onPointerMoveB);
     window.removeEventListener('pointerup', this.onPointerUpB);
-    window.removeEventListener('pointercancel', this.onPointerUpB);
+    window.removeEventListener('pointercancel', this.onPointerCancelB);
     dom.removeEventListener('wheel', this.onWheelB);
     dom.removeEventListener('contextmenu', this.onContextMenuB);
     dom.removeEventListener('webglcontextlost', this.onContextLostB);

@@ -20,6 +20,7 @@ import { choose, openDialogue } from './core/dialogue';
 import { findItem } from './core/economy';
 import { activeCompanions, changeRelation, feat, gainRenown, grantHeroXp, heroById, kingdomOf, refresh, townById } from './core/gameState';
 import { encounterWith, mapStep } from './core/mapAi';
+import { heroMarch } from './core/travel';
 import { heroPerk, partyPerk } from './core/perks';
 import { shipState, shipStats } from './core/ship';
 import { siegeHour } from './core/war';
@@ -429,6 +430,7 @@ export default function App(): React.ReactElement {
       const hours = dt * HOURS_PER_SECOND * (d.clock.speed === 2 ? 2 : 1) * (waiting ? 3 : 1);
       d.clock.hour += hours;
       let next: CampaignState = d;
+      const march = heroMarch(next, hours);
       const met = mapStep(next, hours);
       if (next.clock.hour >= 24) {
         next = structuredClone(next);
@@ -449,6 +451,7 @@ export default function App(): React.ReactElement {
         const f = townById(next, goal.place);
         destination.current = null;
         if (f && Math.hypot(f.x - next.partyX, f.z - next.partyZ) < 5) { next.clock.speed = 0; enterPlace(f.id); }
+        else if (march === 'blocked') { next.clock.speed = 0; say({ k: 'err.noWay' }, 'bad'); }
       } else if (!goal && !waiting && next.partyTargetX === null && c.partyTargetX !== null) next.clock.speed = 0;
       stateRef.current = next;
       engine.syncCampaignState(next);
