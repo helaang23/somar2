@@ -9,10 +9,10 @@ import { Btn, HelpButton, Modal, Range, Tab } from '../kit';
 import { LanguageSwitch, SaveList } from './MainMenu';
 
 const Row: React.FC<{ k: string; d?: string; children: React.ReactNode }> = ({ k, d, children }) => (
-  <div className="flex items-center justify-between gap-3 border-b border-[#5B4728]/50 py-2 short:py-1.5"><div className="min-w-0 flex-1"><div className="text-[13px] text-[#F0E4CE] short:text-xs">{k}</div>{d && <div className="text-[11px] leading-snug text-[#A89A82]">{d}</div>}</div><div className="flex w-[46%] shrink-0 items-center justify-end gap-2">{children}</div></div>
+  <div className="flex items-center justify-between gap-3 border-b border-line/50 py-2 short:py-1.5"><div className="min-w-0 flex-1"><div className="text-[13px] text-main short:text-xs">{k}</div>{d && <div className="text-[11px] leading-snug text-muted">{d}</div>}</div><div className="flex w-[46%] shrink-0 items-center justify-end gap-2">{children}</div></div>
 );
 const Toggle: React.FC<{ on: boolean; set: (v: boolean) => void; label: string }> = ({ on, set, label }) => (
-  <button role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={`relative h-6 w-11 rounded-full border ${on ? 'border-[#E3B86A] bg-[#8A5B1E]' : 'border-[#5B4728] bg-[#1A130D]'}`}><span className={`absolute top-0.5 h-[18px] w-[18px] rounded-full bg-[#F0E4CE] transition-[left] ${on ? 'left-[21px]' : 'left-0.5'}`} /></button>
+  <button role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={`relative h-6 w-11 rounded-full border ${on ? 'border-gold bg-on' : 'border-line bg-ink'}`}><span className={`absolute top-0.5 h-[18px] w-[18px] rounded-full bg-[#F0E4CE] transition-[left] ${on ? 'left-[21px]' : 'left-0.5'}`} /></button>
 );
 const Pick = <T extends string | number>({ opts, cur, set, show }: { opts: readonly T[]; cur: T; set: (v: T) => void; show: (v: T) => string }): React.ReactElement => (
   <div className="flex flex-wrap justify-end gap-1">{opts.map((o) => <button key={o} aria-pressed={o === cur} onClick={() => set(o)} className={`plate plate-hover min-h-7 rounded px-2 text-[11px] ${o === cur ? 'plate-on font-semibold' : ''}`}>{show(o)}</button>)}</div>
@@ -27,8 +27,8 @@ export const RulesPanel: React.FC<{ rules: CampaignRules; set: (r: CampaignRules
       <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {(['freebooter', 'warrior', 'bannerlord', 'custom'] as RulePreset[]).map((p) => (
           <button key={p} data-preset={p} disabled={p === 'custom'} aria-pressed={rules.preset === p} onClick={() => p !== 'custom' && set({ ...RULE_PRESETS[p], ironman: rules.ironman })} className={`plate plate-hover rounded p-2 text-left ${rules.preset === p ? 'plate-on' : ''} ${p === 'custom' && rules.preset !== 'custom' ? 'opacity-55' : ''}`}>
-            <div className="flex items-center gap-1.5"><span className="shrink-0">{MARKS[p]}</span><b className="font-serif-display trunc text-xs text-[#F2D9A2]">{t(`preset.${p}`)}</b></div>
-            <div className="mt-0.5 text-[11px] leading-snug text-[#CDBFA5]">{t(`preset.${p}.d`)}</div>
+            <div className="flex items-center gap-1.5"><span className="shrink-0">{MARKS[p]}</span><b className="font-serif-display trunc text-xs text-main">{t(`preset.${p}`)}</b></div>
+            <div className="mt-0.5 text-[11px] leading-snug text-soft">{t(`preset.${p}.d`)}</div>
           </button>
         ))}
       </div>
@@ -55,7 +55,7 @@ export const SettingsModal: React.FC<{ live: boolean; inBattle: boolean; onClose
   const tabs: Section[] = live ? ['game', 'rules', 'battle', 'sound', 'video', 'control', 'save'] : ['game', 'battle', 'sound', 'video', 'control'];
   return (
     <Modal title={t(live ? 'set.pause' : 'set.title')} onClose={onClose} wide name="settings">
-      <div className="solmar-scroll -mt-2 mb-2 flex items-center overflow-x-auto border-b border-[#7A6035]/60">{tabs.map((x) => <Tab key={x} id={`set-${x}`} on={tab === x} onClick={() => setTab(x)}>{t(`set.tab.${x}`)}</Tab>)}<span className="ml-auto"><HelpButton topic="settings" /></span></div>
+      <div className="solmar-scroll -mt-2 mb-2 flex items-center overflow-x-auto border-b border-line/60">{tabs.map((x) => <Tab key={x} id={`set-${x}`} on={tab === x} onClick={() => setTab(x)}>{t(`set.tab.${x}`)}</Tab>)}<span className="ml-auto"><HelpButton topic="settings" /></span></div>
       {tab === 'game' && (
         <>
           <Row k={t('set.language')} d={t('set.language.d')}><LanguageSwitch /></Row>
@@ -88,7 +88,7 @@ export const SettingsModal: React.FC<{ live: boolean; inBattle: boolean; onClose
         </>
       )}
       {tab === 'control' && <>{flag('forceMobileHud', true)}{flag('leftHanded')}{flag('simpleTapAttack', true)}<Row k={t('set.look')}><Range v={v.lookSensitivity} min={0.4} max={2} step={0.05} on={(lookSensitivity) => set({ lookSensitivity })} label={t('set.look')} /></Row><Row k={t('set.stick')}><Range v={v.hudElements.joystick.scale} min={0.7} max={1.4} step={0.05} on={(scale) => set({ hudElements: { ...v.hudElements, joystick: { ...v.hudElements.joystick, scale } } })} label={t('set.stick')} /></Row><Row k={t('set.buttons')}><Range v={v.hudElements.attack.opacity} min={0.3} max={1} step={0.05} on={(opacity) => set({ hudElements: { ...v.hudElements, attack: { ...v.hudElements.attack, opacity } } })} label={t('set.buttons')} /></Row></>}
-      {tab === 'save' && (inBattle ? <p className="p-4 text-center text-sm text-[#CDBFA5]">{t('save.notNow')}</p> : <><p className="mb-2 text-xs text-[#CDBFA5]">{t(g.s.rules.ironman ? 'save.ironman' : 'save.note')}</p><SaveList onLoad={onLoad} onSave={onSave} ironman={g.s.rules.ironman} /></>)}
+      {tab === 'save' && (inBattle ? <p className="p-4 text-center text-sm text-soft">{t('save.notNow')}</p> : <><p className="mb-2 text-xs text-soft">{t(g.s.rules.ironman ? 'save.ironman' : 'save.note')}</p><SaveList onLoad={onLoad} onSave={onSave} ironman={g.s.rules.ironman} /></>)}
     </Modal>
   );
 };

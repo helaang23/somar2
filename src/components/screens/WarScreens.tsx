@@ -22,7 +22,7 @@ export const sendTroops = (d: CampaignState, setup: ActiveBattleSetup): void => 
 
 export const PowerBar: React.FC<{ a: number; b: number; note?: string }> = ({ a, b, note }) => (
   <div>
-    <div className="mb-1 flex justify-between gap-2 text-xs tabular-nums"><b className="text-[#8FB4DC]">{num(a)}</b><span className="trunc text-[#B8AA92]">{note ?? t('hud.power')}</span><b className="num-down">{num(b)}</b></div>
+    <div className="mb-1 flex justify-between gap-2 text-xs tabular-nums"><b className="text-muted">{num(a)}</b><span className="trunc text-muted">{note ?? t('hud.power')}</span><b className="num-down">{num(b)}</b></div>
     <div className="flex h-2.5 overflow-hidden rounded-sm border border-black" role="img" aria-label={t('hud.power')}><div style={{ width: `${(a / Math.max(1, a + b)) * 100}%`, background: 'linear-gradient(#6E9CCB,#375C86)' }} /><div className="flex-1" style={{ background: 'linear-gradient(#CE6A60,#8A342E)' }} /></div>
   </div>
 );
@@ -32,24 +32,24 @@ export const WarWarning: React.FC<{ realm: KingdomId; what: Outrage; at: { x: nu
   const { s } = useGame();
   const o = consequences(s, realm, what, at, skip);
   const k = kingdomOf(s, realm);
-  const line = (name: string, v: number): React.ReactNode => v !== 0 && <li className="flex justify-between border-b border-[#5B4728]/50 py-1"><span>{t(name)}</span><b className={`tabular-nums ${name === 'hud.crime' ? (v > 0 ? 'num-down' : 'num-up') : v > 0 ? 'num-up' : 'num-down'}`}>{signed(v)}</b></li>;
+  const line = (name: string, v: number): React.ReactNode => v !== 0 && <li className="flex justify-between border-b border-line/50 py-1"><span>{t(name)}</span><b className={`tabular-nums ${name === 'hud.crime' ? (v > 0 ? 'num-down' : 'num-up') : v > 0 ? 'num-up' : 'num-down'}`}>{signed(v)}</b></li>;
   return (
     <Modal title={t('warn.title')} name="war-warning" onClose={onNo} foot={<><Btn onClick={onNo}>{t('ui.cancel')}</Btn><Btn primary data-provoke onClick={onYes}><Swords size={14} />{t(yes)}</Btn></>}>
       <div className="flex gap-4">
         {k && <BannerCrest banner={k.banner} width={58} height={76} className="shrink-0" />}
         <div className="min-w-0 flex-1 text-[13px]">
-          <p className="mb-2 flex items-start gap-2 leading-snug text-[#F0A79E]"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{t(o.war ? 'warn.war' : 'warn.crime', { realm: `@kingdom.${realm}` })}</p>
+          <p className="mb-2 flex items-start gap-2 leading-snug text-foe"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{t(o.war ? 'warn.war' : 'warn.crime', { realm: `@kingdom.${realm}` })}</p>
           <ul>{line('clan.relation', -Math.abs(o.relation))}{line('hud.influence', -Math.abs(o.influence))}{line('hud.crime', o.crime)}</ul>
           {o.truce && <p className="mt-2 num-down">{t('warn.truce')}</p>}
           {o.sworn && <p className="mt-2 num-down">{t('warn.sworn')}</p>}
-          {o.join.length > 0 && <p className="mt-2 text-[#E8C88A]">{t('warn.join', { n: o.join.reduce((v, p) => v + p.size, 0), who: o.join.slice(0, 3).map(partyLabel).join(', ') })}</p>}
+          {o.join.length > 0 && <p className="mt-2 text-gold">{t('warn.join', { n: o.join.reduce((v, p) => v + p.size, 0), who: o.join.slice(0, 3).map(partyLabel).join(', ') })}</p>}
         </div>
       </div>
     </Modal>
   );
 };
 
-const Joiners: React.FC<{ list?: { name: string; count: number }[]; foe?: boolean }> = ({ list, foe }) => (list?.length ? <ul className="mt-1">{list.slice(0, 4).map((x, i) => <li key={i} className={`text-[11px] ${foe ? 'num-down' : 'text-[#9CC0E6]'}`}>{t('enc.join', { n: x.count, who: x.name })}</li>)}{list.length > 4 && <li className="text-[11px] text-[#B8AA92]">+{list.length - 4}</li>}</ul> : null);
+const Joiners: React.FC<{ list?: { name: string; count: number }[]; foe?: boolean }> = ({ list, foe }) => (list?.length ? <ul className="mt-1">{list.slice(0, 4).map((x, i) => <li key={i} className={`text-[11px] ${foe ? 'num-down' : 'text-muted'}`}>{t('enc.join', { n: x.count, who: x.name })}</li>)}{list.length > 4 && <li className="text-[11px] text-muted">+{list.length - 4}</li>}</ul> : null);
 
 /** Two hosts face to face on the road. */
 export const EncounterDialog: React.FC = () => {
@@ -76,8 +76,8 @@ export const EncounterDialog: React.FC = () => {
         <div className="text-center"><HeroPortrait hero={s.hero} w={74} /><div className="mt-1 text-xs tabular-nums">{t('ui.men', { n: e.allyCount })}</div></div>
         <div className="min-w-0 flex-1">
           <PowerBar a={e.allyPower} b={e.enemyPower} />
-          <p className="mt-2 text-[13px] leading-snug text-[#CDBFA5]">{t(e.hostile ? 'enc.hostile' : 'enc.neutral', { who: partyLabel(p), odds: `@${oddsKey(e.allyPower / Math.max(1, e.enemyPower))}` })}</p>
-          {p.hideout && <p className="mt-1 text-[12px] leading-snug text-[#E8C88A]">{t('enc.lair')}</p>}
+          <p className="mt-2 text-[13px] leading-snug text-soft">{t(e.hostile ? 'enc.hostile' : 'enc.neutral', { who: partyLabel(p), odds: `@${oddsKey(e.allyPower / Math.max(1, e.enemyPower))}` })}</p>
+          {p.hideout && <p className="mt-1 text-[12px] leading-snug text-gold">{t('enc.lair')}</p>}
           <div className="grid grid-cols-2 gap-3"><Joiners list={e.allyJoin} /><Joiners list={e.enemyJoin} foe /></div>
           <div className="mt-2 flex flex-wrap gap-1.5">{p.troops.slice(0, 10).map((x) => <Tip key={x.troopId} body={t(`troop.${x.troopId}`)}><span className="plate flex items-center gap-1 rounded px-1 py-0.5 text-[11px] tabular-nums"><TroopBadge def={TROOPS[x.troopId]} size={18} />{x.count}</span></Tip>)}</div>
         </div>
@@ -96,7 +96,7 @@ export const EncounterDialog: React.FC = () => {
 
 const powerOf = (l: MapParty[]): number => l.reduce((v, p) => v + stackPower(p.troops), 0);
 const menOf = (l: MapParty[]): number => l.reduce((v, p) => v + p.size, 0);
-const HostList: React.FC<{ list: MapParty[]; s: CampaignState }> = ({ list, s }) => <ul className="space-y-1">{list.slice(0, 5).map((p) => { const h = heroById(s, p.heroId); return <li key={p.id} className="plate flex items-center gap-2 rounded p-1 text-xs">{h ? <NpcPortrait h={h} w={30} /> : <Users size={16} />}<span className="trunc flex-1">{partyLabel(p)}</span><b className="tabular-nums">{p.size}</b></li>; })}{list.length > 5 && <li className="text-[11px] text-[#B8AA92]">+{list.length - 5}</li>}</ul>;
+const HostList: React.FC<{ list: MapParty[]; s: CampaignState }> = ({ list, s }) => <ul className="space-y-1">{list.slice(0, 5).map((p) => { const h = heroById(s, p.heroId); return <li key={p.id} className="plate flex items-center gap-2 rounded p-1 text-xs">{h ? <NpcPortrait h={h} w={30} /> : <Users size={16} />}<span className="trunc flex-1">{partyLabel(p)}</span><b className="tabular-nums">{p.size}</b></li>; })}{list.length > 5 && <li className="text-[11px] text-muted">+{list.length - 5}</li>}</ul>;
 
 /** A fight already under way, or a town with an enemy camped before it: whose side, if any? */
 export const MeetingDialog: React.FC = () => {
@@ -129,7 +129,7 @@ const BattleMeeting: React.FC<{ id: string }> = ({ id }) => {
       <PowerBar a={powerOf(a)} b={powerOf(b)} note={t('meet.men', { a: menOf(a), b: menOf(b) })} />
       <div className="mt-3 grid grid-cols-2 gap-3">
         {([['a', a], ['b', b]] as const).map(([w, l]) => (
-          <div key={w}><h3 className="font-serif-display trunc mb-1 text-[13px] text-[#F2D9A2]">{l[0].kingdom ? t(`kingdom.${l[0].kingdom}`) : partyLabel(l[0])}</h3><HostList list={l} s={s} /><Btn primary className="mt-2 w-full" data-side={w} disabled={barred(l)} onClick={() => pick(w)}>{t('meet.help', { who: partyLabel(l[0]) })}</Btn></div>
+          <div key={w}><h3 className="font-serif-display trunc mb-1 text-[13px] text-main">{l[0].kingdom ? t(`kingdom.${l[0].kingdom}`) : partyLabel(l[0])}</h3><HostList list={l} s={s} /><Btn primary className="mt-2 w-full" data-side={w} disabled={barred(l)} onClick={() => pick(w)}>{t('meet.help', { who: partyLabel(l[0]) })}</Btn></div>
         ))}
       </div>
       <div className="mt-3 flex justify-end"><Btn onClick={leave}>{t('meet.stay')}</Btn></div>
@@ -154,7 +154,7 @@ const SiegeMeeting: React.FC<{ id: string; assault: boolean }> = ({ id, assault 
   return (
     <Modal title={t(assault ? 'meet.assault' : 'meet.siege', { place: f.name })} wide name="meeting" onClose={assault ? undefined : leave}>
       <div className="grid gap-4 sm:grid-cols-2 short:grid-cols-2">
-        <div><PowerBar a={stackPower(garrisonTroops(f)) + partyPower(s)} b={powerOf(foes)} note={t('meet.men', { a: f.garrison + Math.round(f.militia) + getPartyCounts(s.troops).healthy, b: menOf(foes) })} /><h3 className="font-serif-display my-2 text-xs text-[#E0B866]">{t('meet.camp')}</h3><HostList list={foes} s={s} /></div>
+        <div><PowerBar a={stackPower(garrisonTroops(f)) + partyPower(s)} b={powerOf(foes)} note={t('meet.men', { a: f.garrison + Math.round(f.militia) + getPartyCounts(s.troops).healthy, b: menOf(foes) })} /><h3 className="font-serif-display my-2 text-xs text-gold">{t('meet.camp')}</h3><HostList list={foes} s={s} /></div>
         <div className="grid content-start gap-1.5">
           {!inside && choice('meet.relief', t('meet.relief.d'), () => (sworn ? relieve() : setWarn(true)), { primary: true })}
           {!inside && choice('meet.breakIn', t('meet.breakIn.d', { n: Math.round(breakInLoss(s, f) * 100) }), () => { g.act((d) => { const q = townById(d, id)!; breakIn(d, q); d.currentSettlementId = id; d.partyX = q.x + 1; d.partyZ = q.z + 1; }); g.open('town', id); })}
@@ -191,10 +191,10 @@ export const SiegeCamp: React.FC<{ onHours: (n: number) => void }> = ({ onHours 
     const squad = keepSquad(s).reduce((v, x) => v + x.count, 0);
     return (
       <Modal title={t('siege.keep', { place: f.name })} name="siege-keep">
-        <p className="mb-3 text-[13px] leading-relaxed text-[#CDBFA5]">{t('siege.keep.d')}</p>
+        <p className="mb-3 text-[13px] leading-relaxed text-soft">{t('siege.keep.d')}</p>
         <PowerBar a={mine} b={foe} note={t('meet.men', { a: squad + 1, b: guard })} />
         <div className="my-3 flex flex-wrap gap-1.5">{w.keep.map((x) => <span key={x.troopId} className="plate flex items-center gap-1 rounded px-1.5 py-0.5 text-xs"><TroopBadge def={TROOPS[x.troopId]} size={20} />{t(`troop.${x.troopId}`)} <b>{x.count}</b></span>)}</div>
-        <p className="text-xs text-[#E8C88A]">{t('siege.keep.outer', { n: num(keepReserves(s, f)), k: KEEP_SQUAD })}</p>
+        <p className="text-xs text-gold">{t('siege.keep.outer', { n: num(keepReserves(s, f)), k: KEEP_SQUAD })}</p>
         <div className="mt-4 flex flex-wrap justify-end gap-2">
           <Btn onClick={() => (sure ? lifted() : setSure(true))}>{t(sure ? 'ui.sure' : 'siege.withdraw')}</Btn>
           <Btn data-keep-send onClick={() => { let fell = false; g.act((d) => { sendTroops(d, keepSetup(d, townById(d, f.id)!)); fell = !d.siegePrep; }); if (fell) g.open('town', f.id); }}>{t('siege.keepSend')}</Btn>
@@ -215,17 +215,17 @@ export const SiegeCamp: React.FC<{ onHours: (n: number) => void }> = ({ onHours 
             <span className="flex justify-between">{t('siege.walls')}<b>{w.wallsLevel}</b></span><span className="flex justify-between">{t('siege.food')}<b>{t('ui.days', { n: Math.max(0, w.foodDays) })}</b></span>
           </div>
           <div className="mt-2 text-xs"><div className="mb-0.5 flex justify-between"><span className="flex items-center gap-1"><Castle size={12} />{t('siege.wallHp')}</span><b className={breach ? 'num-up' : ''}>{breach ? t('siege.breaches', { n: breach }) : `${Math.round(w.wallHp)}%`}</b></div><Bar v={w.wallHp} max={100} h={7} color="#A08A66" label={t('siege.wallHp')} /></div>
-          <div className="mt-2 flex items-center gap-1.5 text-xs"><Shield size={12} />{t('siege.guns')}{w.guns.map((h, i) => <span key={i} className="h-3 w-8 overflow-hidden rounded-sm border border-black bg-black/60" title={`${Math.round(h)}`}><i className="block h-full bg-[#B4524A]" style={{ width: `${Math.max(0, h)}%` }} /></span>)}</div>
-          {hosts.length > 0 && <p className="mt-2 text-[11px] text-[#9CC0E6]">{t('siege.allies', { n: menOf(hosts), who: hosts.slice(0, 3).map(partyLabel).join(', ') })}</p>}
-          <div className="bronze-inset mt-2 min-h-[58px] rounded p-1.5 text-[11px] leading-snug text-[#CDBFA5]" aria-live="polite">{w.news.length ? w.news.slice(0, 3).map((n, i) => <div key={i} style={{ opacity: 1 - i * 0.25 }}>{msg(n)}</div>) : t('siege.quiet')}</div>
+          <div className="mt-2 flex items-center gap-1.5 text-xs"><Shield size={12} />{t('siege.guns')}{w.guns.map((h, i) => <span key={i} className="h-3 w-8 overflow-hidden rounded-sm border border-black bg-black/60" title={`${Math.round(h)}`}><i className="block h-full bg-neg" style={{ width: `${Math.max(0, h)}%` }} /></span>)}</div>
+          {hosts.length > 0 && <p className="mt-2 text-[11px] text-muted">{t('siege.allies', { n: menOf(hosts), who: hosts.slice(0, 3).map(partyLabel).join(', ') })}</p>}
+          <div className="bronze-inset mt-2 min-h-[58px] rounded p-1.5 text-[11px] leading-snug text-soft" aria-live="polite">{w.news.length ? w.news.slice(0, 3).map((n, i) => <div key={i} style={{ opacity: 1 - i * 0.25 }}>{msg(n)}</div>) : t('siege.quiet')}</div>
         </div>
         <div>
           <div className="grid gap-1 short:grid-cols-2">
             {KINDS.map((k) => { const have = k === 'ram' ? Number(w.ramBuilt) : k === 'tower' ? w.towers : w.engines.filter((e) => e.kind === k).length; const q = w.works.filter((x) => x.kind === k).length; return (
-              <div key={k} className="plate flex items-center gap-2 rounded px-2 py-1"><div className="min-w-0 flex-1"><b className="text-[12px] text-[#F2D9A2]">{t(`siege.${k}`)}</b><div className="text-[10.5px] leading-snug text-[#CDBFA5] short:hidden">{t(`siege.${k}.d`)}{ENGINE_FIRE[k] ? ` ${t('siege.fire', { w: num(ENGINE_FIRE[k]!.wall, 1), g: ENGINE_FIRE[k]!.guns })}` : ''}</div></div><b className="text-xs tabular-nums">{have}{q ? ` +${q}` : ''}</b><Btn small data-build={k} disabled={siegeLimit(s, k)} onClick={() => g.act((d) => queueWork(d, k))}><Hammer size={11} />{t('siege.hours', { n: Math.ceil(ENGINE_HOURS[k] / rate) })}</Btn></div>); })}
+              <div key={k} className="plate flex items-center gap-2 rounded px-2 py-1"><div className="min-w-0 flex-1"><b className="text-[12px] text-main">{t(`siege.${k}`)}</b><div className="text-[10.5px] leading-snug text-soft short:hidden">{t(`siege.${k}.d`)}{ENGINE_FIRE[k] ? ` ${t('siege.fire', { w: num(ENGINE_FIRE[k]!.wall, 1), g: ENGINE_FIRE[k]!.guns })}` : ''}</div></div><b className="text-xs tabular-nums">{have}{q ? ` +${q}` : ''}</b><Btn small data-build={k} disabled={siegeLimit(s, k)} onClick={() => g.act((d) => queueWork(d, k))}><Hammer size={11} />{t('siege.hours', { n: Math.ceil(ENGINE_HOURS[k] / rate) })}</Btn></div>); })}
           </div>
           <div className="mt-2 flex items-center justify-between text-xs"><span>{t('siege.park', { n: out, m: SLOTS })}</span><Btn small disabled={!w.engines.some((e) => !e.out) || out >= SLOTS} onClick={() => { let n = 0; g.act((d) => { n = deployPark(d); }); if (n) g.say({ k: 'siege.rolled', p: { n } }); }}>{t('siege.deployAll')}</Btn></div>
-          <div className="mt-1 flex min-h-8 flex-wrap gap-1">{w.engines.map((e) => <button key={e.id} data-engine={e.id} aria-pressed={e.out} onClick={() => g.act((d) => toggleEngine(d, e.id))} className={`plate plate-hover rounded px-1.5 py-1 text-[11px] ${e.out ? 'plate-on' : 'opacity-75'}`}>{t(`siege.${e.kind}`)} <span className="tabular-nums">{Math.round((e.hp / ENGINE_HP[e.kind]) * 100)}%</span></button>)}{w.works.map((x, i) => <span key={`w${i}`} className="rounded border border-dashed border-[#7A6035] px-1.5 py-1 text-[11px] text-[#B8AA92]">{t(`siege.${x.kind}`)} {t('siege.left', { n: Math.ceil(x.left / rate) })}</span>)}</div>
+          <div className="mt-1 flex min-h-8 flex-wrap gap-1">{w.engines.map((e) => <button key={e.id} data-engine={e.id} aria-pressed={e.out} onClick={() => g.act((d) => toggleEngine(d, e.id))} className={`plate plate-hover rounded px-1.5 py-1 text-[11px] ${e.out ? 'plate-on' : 'opacity-75'}`}>{t(`siege.${e.kind}`)} <span className="tabular-nums">{Math.round((e.hp / ENGINE_HP[e.kind]) * 100)}%</span></button>)}{w.works.map((x, i) => <span key={`w${i}`} className="rounded border border-dashed border-line px-1.5 py-1 text-[11px] text-muted">{t(`siege.${x.kind}`)} {t('siege.left', { n: Math.ceil(x.left / rate) })}</span>)}</div>
         </div>
       </div>
       <div className="mt-3 flex flex-wrap justify-end gap-2 short:mt-1.5">

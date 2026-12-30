@@ -9,6 +9,7 @@ import { WORLD_TEXT } from './world';
 import { REALM_TEXT } from './realm';
 import { COURT_TEXT } from './court';
 import { STREET_TEXT } from './street';
+import { SCREEN_TEXT } from './screens';
 import { WAR_TEXT } from './war';
 
 const prefixed = (prefix: string, table: Record<string, readonly [string, string]>): Table =>
@@ -20,7 +21,7 @@ register(CONTENT);
 register(STORY);
 register(GUIDE_TEXT);
 register(WORLD_TEXT); register(REALM_TEXT);
-register(WAR_TEXT);
+register(WAR_TEXT); register(SCREEN_TEXT);
 register(COURT_TEXT); register(STREET_TEXT);
 register(prefixed('item', ITEM_NAMES));
 register(prefixed('troop', TROOP_NAMES));

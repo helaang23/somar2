@@ -163,7 +163,7 @@ const GOODS: Record<string, Draw> = {
   good_dates: () => <g {...line}><path d="M8 8 Q32 6 40 20" stroke="#8A6A34" strokeWidth={3} fill="none" />{[[22, 24], [33, 24], [44, 26], [18, 38], [29, 38], [40, 39], [50, 40], [25, 51], [36, 52]].map(([x, y]) => <g key={`${x}${y}`}><ellipse cx={x} cy={y} rx={5} ry={7} fill="#7A3D1C" /><path d={`M${x - 2} ${y - 3} q-1 3 0 6`} stroke="#E0A06A" fill="none" /></g>)}</g>,
   good_cheese: () => <g {...line}><path d="M6 40 L46 16 Q58 22 58 34 V50 L6 54Z" fill="#E9B948" /><path d="M6 40 L58 34 V50 L6 54Z" fill="#F4D06B" />{[[20, 46, 3], [34, 42, 4], [46, 45, 2.6], [42, 27, 2.6]].map(([x, y, r]) => <circle key={x} cx={x} cy={y} r={r} fill="#C08F2C" />)}</g>,
   good_wine: () => amphora('#A9543A', '#4E1430'),
-  good_beer: () => barrel('#7F868B', <><circle cx={32} cy={40} r={3} fill="#C9A45C" /><path d="M32 40 V52" stroke="#E9C05A" strokeWidth={2} /></>),
+  good_beer: () => barrel('#7F868B', <><circle cx={32} cy={40} r={3} fill="#C8963F" /><path d="M32 40 V52" stroke="#E9C05A" strokeWidth={2} /></>),
   good_wool: () => <g {...line}>{[[20, 40, 12], [42, 42, 13], [31, 26, 13]].map(([x, y, r]) => <g key={x}><circle cx={x} cy={y} r={r} fill="#EFE6D3" /><path d={`M${x - r * 0.6} ${y} q${r * 0.4} -${r * 0.7} ${r * 0.8} 0 t-${r * 0.3} ${r * 0.4} M${x} ${y - r * 0.6} q${r * 0.6} 0 ${r * 0.5} ${r * 0.6}`} stroke="#B7A98C" fill="none" /></g>)}</g>,
   good_timber: () => <g {...line}>{[[16, 46], [36, 46], [26, 28]].map(([x, y]) => <g key={x}><path d={`M${x} ${y - 9} H${x + 18} V${y + 9} H${x}Z`} fill="#7A4E28" /><circle cx={x} cy={y} r={9} fill="#D9AE72" /><circle cx={x} cy={y} r={5.5} fill="none" stroke="#9A6D38" /><circle cx={x} cy={y} r={2.2} fill="none" stroke="#9A6D38" /></g>)}</g>,
   good_hides: () => <g {...line}><path d="M18 6 L26 12 H38 L46 6 L52 16 L48 24 Q50 36 48 44 L56 54 L46 58 L38 52 H26 L18 58 L8 54 L16 44 Q14 36 16 24 L12 16Z" fill="#9C6B3C" /><path d="M22 18 Q32 24 42 18 M22 44 Q32 38 42 44 M32 22 V42" stroke="#6B4320" fill="none" /><ellipse cx={26} cy={32} rx={4} ry={5} fill="#C9945C" stroke="none" opacity={0.7} /></g>,
@@ -274,7 +274,7 @@ export const PartIcon: React.FC<{ id: string; tier: number; size?: number; locke
   <span className="relative inline-block" style={{ width: size, height: size }}>
     <span style={{ filter: locked ? 'grayscale(1) brightness(.45)' : undefined }}><Inked size={size} quality={tier >= 5 ? 'legendary' : tier >= 4 ? 'lordly' : tier >= 3 ? 'fine' : 'plain'} tint="#7A3A2C" draw={PART[id]} /></span>
     {locked && (
-      <svg viewBox="0 0 24 24" width={size * 0.42} height={size * 0.42} className="absolute right-0 bottom-0"><path d="M7 11 V8 a5 5 0 0 1 10 0 V11" fill="none" stroke="#E0B866" strokeWidth={2.4} /><rect x={4} y={11} width={16} height={11} rx={2} fill="#C9A45C" stroke="#1A120C" /><circle cx={12} cy={16} r={1.8} fill="#1A120C" /></svg>
+      <svg viewBox="0 0 24 24" width={size * 0.42} height={size * 0.42} className="absolute right-0 bottom-0"><path d="M7 11 V8 a5 5 0 0 1 10 0 V11" fill="none" stroke="#E0B866" strokeWidth={2.4} /><rect x={4} y={11} width={16} height={11} rx={2} fill="#C8963F" stroke="#1A120C" /><circle cx={12} cy={16} r={1.8} fill="#1A120C" /></svg>
     )}
   </span>
 );
@@ -285,7 +285,7 @@ export const ItemTile: React.FC<{ item: ItemDef; size?: number; count?: number; 
   return (
     <span className={`relative inline-flex shrink-0 items-center justify-center rounded-[3px] ${className}`} style={{ width: size, height: size, border: `1px solid ${c}`, background: `radial-gradient(circle at 50% 42%, ${c}${item.quality === 'legendary' ? '88' : item.quality === 'lordly' ? '66' : '3A'} 0%, #1D150F 72%)`, boxShadow: item.quality === 'legendary' ? `0 0 10px ${c}88` : 'inset 0 1px 0 rgba(255,235,190,.14)' }}>
       <ItemIcon item={item} size={size * 0.82} tint={tint} />
-      {count !== undefined && count > 1 && <b className="absolute right-0.5 bottom-0 text-[11px] leading-tight tabular-nums text-[#FFF3D6]" style={{ textShadow: '0 1px 2px #000,0 0 3px #000' }}>{count}</b>}
+      {count !== undefined && count > 1 && <b className="absolute right-0.5 bottom-0 text-[11px] leading-tight tabular-nums text-main" style={{ textShadow: '0 1px 2px #000,0 0 3px #000' }}>{count}</b>}
       {locked && <svg viewBox="0 0 24 24" width={12} height={12} className="absolute left-0.5 top-0.5"><path d="M7 11 V8 a5 5 0 0 1 10 0 V11" fill="none" stroke="#E0B866" strokeWidth={3} /><rect x={4} y={11} width={16} height={11} rx={2} fill="#E0B866" /></svg>}
     </span>
   );

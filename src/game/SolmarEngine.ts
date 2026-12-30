@@ -82,6 +82,7 @@ import {
   buildHideout, box, cyl, gable, put,
 } from './models';
 import { buildStreet, type StreetStyle } from './streets';
+import { FieldBadges } from './FieldBadges';
 import { fbm, smoothstep } from './noise';
 import { CombatParticles, createDustMotes } from './Particles';
 import { PostPipeline } from './PostPipeline';
@@ -537,6 +538,13 @@ export class SolmarEngine {
   private lockId: number | null = null;
   private sheathed = false;
   private showNames = true;
+  /** Round badges over the field; the HUD lends the elements. */
+  public readonly badges = new FieldBadges();
+  private badgeTimer = 0;
+  private readonly nearMen: BattleUnit[] = [];
+  private readonly stands = (['ally', 'enemy'] as const).flatMap((side) => SQUADS.map((q) => ({ key: `${side}-${q}`, n: 0, gone: 0, sx: 0, sy: 0, sz: 0, x: NaN, y: 0, z: 0 })));
+  /** The man the hero looks at; his name plate follows him every frame. */
+  private watched: BattleUnit | null = null;
   private fast = false;
   private walking = false;
   private crouching = false;
@@ -1096,11 +1104,14 @@ export class SolmarEngine {
     this.flames.forEach((f) => { f.light.visible = torch; f.base = torch ? 5 : 0; });
   }
 
-  public studioCamera(shot: StudioShot): void {
+  public studioCamera(shot: StudioShot, yaw?: number): void {
     this.studioShot = shot;
     this.studioZoom = 1;
     this.studioSpin = shot === 'full';
     this.studioYaw = shot === 'face' ? 0.05 : shot === 'portrait' ? 0.62 : shot === 'side' ? Math.PI / 2 : 0.32;
+    if (yaw === undefined) return;
+    this.studioYaw = yaw;
+    this.studioSpin = false;
   }
   public zoomStudio(delta: number): void {
     this.studioZoom = THREE.MathUtils.clamp(this.studioZoom + delta, 0.45, 1.6);
@@ -2577,26 +2588,54 @@ export class SolmarEngine {
     this.battleUnits.forEach((u) => { if (u.side === 'ally' && u.alive && !u.isPlayer) n[u.squad] = (n[u.squad] ?? 0) + 1; });
     return n;
   }
-  /** Banners over the divisions, the names of the captains, and where the fight has to go next. */
-  private fieldMarks(player: BattleUnit | undefined): BattleSnapshot['marks'] {
-    const out: BattleSnapshot['marks'] = [];
-    if (!this.showNames || !player || this.battleSetup?.type === 'arena') return out;
-    const put = (id: string, kind: 'flag' | 'name' | 'goal', side: Side, text: Msg, x: number, y: number, z: number): void => {
-      _v1.set(x, y, z).project(this.camera);
-      if (_v1.z > 1 || Math.abs(_v1.x) > 0.96 || _v1.y > 0.66 || _v1.y < -0.8) return;
-      out.push({ id, kind, side, text, sx: _v1.x * 0.5 + 0.5, sy: 0.5 - _v1.y * 0.5, d: Math.round(Math.hypot(x - player.x, z - player.z)) });
-    };
-    (['ally', 'enemy'] as const).forEach((side) => SQUADS.forEach((q) => {
-      let n = 0; let x = 0; let z = 0; let y = 0;
-      this.battleUnits.forEach((u) => { if (u.side === side && u.alive && !u.isPlayer && u.squad === q) { n++; x += u.x; z += u.z; y += u.y; } });
-      if (n > 1) put(`${side}-${q}`, 'flag', side, { k: `squad.${q}`, p: { n } }, x / n, y / n + 4.2, z / n);
-    }));
-    this.battleUnits.forEach((u) => { if (u.captain && u.alive && !u.isPlayer) put(`c${u.id}`, 'name', 'ally', { k: 'ui.raw', p: { v: u.name } }, u.x, u.y + (u.mounted ? 3.1 : 2.3), u.z); });
-    if (this.walls) {
-      if (this.siegeGateHp > 0) put('gate', 'goal', 'enemy', { k: 'bhud.gate' }, 0, 7, WALL_Z);
-      else if (this.innerHp > 0) put('gate', 'goal', 'enemy', { k: 'bhud.inner' }, 0, 7, INNER_Z);
+  /** One badge over every division, small ones over the men close by, and one where the fight has to go next. */
+  private tickBadges(dt: number): void {
+    const { badges, camera: cam, stands } = this;
+    if (!badges.ready) return;
+    const player = this.playerUnit();
+    if (!player || this.deploying || this.commanding || !this.battleRunning) { badges.clear(); return; }
+    const near = this.nearMen;
+    const show = this.showNames && this.battleSetup?.type !== 'arena';
+    this.badgeTimer -= dt;
+    if (this.badgeTimer <= 0) {
+      this.badgeTimer = 0.2;
+      near.length = 0;
+      for (const t of stands) t.n = t.sx = t.sy = t.sz = t.gone = 0;
+      if (show) for (const u of this.battleUnits) {
+        if (!u.alive || u.isPlayer) continue;
+        const t = stands[SQUADS.indexOf(u.squad) + (u.side === 'ally' ? 0 : SQUADS.length)];
+        t.n++; t.sx += u.x; t.sy += u.y; t.sz += u.z;
+        if (u.fleeing) t.gone++;
+        if (u.side === 'ally' && Math.abs(u.x - player.x) < 26 && Math.abs(u.z - player.z) < 26) near.push(u);
+      }
+      near.sort((p, q) => Number(!!q.captain) - Number(!!p.captain) || Math.hypot(p.x - player.x, p.z - player.z) - Math.hypot(q.x - player.x, q.z - player.z));
+      if (near.length > 10) near.length = 10;
     }
-    return out;
+    if (!badges.begin(cam, this.container.clientWidth, this.container.clientHeight, this.timeScale < 0.01)) return;
+    if (show) {
+      // First come, first placed: the gate badge stays on the gate
+      if (this.walls && (this.siegeGateHp > 0 || this.innerHp > 0)) {
+        const z = this.siegeGateHp > 0 ? WALL_Z : INNER_Z;
+        badges.put(cam, 'gate', 'neutral', 'gate', 0, 7, z, 0.95, 0.9, `${Math.round(Math.hypot(player.x, z - player.z))} m`, true);
+      }
+      stands.forEach((t, i) => {
+        if (t.n < 2) { t.x = NaN; return; }
+        const gx = t.sx / t.n; const gy = t.sy / t.n; const gz = t.sz / t.n;
+        const k = Number.isNaN(t.x) ? 1 : 1 - Math.exp(-dt * 6);
+        if (k === 1) { t.x = gx; t.y = gy; t.z = gz; } else { t.x += (gx - t.x) * k; t.y += (gy - t.y) * k; t.z += (gz - t.z) * k; }
+        const d = Math.hypot(t.x - player.x, t.z - player.z);
+        const ally = i < SQUADS.length;
+        badges.put(cam, t.key, t.gone > t.n / 2 ? 'neutral' : ally ? 'ally' : 'enemy', ally ? 'ally' : 'enemy', t.x, t.y + 4.2, t.z, THREE.MathUtils.clamp(1.12 - d / 170, 0.55, 1), (0.25 + 0.75 * smoothstep(5, 14, d)) * (1 - 0.6 * smoothstep(60, 180, d)), String(t.n), true);
+      });
+      for (const u of near) {
+        if (!u.alive || u.isPlayer) continue;
+        const d = Math.hypot(u.x - player.x, u.z - player.z);
+        badges.put(cam, `u${u.id}`, u.fleeing ? 'neutral' : 'ally', 'ally', u.x, u.y + (u.mounted ? 3.05 : 2.2), u.z, THREE.MathUtils.clamp(0.56 - d / 80, 0.3, 0.5), smoothstep(2.6, 5, d) * (1 - smoothstep(16, 26, d)) * 0.9, u.captain ? u.name : '');
+      }
+    }
+    const m = this.watched;
+    if (m?.alive) badges.putPlate(cam, m.x, m.y + (m.mounted ? 2.95 : 2.12), m.z);
+    badges.end();
   }
 
   /** Turns the chosen divisions towards the enemy, or along the commander's own gaze. */
@@ -3174,6 +3213,7 @@ export class SolmarEngine {
 
     this.tickActors(dt);
     this.renderFrame(dt, visualDt);
+    if (this.mode === 'battle') this.tickBadges(dt);
     this.scheduleNextTick();
   }
 
@@ -4413,6 +4453,7 @@ export class SolmarEngine {
 
   private knockOut(a: BattleUnit | null, t: BattleUnit, weapon: string, blunt: boolean, front: boolean): void {
     t.alive = false;
+    this.badgeTimer = 0;
     t.pending = null;
     t.telegraph = null;
     if (t.isHero) this.heroDown = true;
@@ -4876,6 +4917,8 @@ export class SolmarEngine {
     const player = this.battleUnits.find((u) => u.id === this.playerUnitId);
     this.damagePopups = this.damagePopups.filter((d) => d.until > this.elapsed);
     const aim = player ? this.enemyInSight(player) : null;
+    this.watched = aim?.unit ?? (player ? this.friendInSight(player) : null);
+    const seen = this.watched;
     const allyAlive = this.battleUnits.filter((u) => u.side === 'ally' && u.alive).length;
     const enemyAlive = this.battleUnits.filter((u) => u.side === 'enemy' && u.alive).length;
     const setup = this.battleSetup;
@@ -4899,7 +4942,7 @@ export class SolmarEngine {
       ammo: player ? player.ammo[player.weapon] ?? 0 : 0, maxAmmo: w?.ammo ?? 0, activeWeaponSlot: player?.weapon ?? 0, activeWeaponName: player && w ? this.weaponName(player, w) : '', weaponMode: w?.twoHanded ? '2h' : '1h',
       cameraMode: this.battleCamMode, selectedSquad: this.selectedSquad, currentOrder: lead?.order ?? 'charge', currentFormation: lead?.formation ?? 'line', slowMo: this.slowMo, wind: { x: this.windX, z: this.windZ }, commanding: this.commanding, paused: this.paused,
       picked: [...this.picked], delegated: [...this.delegated], squadSize: this.squadSizes(), mode: player ? this.gripOf(player) : 'swing', modes: player ? this.grips(player).length : 1, locked: this.lockId !== null, walking: this.walking, crouching: this.crouching, sheathed: this.sheathed, fast: this.fast,
-      names: this.showNames, use: player?.alive ? this.useOf(player)?.what ?? null : null, serving: this.serving ? Math.max(0, this.serving.ready - this.battleTime) : undefined, marks: this.fieldMarks(player),
+      names: this.showNames, use: player?.alive ? this.useOf(player)?.what ?? null : null, serving: this.serving ? Math.max(0, this.serving.ready - this.battleTime) : undefined,
       playerDown: this.heroDown, spectatingName: player?.name ?? '', holdFire: this.fireHeld,
       gateHp: siege ? Math.round(this.siegeGateHp) : undefined, gateMaxHp: siege ? this.siegeGateMaxHp : undefined,
       shipSpeedPct: naval ? Math.round((this.navalShipSpeed / 8.5) * 100) : undefined, shipSailMode: naval ? this.navalSailMode : undefined, enemyShipHp: naval ? this.navalEnemyHp : undefined, playerShipHp: naval ? this.navalPlayerHp : undefined, playerShipMax: naval ? this.navalPlayerMax : undefined, volleyIn: naval ? Math.max(0, this.volleyReady - this.elapsed) : undefined,
@@ -4907,7 +4950,7 @@ export class SolmarEngine {
       attackDir: this.lastAttackTimer > 0 ? this.lastAttackDir ?? undefined : undefined, isBlocking: this.playerBlocking, blockDir: this.playerBlocking ? this.playerGuard ?? 'up' : undefined, incomingDir: incoming?.telegraph ?? undefined,
       crosshairHit: this.hitmark && this.hitmark.until > this.elapsed ? this.hitmark.kind : undefined, isCouchedLance: !!player?.motion.couched,
       isDrawingRanged: this.drawTime > 0, rangedSpread: w?.ranged && player ? missileSpread(w.skill, Math.hypot(player.vx, player.vz) > 1.2, player.mounted) * (this.drawTime > 0 ? this.aimSteady() : 2.6) : undefined,
-      targetName: aim?.name, targetDistance: aim?.distance, targetHp: aim?.hp, damagePopups: this.damagePopups.map(({ until: _until, ...d }) => d),
+      targetName: seen?.name, targetSide: seen?.side, targetDistance: seen && player ? Math.hypot(seen.x - player.x, seen.z - player.z) : undefined, targetHp: seen ? seen.hp / seen.maxHp : undefined, damagePopups: this.damagePopups.map(({ until: _until, ...d }) => d),
     });
   }
 
@@ -4921,16 +4964,32 @@ export class SolmarEngine {
   }
 
   /** Closest living enemy inside a narrow cone ahead of the camera. */
-  private enemyInSight(player: BattleUnit): { name: string; distance: number; hp: number } | null {
-    let best: { name: string; distance: number; hp: number } | null = null;
+  private enemyInSight(player: BattleUnit): { unit: BattleUnit; distance: number } | null {
+    let best: { unit: BattleUnit; distance: number } | null = null;
     this.battleUnits.forEach((u) => {
       if (u.side === 'ally' || !u.alive) return;
       const dx = u.x - player.x;
       const dz = u.z - player.z;
       const d = Math.hypot(dx, dz);
       const facing = (dx * Math.sin(this.battleCamYaw) + dz * Math.cos(this.battleCamYaw)) / Math.max(0.1, d);
-      if (d < 40 && facing > 0.965 && (!best || d < best.distance)) best = { name: u.name, distance: d, hp: u.hp / u.maxHp };
+      if (d < 40 && facing > 0.965 && (!best || d < best.distance)) best = { unit: u, distance: d };
     });
+    return best;
+  }
+
+  /** With no enemy before him, the comrade the hero is plainly looking at. */
+  private friendInSight(player: BattleUnit): BattleUnit | null {
+    let best: BattleUnit | null = null;
+    let near = 14;
+    const sin = Math.sin(this.battleCamYaw);
+    const cos = Math.cos(this.battleCamYaw);
+    for (const u of this.battleUnits) {
+      if (u.side !== 'ally' || !u.alive || u === player) continue;
+      const dx = u.x - player.x;
+      const dz = u.z - player.z;
+      const d = Math.hypot(dx, dz);
+      if (d < near && d > 1 && (dx * sin + dz * cos) / d > 0.985) { best = u; near = d; }
+    }
     return best;
   }
 

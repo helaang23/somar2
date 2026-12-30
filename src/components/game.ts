@@ -29,6 +29,8 @@ export interface Game {
   help: (topic: HelpTopic) => void;
   talk: (heroId: string, ctx?: { partyId?: string; settlementId?: string; forced?: boolean }) => void;
   fight: (setup: ActiveBattleSetup, kind: FightKind, extra?: { heroId?: string; bet?: number; odds?: number }) => void;
+  /** Lends the 3D stage to a tab of a screen that otherwise stands over the map. */
+  studio: (on: boolean) => void;
   system: () => void;
   quickSave: () => void;
   /** Runs one day of the world on a draft. */

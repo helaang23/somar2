@@ -206,8 +206,8 @@ export const WalkScreen: React.FC = () => {
           if (!p && !gate) return null;
           if (p?.role === 'folk' && near !== k) return null;
           return (
-            <div key={k} ref={(el) => { if (el) spots.current.set(k, el); else spots.current.delete(k); }} data-tag={k} className="absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-full border border-[#8A6B39] bg-[#1C150F]/85 px-1.5 py-1 text-[11px] text-[#F2D9A2]" style={{ opacity: 0 }}>
-              <span className="text-[#E0B866]">{gate ? PLACE_ICON[gate] : ROLE_ICON[p!.role] ?? <MessageCircle size={13} />}</span>
+            <div key={k} ref={(el) => { if (el) spots.current.set(k, el); else spots.current.delete(k); }} data-tag={k} className="absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-ink/85 px-1.5 py-1 text-[11px] text-main" style={{ opacity: 0 }}>
+              <span className="text-gold">{gate ? PLACE_ICON[gate] : ROLE_ICON[p!.role] ?? <MessageCircle size={13} />}</span>
               {gate ? <span>{place(gate)}</span> : near === k && <span>{nameOf(s, p!)}</span>}
             </div>
           );
@@ -215,27 +215,27 @@ export const WalkScreen: React.FC = () => {
       </div>
 
       <header className="pointer-events-auto absolute inset-x-2 top-2 flex items-start gap-2 short:inset-x-1 short:top-1">
-        <div className="bronze-frame flex min-w-0 shrink-0 items-center gap-2 rounded px-2.5 py-1.5 short:py-1"><b className="font-serif-display trunc max-w-40 text-sm text-[#F2D9A2] short:max-w-24 short:text-xs">{f.name}</b><span className="text-[11px] text-[#CDBFA5] short:hidden">{place(district)}</span></div>
+        <div className="bronze-frame flex min-w-0 shrink-0 items-center gap-2 rounded px-2.5 py-1.5 short:py-1"><b className="font-serif-display trunc max-w-40 text-sm text-main short:max-w-24 short:text-xs">{f.name}</b><span className="text-[11px] text-soft short:hidden">{place(district)}</span></div>
         <nav className="bronze-frame solmar-scroll flex min-w-0 flex-1 gap-1 overflow-x-auto rounded p-1" aria-label={t('walk.areas')} data-travel>
           {areas.map((d) => <button key={d} data-area={d} disabled={!!stealth} aria-pressed={d === district} title={place(d)} onClick={() => go(d)} className={`tab-btn flex h-8 shrink-0 items-center gap-1.5 rounded px-2 text-xs disabled:opacity-40 ${d === district ? 'plate-on' : ''}`}>{PLACE_ICON[d]}<span className={d === district ? '' : 'max-lg:hidden'}>{place(d)}</span></button>)}
         </nav>
-        <div className="bronze-frame flex shrink-0 items-center gap-1.5 rounded p-1"><Gold n={s.hero.gold} className="px-1 text-xs short:hidden" /><button data-draw aria-label={t('walk.weapon')} aria-pressed={drawn} title={`${t('walk.weapon')} (H)`} onClick={draw} className={`btn-solmar flex h-8 w-8 items-center justify-center rounded ${drawn ? 'btn-solmar-primary' : ''}`}><Sword size={15} /></button><HelpButton topic="walk" /><button data-walk-exit aria-label={t('walk.out')} title={`${t('walk.out')} (Esc)`} onClick={leave} className="btn-solmar flex h-8 w-8 items-center justify-center rounded"><DoorOpen size={16} /></button></div>
+        <div className="bronze-frame flex shrink-0 items-center gap-1.5 rounded p-1"><Gold n={s.hero.gold} className="px-1 text-xs short:hidden" /><button data-draw aria-label={t('walk.weapon')} aria-pressed={drawn} title={`${t('walk.weapon')} (H)`} onClick={draw} className={`btn-solmar flex h-8 w-8 items-center justify-center rounded ${drawn ? 'plate-on text-gold' : ''}`}><Sword size={15} /></button><HelpButton topic="walk" /><button data-walk-exit aria-label={t('walk.out')} title={`${t('walk.out')} (Esc)`} onClick={leave} className="btn-solmar flex h-8 w-8 items-center justify-center rounded"><DoorOpen size={16} /></button></div>
       </header>
 
       {stealth && (
         <div className="bronze-frame absolute left-1/2 top-16 w-72 -translate-x-1/2 rounded p-2 text-center short:top-12" data-alarm={alarm}>
-          <div className="mb-1 text-xs text-[#F2D9A2]">{t(stealth.led ? 'walk.break.goalOut' : 'walk.break.goal', { name: heroById(s, stealth.heroId)?.name ?? '' })}</div>
-          <div className="h-2 overflow-hidden rounded-sm border border-black bg-[#2A2018]" role="meter" aria-label={t('walk.break.alarm')} aria-valuenow={Math.round(alarm * 100)}><div className="h-full" style={{ width: `${alarm * 100}%`, background: alarm > 0.55 ? '#B84A44' : '#E8C56E' }} /></div>
+          <div className="mb-1 text-xs text-main">{t(stealth.led ? 'walk.break.goalOut' : 'walk.break.goal', { name: heroById(s, stealth.heroId)?.name ?? '' })}</div>
+          <div className="h-2 overflow-hidden rounded-sm border border-black bg-ink" role="meter" aria-label={t('walk.break.alarm')} aria-valuenow={Math.round(alarm * 100)}><div className="h-full" style={{ width: `${alarm * 100}%`, background: alarm > 0.55 ? '#B84A44' : '#E8C56E' }} /></div>
         </div>
       )}
 
       {prompt && !busy && (
-        <button data-interact onClick={reach} className={`bronze-frame pointer-events-auto absolute left-1/2 flex min-h-11 max-w-[70vw] -translate-x-1/2 items-center gap-2 rounded px-4 text-[13px] text-[#F2D9A2] ${touch ? 'bottom-16 short:bottom-6' : 'bottom-10'}`}>
-          <kbd className="rounded border border-[#C9A45C] px-1.5 text-xs">{touch ? t('walk.tap') : 'E'}</kbd><span className="trunc">{prompt}</span>
+        <button data-interact onClick={reach} className={`bronze-frame pointer-events-auto absolute left-1/2 flex min-h-11 max-w-[70vw] -translate-x-1/2 items-center gap-2 rounded px-4 text-[13px] text-main ${touch ? 'bottom-16 short:bottom-6' : 'bottom-10'}`}>
+          <kbd className="rounded border border-gold px-1.5 text-xs">{touch ? t('walk.tap') : 'E'}</kbd><span className="trunc">{prompt}</span>
         </button>
       )}
       {touch && !busy && engine && <Stick engine={engine} left={!g.settings.leftHanded} />}
-      {!touch && <p className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-[#CDBFA5] shade">{t('walk.keys')}</p>}
+      {!touch && <p className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-soft shade">{t('walk.keys')}</p>}
 
       {chat && <div className="pointer-events-auto"><Chat p={chat.p} line={text} name={label(chat.p)} f={f} close={() => setChat(null)} play={() => { setChat(null); setGame(true); }} rescue={(id) => { setChat(null); last.pose = null; setStealth({ heroId: id, led: false }); }} say={(line) => setChat({ p: chat.p, line })} /></div>}
       {arrest && <div className="pointer-events-auto"><ArrestModal f={f} onEnd={() => setArrest(false)} /></div>}
@@ -263,9 +263,9 @@ const Stick: React.FC<{ engine: NonNullable<ReturnType<typeof useGame>['engine']
     input.touchSprint = d > 46;
   };
   return (
-    <div data-joystick className="pointer-events-auto absolute bottom-6 flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#C9A45C]/60 bg-[#17110C]/55" style={{ [left ? 'left' : 'right']: 24, touchAction: 'none' }}
+    <div data-joystick className="pointer-events-auto absolute bottom-6 flex h-28 w-28 items-center justify-center rounded-full border-2 border-gold/60 bg-ink/55" style={{ [left ? 'left' : 'right']: 24, touchAction: 'none' }}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); const r = e.currentTarget.getBoundingClientRect(); from.current = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; move(e); }} onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
-      <i className="h-12 w-12 rounded-full border-2 border-[#C9A45C] bg-[#8A5B1E]/80" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
+      <i className="h-12 w-12 rounded-full border-2 border-gold bg-on/80" style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }} />
     </div>
   );
 };
@@ -310,11 +310,11 @@ const Chat: React.FC<{ p: Person; line: string; name: string; f: SettlementDef; 
       <div className="flex gap-3">
         {h && <NpcPortrait h={h} w={72} />}
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] leading-relaxed text-[#E8DCC2]">“{line}”</p>
+          <p className="text-[14px] leading-relaxed text-main">“{line}”</p>
           {h && <RelationBar v={h.relation} className="mt-2" />}
-          {p.role === 'captain' && (offer ? <p className="mt-2 flex items-center gap-2 text-xs text-[#CDBFA5]"><TroopBadge def={TROOPS[offer.troopId]} size={26} />{t('walk.merc', { n: offer.count, who: t(`troop.${offer.troopId}`), c: offer.each, w: TROOPS[offer.troopId].wage })}</p> : <p className="mt-2 text-xs text-[#CDBFA5]">{t('walk.mercNone')}</p>)}
-          {p.role === 'jailer' && <p className="mt-2 text-xs text-[#CDBFA5]">{t(cellmates(s, f).length ? 'walk.cells' : 'walk.cellsNone', { n: cellmates(s, f).length })}</p>}
-          {p.role === 'prisoner' && !own && <p className="mt-2 text-xs leading-snug text-[#CDBFA5]">{t('walk.break.how', { n: RESCUE_CRIME })}</p>}
+          {p.role === 'captain' && (offer ? <p className="mt-2 flex items-center gap-2 text-xs text-soft"><TroopBadge def={TROOPS[offer.troopId]} size={26} />{t('walk.merc', { n: offer.count, who: t(`troop.${offer.troopId}`), c: offer.each, w: TROOPS[offer.troopId].wage })}</p> : <p className="mt-2 text-xs text-soft">{t('walk.mercNone')}</p>)}
+          {p.role === 'jailer' && <p className="mt-2 text-xs text-soft">{t(cellmates(s, f).length ? 'walk.cells' : 'walk.cellsNone', { n: cellmates(s, f).length })}</p>}
+          {p.role === 'prisoner' && !own && <p className="mt-2 text-xs leading-snug text-soft">{t('walk.break.how', { n: RESCUE_CRIME })}</p>}
         </div>
       </div>
     </Modal>

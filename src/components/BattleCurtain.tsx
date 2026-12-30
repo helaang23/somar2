@@ -22,15 +22,15 @@ function foeOf(s: CampaignState, setup: ActiveBattleSetup): Side {
 export const BattleCurtain: React.FC<{ s: CampaignState; setup: ActiveBattleSetup; leaving: boolean }> = ({ s, setup, leaving }) => {
   const foe = foeOf(s, setup);
   return (
-    <div data-curtain className={`pointer-events-none fixed inset-0 z-[70] flex flex-col items-center justify-center gap-5 bg-[#120E0A] px-6 text-center transition-opacity duration-500 short:gap-2 ${leaving ? 'opacity-0' : ''}`}>
+    <div data-curtain className={`pointer-events-none fixed inset-0 z-[70] flex flex-col items-center justify-center gap-5 bg-ink px-6 text-center transition-opacity duration-500 short:gap-2 ${leaving ? 'opacity-0' : ''}`}>
       <div className="flex items-end justify-center gap-10 short:gap-6">
         <BannerCrest banner={s.hero.banner} width={74} height={95} />
         {foe.banner && <BannerCrest banner={foe.banner} width={74} height={95} />}
       </div>
-      <h2 className="font-serif-display text-2xl font-bold text-[#F2D9A2] short:text-lg">{msg(setup.title)}</h2>
-      {foe.name && <p className="text-sm text-[#CDBFA5]">{foe.name}</p>}
-      {foe.words && <p data-words className="font-serif-display text-lg italic text-[#E8C56E] short:text-sm">“{foe.words}”</p>}
-      <span className="animate-pulse text-xs text-[#B8AA92]">{t('ui.loading')}</span>
+      <h2 className="font-serif-display text-2xl font-bold text-main short:text-lg">{msg(setup.title)}</h2>
+      {foe.name && <p className="text-sm text-soft">{foe.name}</p>}
+      {foe.words && <p data-words className="font-serif-display text-lg italic text-gold short:text-sm">“{foe.words}”</p>}
+      <span className="animate-pulse text-xs text-muted">{t('ui.loading')}</span>
     </div>
   );
 };

@@ -11,7 +11,7 @@ export const MARKS = {
 };
 
 /** Unit badge: arm of service over tier pips. */
-export const TroopBadge: React.FC<{ def: Pick<TroopDef, 'archetype' | 'tier' | 'branch'>; size?: number }> = ({ def, size = 34 }) => {
+export const TroopBadge: React.FC<{ def: Pick<TroopDef, 'archetype' | 'tier' | 'branch'>; size?: number; pips?: boolean }> = ({ def, size = 34, pips = true }) => {
   const c = def.branch === 'noble' ? '#EFC04E' : def.branch === 'bandit' ? '#B08A78' : def.branch === 'mariner' ? '#7FB4C8' : '#D9C7A0';
   const a = def.archetype;
   return (
@@ -27,7 +27,7 @@ export const TroopBadge: React.FC<{ def: Pick<TroopDef, 'archetype' | 'tier' | '
         {(a === 'cavalry' || a === 'horse_archer') && <><path d="M9 28 L11 19 Q9 12 17 8 L22 6 L23 9 Q27 12 26 16 L20 15 Q21 21 23 28" fill={`${c}33`} />{a === 'horse_archer' ? <path d="M24 18 Q30 23 24 28 M24 18 V28" /> : <path d="M6 6 L12 24" />}</>}
         {a === 'mariner' && <path d="M8 21 Q17 28 26 21 L24 26 H10Z M17 21 V7 Q25 11 23 18 H17" fill={`${c}33`} />}
       </g>
-      {Array.from({ length: def.tier }, (_, i) => <circle key={i} cx={17 + (i - (def.tier - 1) / 2) * 4.4} cy={32.4} r={1.6} fill={c} />)}
+      {pips && Array.from({ length: def.tier }, (_, i) => <circle key={i} cx={17 + (i - (def.tier - 1) / 2) * 4.4} cy={32.4} r={1.6} fill={c} />)}
     </svg>
   );
 };

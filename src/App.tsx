@@ -5,6 +5,7 @@ import { voice } from './audio/voiceEngine';
 import { GameContext, RESCUE_CRIME, type FightKind, type Game, type HelpTopic, type Panel } from './components/game';
 import { Btn, HeroPortrait, Modal } from './components/kit';
 import { BattleHUD, pickCommand, type CommandMenu } from './components/screens/BattleHUD';
+import { OUTLAW } from './components/ui/BadgeLayer';
 import { EncounterDialog, MeetingDialog, SiegeCamp } from './components/screens/WarScreens';
 import { CampaignHUD, Markers, TutorialTracker } from './components/screens/CampaignHUD';
 import { GuidePages, HelpDrawer } from './components/screens/HelpDrawer';
@@ -76,7 +77,7 @@ class SceneBoundary extends React.Component<{ children: React.ReactNode; onReset
   }
 }
 const Fault: React.FC<{ title: string; body: string; action: string; on: () => void }> = ({ title, body, action, on }) => (
-  <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4" role="alert"><div className="bronze-frame-solid max-w-md rounded p-5 text-center"><h2 className="font-serif-display mb-2 text-lg font-bold text-[#F2D9A2]">{title}</h2><p className="mb-4 break-words text-sm text-[#CDBFA5]">{body}</p><Btn primary onClick={on}>{action}</Btn></div></div>
+  <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4" role="alert"><div className="bronze-frame-solid max-w-md rounded p-5 text-center"><h2 className="font-serif-display mb-2 text-lg font-bold text-main">{title}</h2><p className="mb-4 break-words text-sm text-soft">{body}</p><Btn primary onClick={on}>{action}</Btn></div></div>
 );
 
 export default function App(): React.ReactElement {
@@ -91,6 +92,7 @@ export default function App(): React.ReactElement {
   const [, bump] = useState(0);
   const [view, setView] = useState<View>('menu');
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [borrowed, setBorrowed] = useState(false);
   const [arg, setArg] = useState<string | null>(null);
   const trail = useRef<[Panel, string | null][]>([]);
   const [talkState, setTalk] = useState<DialogueState | null>(null);
@@ -457,7 +459,7 @@ export default function App(): React.ReactElement {
   }, [onMap, engine, passDay, draw, enterPlace]);
 
   // Which stage stands behind the interface
-  const own = !!talkState || (!!panel && OWN_SCENE.includes(panel));
+  const own = !!talkState || (!!panel && (borrowed || OWN_SCENE.includes(panel)));
   const stage = view === 'menu' ? 'menu' : view === 'create' || fight || own ? 'self' : 'campaign';
   useEffect(() => {
     if (!engine) return;
@@ -566,10 +568,10 @@ export default function App(): React.ReactElement {
   const yard = useCallback(() => startFight({ ...arenaSetup(stateRef.current, 0), title: { k: 'battle.yard' } }, 'yard'), [startFight]);
 
   const quickSave = (): void => { save(); say({ k: 'ok.saved' }); };
-  const game: Game = { s, engine, settings, setSettings, act, tut, panel, arg, open, back, say, help: setTopic, talk, fight: startFight, system: () => setSystem(true), quickSave, passDay, yard, busy: !!fight };
+  const game: Game = { s, engine, settings, setSettings, act, tut, panel, arg, open, back, say, help: setTopic, talk, fight: startFight, studio: setBorrowed, system: () => setSystem(true), quickSave, passDay, yard, busy: !!fight };
   const Current = panel && panel !== 'town' ? PANELS[panel] : undefined;
   const touch = settings.forceMobileHud || touched;
-  const wait = <div className="fixed inset-0 z-20 flex items-center justify-center bg-[#161412]/60"><span className="font-serif-display animate-pulse text-sm text-[#E0B866]">{t('ui.loading')}</span></div>;
+  const wait = <div className="fixed inset-0 z-20 flex items-center justify-center bg-ink/60"><span className="font-serif-display animate-pulse text-sm text-gold">{t('ui.loading')}</span></div>;
   const lore = useMemo(() => (engine ? null : wait), [engine, lang]);
 
   return (
@@ -580,7 +582,7 @@ export default function App(): React.ReactElement {
         <Suspense fallback={wait}>
           {view === 'menu' && <MainMenu onNew={() => setView('create')} onLoad={load} onQuick={quick} onSettings={() => setSystem(true)} onGuide={() => setGuide('start')} />}
           {view === 'create' && <CharacterCreator engine={engine} onBack={() => setView('menu')} onDone={(c) => { stateRef.current = createNewCampaign(c.hero, c.rules, { tutorial: c.tutorial, clanName: c.clanName, volunteers: c.volunteers }); refresh(stateRef.current); setPanel(null); setView('game'); save(); }} />}
-          {live && !fight && !own && !report && <><Markers feed={markerFeed} onBattle={(id) => { const b = s.fieldBattles.find((x) => x.id === id); if (!b) return; if (Math.hypot(b.x - s.partyX, b.z - s.partyZ) < 15) { act((d) => { d.meeting = { kind: 'battle', id }; d.clock.speed = 0; }); return; } destination.current = { battle: id }; act((d) => { d.partyTargetX = b.x; d.partyTargetZ = b.z; d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); }} onPlace={(id) => { const f = townById(stateRef.current, id)!; if (Math.hypot(f.x - s.partyX, f.z - s.partyZ) < 4.5) { enterPlace(id); return; } destination.current = { place: id }; act((d) => { d.partyTargetX = f.x + 1.4; d.partyTargetZ = f.z + 1.8; d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); }} onParty={(id) => { destination.current = { party: id }; act((d) => { d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); }} />{!panel && <CampaignHUD />}</>}
+          {live && !fight && !own && !report && (!panel || panel === 'town') && <><Markers feed={markerFeed} onBattle={(id) => { const b = s.fieldBattles.find((x) => x.id === id); if (!b) return; if (Math.hypot(b.x - s.partyX, b.z - s.partyZ) < 15) { act((d) => { d.meeting = { kind: 'battle', id }; d.clock.speed = 0; }); return; } destination.current = { battle: id }; act((d) => { d.partyTargetX = b.x; d.partyTargetZ = b.z; d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); }} onPlace={(id) => { const f = townById(stateRef.current, id)!; if (Math.hypot(f.x - s.partyX, f.z - s.partyZ) < 4.5) { enterPlace(id); return; } destination.current = { place: id }; act((d) => { d.partyTargetX = f.x + 1.4; d.partyTargetZ = f.z + 1.8; d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); }} onParty={(id) => { destination.current = { party: id }; act((d) => { d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); }} />{!panel && <CampaignHUD />}</>}
           {live && !fight && !talkState && !report && panel === 'town' && arg && <TownMenu id={arg} />}
           {live && !fight && !talkState && !report && Current && <Current key={`${panel}:${arg ?? ''}`} />}
           {live && !fight && talkState && <DialogueScreen d={talkState} onChoose={onChoose} />}
@@ -588,18 +590,18 @@ export default function App(): React.ReactElement {
           {live && !fight && !talkState && !report && s.meeting && !s.encounter && <MeetingDialog />}
           {live && !fight && !panel && !talkState && !report && !s.encounter && !s.meeting && s.siegePrep && <SiegeCamp onHours={siegeHours} />}
           {report && <ReportScreen r={report} />}
-          {fight && snap && engine && <BattleHUD b={snap} engine={engine} menu={menu} setMenu={setMenu} captains={fight.kind === 'yard' ? [] : activeCompanions(s).map((c) => ({ id: c.id, name: c.name }))} settings={settings} onPause={() => setSystem(true)} touch={touch} />}
+          {fight && snap && engine && <BattleHUD b={snap} engine={engine} menu={menu} setMenu={setMenu} captains={fight.kind === 'yard' ? [] : activeCompanions(s).map((c) => ({ id: c.id, name: c.name }))} arms={{ ally: s.hero.banner, enemy: s.kingdoms.find((k) => k.id === fight.setup.enemyKingdom || (fight.kind === 'quick' && fight.setup.enemyName === `@culture.${k.culture}`))?.banner ?? OUTLAW }} settings={settings} onPause={() => setSystem(true)} touch={touch} />}
           {fight && curtain && <BattleCurtain s={s} setup={fight.setup} leaving={curtain === 'leaving'} />}
           {live && fight?.kind !== 'quick' && !talkState && !report && !system && <TutorialTracker low={!!panel || !!fight} />}
-          {verdict && <Modal title={verdict.title} name="verdict" foot={<><Btn data-verdict-end primary={!verdict.next} onClick={verdict.then}>{t(fight?.kind === 'tournament' && verdict.next ? 'verdict.cashOut' : 'ui.continue')}</Btn>{verdict.next && <Btn primary data-verdict-next onClick={() => { const n = verdict.next!; setVerdict(null); n(); }}>{t(fight?.kind === 'tournament' ? 'verdict.nextRound' : 'verdict.again')}</Btn>}</>}><p className="text-sm leading-relaxed text-[#E8DCC2]">{verdict.body}</p></Modal>}
-          {live && s.gameOver && !report && <Modal title={t('over.title')} name="game-over" foot={<Btn primary onClick={toMenu}>{t('set.toMenu')}</Btn>}><div className="flex items-center gap-4"><HeroPortrait hero={s.hero} w={90} /><p className="text-sm leading-relaxed text-[#E8DCC2]">{t('over.body', { name: s.hero.name, clan: s.clanName, n: num(s.hero.renown) })}</p></div></Modal>}
+          {verdict && <Modal title={verdict.title} name="verdict" foot={<><Btn data-verdict-end primary={!verdict.next} onClick={verdict.then}>{t(fight?.kind === 'tournament' && verdict.next ? 'verdict.cashOut' : 'ui.continue')}</Btn>{verdict.next && <Btn primary data-verdict-next onClick={() => { const n = verdict.next!; setVerdict(null); n(); }}>{t(fight?.kind === 'tournament' ? 'verdict.nextRound' : 'verdict.again')}</Btn>}</>}><p className="text-sm leading-relaxed text-main">{verdict.body}</p></Modal>}
+          {live && s.gameOver && !report && <Modal title={t('over.title')} name="game-over" foot={<Btn primary onClick={toMenu}>{t('set.toMenu')}</Btn>}><div className="flex items-center gap-4"><HeroPortrait hero={s.hero} w={90} /><p className="text-sm leading-relaxed text-main">{t('over.body', { name: s.hero.name, clan: s.clanName, n: num(s.hero.renown) })}</p></div></Modal>}
           {guide && <Modal title={t('menu.guide')} wide onClose={() => setGuide(null)} name="guide"><div className="h-[64vh]"><GuidePages start={guide} /></div></Modal>}
           {system && <SettingsModal live={live && fight?.kind !== 'quick'} inBattle={!!fight} onClose={() => setSystem(false)} onLoad={load} onSave={(slot) => { if (saveCampaignSlot(slot, stateRef.current)) say({ k: 'ok.saved' }); else say({ k: 'err.noStorage' }, 'bad'); }} onMenu={toMenu} onTutorial={() => { act(restartTutorial, { k: 'tut.restarted' }); setSystem(false); }} onEncyclopedia={() => { setSystem(false); if (live) open('encyclopedia', 'guide'); else setGuide('start'); }} />}
           {topic && <HelpDrawer topic={topic} onClose={() => setTopic(null)} onGuide={(id) => { setTopic(null); if (live && !fight && !talkState) open('encyclopedia', `guide:${id}`); else setGuide(id); }} />}
         </Suspense>
       </SceneBoundary>
-      <div className="pointer-events-none fixed left-1/2 top-[70px] z-[80] flex w-[min(460px,90vw)] -translate-x-1/2 flex-col items-center gap-1.5 short:top-12" aria-live="polite" data-toasts>{notes.map((n) => <div key={n.id} className={`bronze-frame-solid rounded px-4 py-1.5 text-center text-[13px] ${n.tone === 'bad' ? 'text-[#F0A79E]' : n.tone === 'good' ? 'text-[#CBEBB4]' : 'text-[#F2D9A2]'}`}>{msg(n.m)}</div>)}</div>
-      {settings.showMusicBadge && badge && !fight && <div className="pointer-events-none fixed bottom-1 left-1/2 z-[15] -translate-x-1/2 text-[10px] text-[#B8AA92]" data-music>♪ {t(`music.${badge}`)}</div>}
+      <div className="pointer-events-none fixed left-1/2 top-[70px] z-[80] flex w-[min(460px,90vw)] -translate-x-1/2 flex-col items-center gap-1.5 short:top-12" aria-live="polite" data-toasts>{notes.map((n) => <div key={n.id} className={`bronze-frame-solid rounded px-4 py-1.5 text-center text-[13px] ${n.tone === 'bad' ? 'text-foe' : n.tone === 'good' ? 'text-pos' : 'text-main'}`}>{msg(n.m)}</div>)}</div>
+      {settings.showMusicBadge && badge && !fight && <div className="pointer-events-none fixed bottom-1 left-1/2 z-[15] -translate-x-1/2 text-[10px] text-muted" data-music>♪ {t(`music.${badge}`)}</div>}
       {fault && <Fault title={t('fault.webgl')} body={`${t('fault.webgl.d')} (${fault})`} action={t('fault.reload')} on={() => window.location.reload()} />}
     </GameContext.Provider>
   );

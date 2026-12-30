@@ -1066,7 +1066,6 @@ export interface BattleSnapshot {
   use: Msg | null;
   /** Seconds until the engine the hero is serving can shoot again; undefined away from one. */
   serving?: number;
-  marks: { id: string; kind: 'flag' | 'name' | 'goal'; side: 'ally' | 'enemy'; text: Msg; sx: number; sy: number; d: number }[];
   currentOrder: string;
   currentFormation: FormationType;
   slowMo: boolean;
@@ -1094,6 +1093,7 @@ export interface BattleSnapshot {
   isCouchedLance?: boolean;
   isBlocking?: boolean;
   targetName?: string;
+  targetSide?: 'ally' | 'enemy';
   targetDistance?: number;
   damagePopups?: { id: number; amount: number; type: DamageType; absorbed: number; zone: HitZone; glancing: boolean; mine: boolean; sx: number; sy: number }[];
   /** Side the nearest attacker is winding up from. */

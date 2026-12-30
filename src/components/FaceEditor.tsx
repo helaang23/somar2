@@ -17,10 +17,10 @@ export const TAB_ICON: Record<FaceTab, React.ReactNode> = {
 const hex = (n: number): string => `#${n.toString(16).padStart(6, '0')}`;
 
 const Swatches: React.FC<{ label: string; colors: readonly number[]; cur: number; set: (i: number) => void }> = ({ label, colors, cur, set }) => (
-  <div className="mb-2.5"><div className="mb-1 text-[11px] text-[#CDBFA5]">{label}</div><div className="flex flex-wrap gap-1.5">{colors.map((c, i) => <button key={i} aria-label={`${label} ${i + 1}`} aria-pressed={i === cur} onClick={() => set(i)} className="h-6 w-6 rounded-full" style={{ background: hex(c), border: i === cur ? '2px solid #FFE39A' : '1px solid #000', boxShadow: i === cur ? '0 0 6px #EBC266' : undefined }} />)}</div></div>
+  <div className="mb-2.5"><div className="mb-1 text-[11px] text-soft">{label}</div><div className="flex flex-wrap gap-1.5">{colors.map((c, i) => <button key={i} aria-label={`${label} ${i + 1}`} aria-pressed={i === cur} onClick={() => set(i)} className="h-6 w-6 rounded-full" style={{ background: hex(c), border: i === cur ? '2px solid #FFE39A' : '1px solid #000', boxShadow: i === cur ? '0 0 6px #EBC266' : undefined }} />)}</div></div>
 );
 const Choices: React.FC<{ label: string; ids: readonly string[]; prefix: string; cur: number; set: (i: number) => void }> = ({ label, ids, prefix, cur, set }) => (
-  <div className="mb-2.5"><div className="mb-1 text-[11px] text-[#CDBFA5]">{label}</div><div className="grid grid-cols-3 gap-1">{ids.map((x, i) => <button key={x} data-choice={`${prefix}.${x}`} aria-pressed={i === cur} onClick={() => set(i)} className={`plate plate-hover min-h-7 rounded px-1 text-[11px] leading-tight ${i === cur ? 'plate-on font-semibold' : ''}`}>{t(`${prefix}.${x}`)}</button>)}</div></div>
+  <div className="mb-2.5"><div className="mb-1 text-[11px] text-soft">{label}</div><div className="grid grid-cols-3 gap-1">{ids.map((x, i) => <button key={x} data-choice={`${prefix}.${x}`} aria-pressed={i === cur} onClick={() => set(i)} className={`plate plate-hover min-h-7 rounded px-1 text-[11px] leading-tight ${i === cur ? 'plate-on font-semibold' : ''}`}>{t(`${prefix}.${x}`)}</button>)}</div></div>
 );
 
 /** Sliders and pickers of one tab. Every change goes straight to the figure on the stage. */
@@ -32,7 +32,7 @@ export const FaceEditor: React.FC<{ tab: FaceTab; dna: FaceDNA; set: (d: FaceDNA
     const v = dna[k] as number;
     return (
       <div key={k} className="mb-2" data-slider={k}>
-        <div className="mb-0.5 flex justify-between text-[11px]"><span className="text-[#CDBFA5]">{t(`face.${k}`)}</span><span className="tabular-nums text-[#E8C88A]">{age ? t('ui.years', { n: v }) : Math.round(v * 100)}</span></div>
+        <div className="mb-0.5 flex justify-between text-[11px]"><span className="text-soft">{t(`face.${k}`)}</span><span className="tabular-nums text-gold">{age ? t('ui.years', { n: v }) : Math.round(v * 100)}</span></div>
         <Range label={t(`face.${k}`)} v={v} min={age ? 18 : 0} max={age ? 75 : 1} step={age ? 1 : 0.01} on={(n) => put({ [k]: n } as Partial<FaceDNA>)} />
       </div>
     );
@@ -58,7 +58,7 @@ export const FaceEditor: React.FC<{ tab: FaceTab; dna: FaceDNA; set: (d: FaceDNA
           {slider('markingOpacity')}
           <Choices label={t('face.voiceArchetype')} ids={VOICES} prefix="voice" cur={VOICES.indexOf(dna.voiceArchetype)} set={(i) => put({ voiceArchetype: VOICES[i] })} />
           {slider('voicePitch')}
-          <Btn className="w-full" onClick={say} data-voice-test><Volume2 size={15} className={talking ? 'text-[#FFE39A]' : ''} />{t('face.voiceTest')}</Btn>
+          <Btn className="w-full" onClick={say} data-voice-test><Volume2 size={15} className={talking ? 'text-lit' : ''} />{t('face.voiceTest')}</Btn>
         </>
       )}
     </div>
@@ -72,7 +72,7 @@ export const FaceTools: React.FC<{ dna: FaceDNA; culture: CultureId; set: (d: Fa
 );
 export const ShotBar: React.FC<{ shot: StudioShot; set: (s: StudioShot) => void; light?: 'studio' | 'torch'; setLight?: (l: 'studio' | 'torch') => void }> = ({ shot, set, light, setLight }) => (
   <div className="bronze-inset pointer-events-auto flex flex-wrap items-center justify-center gap-1 rounded p-1">
-    {(['face', 'portrait', 'side', 'full'] as StudioShot[]).map((x) => <button key={x} data-shot={x} aria-pressed={shot === x} onClick={() => set(x)} className={`min-h-7 rounded px-2 text-[11px] ${shot === x ? 'btn-solmar-primary' : 'text-[#D9C9A8] hover:text-white'}`}>{t(`shot.${x}`)}</button>)}
-    {setLight && <button onClick={() => setLight(light === 'torch' ? 'studio' : 'torch')} className="flex min-h-7 items-center gap-1 rounded px-2 text-[11px] text-[#F2C96B]"><Sparkles size={12} />{t(light === 'torch' ? 'shot.torch' : 'shot.studio')}</button>}
+    {(['face', 'portrait', 'side', 'full'] as StudioShot[]).map((x) => <button key={x} data-shot={x} aria-pressed={shot === x} onClick={() => set(x)} className={`touch min-h-8 rounded px-2.5 text-[11px] ${shot === x ? 'plate plate-on text-gold' : 'text-soft hover:text-main'}`}>{t(`shot.${x}`)}</button>)}
+    {setLight && <button onClick={() => setLight(light === 'torch' ? 'studio' : 'torch')} className="flex min-h-7 items-center gap-1 rounded px-2 text-[11px] text-gold"><Sparkles size={12} />{t(light === 'torch' ? 'shot.torch' : 'shot.studio')}</button>}
   </div>
 );

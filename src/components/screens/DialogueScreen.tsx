@@ -1,4 +1,4 @@
-import { FastForward, Heart, RotateCcw, SkipForward, Volume2, VolumeX } from 'lucide-react';
+import { CircleHelp, FastForward, Heart, RotateCcw, SkipForward, User, Volume2, VolumeX } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { spoken, voice } from '../../audio/voiceEngine';
 import { PIPS } from '../../core/dialogue';
@@ -12,7 +12,7 @@ import { msg, num, t, useLanguage } from '../../i18n/translations';
 import { npcLook } from '../../game/characterEquipmentSync';
 import { faceFromSeed } from '../../three/faceDna';
 import { useGame } from '../game';
-import { Btn, HelpButton, NpcPortrait, RelationBar, Traits, realmBanner } from '../kit';
+import { BannerCrest, NpcPortrait, RelationBar, Tip, Traits, realmBanner } from '../kit';
 
 /** Face to face: the 3D speaker fills the stage, the conversation sits below. */
 export const DialogueScreen: React.FC<{ d: DialogueState; onChoose: (id: string) => void }> = ({ d, onChoose }) => {
@@ -62,44 +62,49 @@ export const DialogueScreen: React.FC<{ d: DialogueState; onChoose: (id: string)
   });
   const steps = canCourt(s, h) || h.romance > 0 ? courtSteps(s, h) : null;
   const read = speaking ? Math.min(line.length, Math.round((progress / Math.max(1, spoken(line).length)) * line.length)) : line.length;
-  const tone = { good: 'border-l-[#89C268]', bad: 'border-l-[#C8655B]', gold: 'border-l-[#E0B866]' };
-  const icon = 'btn-solmar flex h-8 w-8 items-center justify-center rounded';
+  const tone = { good: 'text-pos', bad: 'text-foe', gold: 'text-gold' };
+  const icon = 'talk-tool touch flex h-8 w-8 items-center justify-center text-soft';
+  const p = d.persuasion;
+  const name = msg(fullName(s, h));
+  const post = `${t(`person.${h.role}`)}${h.kingdom ? ` · ${h.kingdom === 'player_kingdom' ? s.kingdoms.find((k) => k.id === h.kingdom)?.name ?? '' : t(`kingdom.${h.kingdom}`)}` : ''}`;
+  const row = 'talk-row flex shrink-0 min-h-10 w-full items-center gap-3 px-3.5 py-1 text-left text-[16px] leading-tight disabled:opacity-45 short:min-h-9 short:px-2.5 short:text-[14px]';
   return (
-    <main className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between" data-screen="dialogue">
-      <header className="flex items-start gap-3 p-3 short:p-1.5">
-        <div className="hall pointer-events-auto flex max-w-[430px] items-center gap-3 rounded border border-[#7A6035] p-2 short:max-w-[330px] short:p-1.5">
-          <NpcPortrait h={h} w={52} />
-          <div className="min-w-0 flex-1"><b className="font-serif-display clamp2 block text-sm leading-tight text-[#F2D9A2] short:text-xs" title={msg(fullName(s, h))}>{msg(fullName(s, h))}</b><span className="trunc block text-[11px] text-[#B8AA92]">{t(`person.${h.role}`)}{h.kingdom ? ` · ${h.kingdom === 'player_kingdom' ? s.kingdoms.find((k) => k.id === h.kingdom)?.name ?? '' : t(`kingdom.${h.kingdom}`)}` : ''}</span><RelationBar v={h.relation} className="mt-0.5" /></div>
-          <Traits traits={h.traits} />
-        </div>
-        {steps && (
-          <div className="hall pointer-events-auto rounded border border-[#7A6035] p-2 text-[11px] short:hidden" data-court>
-            <b className="flex items-center gap-1 text-[#E98F84]"><Heart size={12} />{t('court.title')}</b>
-            {steps.map((x) => <div key={x.key} className={x.done ? 'num-up' : 'text-[#CDBFA5]'}>{x.done ? '✔' : '○'} {t(`court.${x.key}`, { n: x.goal })}</div>)}
+    <main className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-end" data-screen="dialogue">
+      <div className="talk-floor absolute inset-x-0 bottom-0 h-[42%]" />
+      {/* Everything said and answered keeps to the lowest third, clear of the speaker's face */}
+      <section className="relative mx-auto grid h-[33.3vh] w-full max-w-[1320px] grid-cols-[1.08fr_1fr] gap-4 px-4 pb-3 short:h-[36vh] short:gap-2 short:px-2 short:pb-1.5" data-talk>
+        <div className="flex min-h-0 flex-col">
+          <div className="relative z-10 flex h-9 shrink-0 items-end justify-between gap-2 pl-2 short:h-8">
+            <Tip live body={<div className="w-64"><div className="flex items-center gap-2.5"><NpcPortrait h={h} w={48} /><div className="min-w-0 flex-1"><b className="font-serif-display block text-sm text-gold">{name}</b><span className="block text-[11px] text-muted">{post}</span></div></div><RelationBar v={h.relation} className="mt-2" /><div className="mt-2"><Traits traits={h.traits} /></div>{steps && <div className="mt-2 text-[11px]" data-court-steps><b className="flex items-center gap-1 text-foe"><Heart size={12} />{t('court.title')}</b>{steps.map((x) => <div key={x.key} className={x.done ? 'num-up' : 'text-soft'}>{x.done ? '✔' : '○'} {t(`court.${x.key}`, { n: x.goal })}</div>)}</div>}</div>}>
+              <button className="talk-name pointer-events-auto flex h-9 max-w-[34vw] items-center gap-2 pl-2 pr-4 short:h-8" data-speaker aria-label={name}>
+                {banner ? <BannerCrest banner={banner} width={19} height={25} className="shrink-0" /> : <User size={15} className="shrink-0 text-gold" />}
+                <b className="font-serif-display trunc text-[15px] tracking-[0.04em] text-gold short:text-[13px]">{name}</b>
+                {steps && <Heart size={12} className="shrink-0 text-foe" data-court />}
+              </button>
+            </Tip>
+            <div className="pointer-events-auto flex shrink-0 gap-1.5 pb-1">
+              <button className={icon} data-voice onClick={() => g.setSettings({ npcVoice: !settings.npcVoice })} aria-pressed={settings.npcVoice} aria-label={t('set.npcVoice')} title={t('set.npcVoice')}>{settings.npcVoice ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
+              <button className={`${icon} ${settings.autoAdvance ? '!text-gold' : ''}`} data-auto onClick={() => g.setSettings({ autoAdvance: !settings.autoAdvance })} aria-pressed={settings.autoAdvance} aria-label={t('set.autoAdvance')} title={t('set.autoAdvance')}><FastForward size={14} /></button>
+              <button className={icon} data-replay onClick={say} aria-label={t('dlgui.replay')} title={t('dlgui.replay')}><RotateCcw size={13} /></button>
+              <button className={`${icon} disabled:opacity-40`} data-skip disabled={!speaking && open} onClick={next} aria-label={t('dlgui.skip')} title={t('dlgui.skip')}><SkipForward size={13} /></button>
+              <button className={icon} data-help="dialogue" onClick={() => g.help('dialogue')} aria-label={t('ui.help')} title={t('ui.help')}><CircleHelp size={14} /></button>
+            </div>
           </div>
-        )}
-        <span className="flex-1" />
-        <div className="pointer-events-auto flex gap-1.5">
-          <button className={icon} data-voice onClick={() => g.setSettings({ npcVoice: !settings.npcVoice })} aria-pressed={settings.npcVoice} aria-label={t('set.npcVoice')} title={t('set.npcVoice')}>{settings.npcVoice ? <Volume2 size={15} /> : <VolumeX size={15} />}</button>
-          <button className={`${icon} ${settings.autoAdvance ? 'text-[#FFE39A]' : ''}`} data-auto onClick={() => g.setSettings({ autoAdvance: !settings.autoAdvance })} aria-pressed={settings.autoAdvance} aria-label={t('set.autoAdvance')} title={t('set.autoAdvance')}><FastForward size={15} /></button>
-          <HelpButton topic="dialogue" />
-        </div>
-      </header>
-      <section className="hall pointer-events-auto mx-auto mb-3 w-[min(860px,96vw)] rounded border border-[#8A6B39] p-3 short:mb-1 short:p-2">
-        <div className="flex items-start gap-2">
-          <p className="min-h-11 flex-1 text-[15px] leading-relaxed text-[#F0E4CE] short:min-h-8 short:text-xs" aria-live="polite" data-line><span>{line.slice(0, read)}</span><span className="opacity-45">{line.slice(read)}</span></p>
-          <button className={icon} data-replay onClick={say} aria-label={t('dlgui.replay')} title={t('dlgui.replay')}><RotateCcw size={14} /></button>
-          <button className={icon} data-skip disabled={!speaking && open} onClick={next} aria-label={t('dlgui.skip')} title={t('dlgui.skip')}><SkipForward size={14} /></button>
-        </div>
-        {d.persuasion && (
-          <div className="mt-2 flex items-center gap-3 text-[11px]" data-persuasion><span className="flex gap-1">{Array.from({ length: PIPS }, (_, i) => <i key={i} className="h-3.5 w-3.5 rotate-45 border border-[#C9A45C]" style={{ background: i < d.persuasion!.pips ? '#E0B866' : '#1A130D' }} />)}</span><span className="text-[#CDBFA5]">{t('dlgui.tries', { n: d.persuasion.tries })}</span></div>
-        )}
-        {!open ? <Btn primary className="mt-2" data-continue onClick={next}>{t('ui.continue')}</Btn> : (
-          <div ref={box} className="solmar-scroll mt-2 grid max-h-[31vh] gap-1 overflow-y-auto sm:grid-cols-2 short:max-h-[36vh]">
-            {d.persuasion?.options.map((o, i) => <button key={i} data-choice={`p${i}`} onClick={() => onChoose(`p${i}`)} className="plate plate-hover flex min-h-9 items-center gap-2 rounded border-l-4 border-l-[#E0B866] px-2.5 py-1 text-left text-[13px] short:text-xs"><span className="flex-1">{t(o.key)}<i className="ml-1.5 text-[11px] not-italic text-[#B8AA92]">{t(o.trait === 'charm' ? 'skill.charm' : `trait.${o.trait}`)}</i></span><b className={`tabular-nums ${o.chance > 0.5 ? 'num-up' : o.chance < 0.3 ? 'num-down' : 'text-[#E8C88A]'}`}>{num(o.chance * 100)}%</b></button>)}
-            {d.choices.map((c) => <button key={c.id} data-choice={c.id} disabled={c.disabled} onClick={() => onChoose(c.id)} className={`plate plate-hover flex min-h-9 items-center gap-2 rounded border-l-4 px-2.5 py-1 text-left text-[13px] disabled:opacity-45 short:text-xs ${c.tone ? tone[c.tone] : 'border-l-[#5B4728]'}`}><span className="flex-1">{msg(c.label)}</span>{c.hint && <span className="shrink-0 text-[11px] text-[#E8C88A]">{msg(c.hint)}</span>}</button>)}
+          <div className="talk-box solmar-scroll pointer-events-auto min-h-0 flex-1 overflow-y-auto px-5 py-3 short:px-3 short:py-2" onClick={() => { if (!open) next(); }}>
+            <p className="font-book text-[19px] leading-relaxed text-main short:text-[15px] short:leading-snug" aria-live="polite" data-line><span>{line.slice(0, read)}</span><span className="opacity-45">{line.slice(read)}</span></p>
           </div>
-        )}
+        </div>
+        <div className="flex min-h-0 flex-col">
+          {p && <div className="flex h-9 shrink-0 items-center justify-center gap-3 short:h-8">
+            <div className="talk-tool flex items-center gap-2.5 !rounded-full px-3 py-1 text-[11px]" data-persuasion role="meter" aria-label={t('dlgui.persuade')} aria-valuenow={p.pips} aria-valuemax={PIPS}><span className="text-gold">{t('dlgui.persuade')}</span><span className="flex gap-1.5">{Array.from({ length: PIPS }, (_, i) => <i key={i} className={`h-3.5 w-3.5 rounded-full border border-gold ${i < p.pips ? 'bg-gold shadow-[0_0_7px_rgba(216,164,73,.7)]' : 'bg-ink'}`} />)}</span><span className="text-soft">{t('dlgui.tries', { n: p.tries })}</span></div>
+          </div>}
+          <div ref={box} className="solmar-scroll pointer-events-auto flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" data-answers>
+            {!open ? <button className={`${row} text-gold`} data-continue onClick={next}><span className="flex-1">{t('ui.continue')}</span><SkipForward size={14} /></button> : <>
+              {p?.options.map((o, i) => <button key={i} data-choice={`p${i}`} onClick={() => onChoose(`p${i}`)} className={row}><span className="flex-1">{t(o.key)}<i className="ml-2 text-[12px] text-muted">{t(o.trait === 'charm' ? 'skill.charm' : `trait.${o.trait}`)}</i></span><span className={`shrink-0 font-sans text-[12px] tabular-nums opacity-90 ${o.chance > 0.5 ? 'num-up' : o.chance < 0.3 ? 'num-down' : 'text-gold'}`}>{num(o.chance * 100)}%</span></button>)}
+              {d.choices.map((c) => <button key={c.id} data-choice={c.id} disabled={c.disabled} onClick={() => onChoose(c.id)} className={`${row} ${c.tone ? tone[c.tone] : ''}`}><span className="flex-1">{msg(c.label)}</span>{c.hint && <span className="shrink-0 font-sans text-[11px] text-gold">{msg(c.hint)}</span>}</button>)}
+            </>}
+          </div>
+        </div>
       </section>
     </main>
   );

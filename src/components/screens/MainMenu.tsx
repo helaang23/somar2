@@ -15,8 +15,8 @@ export const LanguageSwitch: React.FC<{ className?: string }> = ({ className = '
   const [lang, set] = useLanguage();
   return (
     <div className={`bronze-inset inline-flex items-center rounded p-0.5 ${className}`} role="group" aria-label={t('set.language')} data-lang>
-      <Languages size={14} className="mx-1.5 text-[#C9A45C]" />
-      {(['id', 'en'] as const).map((l) => <button key={l} data-set-lang={l} aria-pressed={lang === l} onClick={() => set(l)} className={`min-h-7 rounded px-2.5 text-[11px] font-semibold ${lang === l ? 'btn-solmar-primary' : 'text-[#B8AA92] hover:text-[#F0E4CE]'}`}>{l === 'id' ? 'Indonesia' : 'English'}</button>)}
+      <Languages size={14} className="mx-1.5 text-gold" />
+      {(['id', 'en'] as const).map((l) => <button key={l} data-set-lang={l} aria-pressed={lang === l} onClick={() => set(l)} className={`min-h-7 rounded px-2.5 text-[11px] font-semibold ${lang === l ? 'plate plate-on text-gold' : 'text-muted hover:text-main'}`}>{l === 'id' ? 'Indonesia' : 'English'}</button>)}
     </div>
   );
 };
@@ -31,9 +31,9 @@ export const SaveList: React.FC<{ onLoad: (slot: number) => void; onSave?: (slot
         <div key={x.slot} className="plate flex items-center gap-2.5 rounded p-2">
           {x.empty || !x.appearance || !x.culture ? <div className="bronze-inset h-14 w-12 shrink-0 rounded" /> : <SlotFace name={x.heroName!} culture={x.culture} appearance={x.appearance} />}
           <div className="min-w-0 flex-1">
-            <div className="font-serif-display trunc text-[13px] font-semibold text-[#F2D9A2]">{x.empty ? t('save.empty') : x.heroName}</div>
-            <div className="trunc text-[11px] text-[#B8AA92]">{x.slot === AUTO_SLOT ? t('save.auto') : t('save.slot', { n: x.slot })}{!x.empty && ` · ${t('ui.tier', { n: clanTierOf(x.renown ?? 0) })}`}{x.ironman ? ` · ${t('rule.ironman')}` : ''}</div>
-            {!x.empty && <div className="trunc text-[11px] tabular-nums text-[#B8AA92]">{t('ui.date', { d: x.day!, s: `@season.${x.season}`, y: String(x.year) })} · {num(x.gold ?? 0)} ¤</div>}
+            <div className="font-serif-display trunc text-[13px] font-semibold text-main">{x.empty ? t('save.empty') : x.heroName}</div>
+            <div className="trunc text-[11px] text-muted">{x.slot === AUTO_SLOT ? t('save.auto') : t('save.slot', { n: x.slot })}{!x.empty && ` · ${t('ui.tier', { n: clanTierOf(x.renown ?? 0) })}`}{x.ironman ? ` · ${t('rule.ironman')}` : ''}</div>
+            {!x.empty && <div className="trunc text-[11px] tabular-nums text-muted">{t('ui.date', { d: x.day!, s: `@season.${x.season}`, y: String(x.year) })} · {num(x.gold ?? 0)} ¤</div>}
           </div>
           <div className="flex shrink-0 flex-col gap-1">
             {!x.empty && <Btn small onClick={() => onLoad(x.slot)}>{t('save.load')}</Btn>}
@@ -61,7 +61,7 @@ export const MainMenu: React.FC<{ onNew: () => void; onLoad: (slot: number) => v
       <div className="flex h-full w-[min(400px,48vw)] flex-col justify-center gap-4 overflow-hidden bg-gradient-to-r from-black/85 via-black/60 to-transparent px-8 short:gap-2 short:px-5">
         <div className="flex items-center gap-3">
           <SunsplitEmblem size={64} className="shrink-0 short:h-10 short:w-10" />
-          <div className="min-w-0"><h1 className="font-serif-display shade text-3xl font-extrabold leading-none tracking-wider text-[#F6DC92] short:text-xl">SUNSPLIT</h1><p className="font-serif-display shade mt-1 text-xs tracking-[0.18em] text-[#D9C39A] short:text-[10px]">{t('menu.tagline')}</p></div>
+          <div className="min-w-0"><h1 className="font-serif-display shade text-3xl font-extrabold leading-none tracking-wider text-gold short:text-xl">SUNSPLIT</h1><p className="font-serif-display shade mt-1 text-xs tracking-[0.18em] text-soft short:text-[10px]">{t('menu.tagline')}</p></div>
         </div>
         <nav className="flex flex-col gap-2 short:grid short:grid-cols-2 short:gap-1.5">
           {last !== null && item(<Play size={17} />, t('menu.continue'), () => onLoad(last), true, 'continue')}
@@ -84,11 +84,11 @@ const CULTURE_IDS = Object.keys(CULTURES) as CultureId[];
 const Quick: React.FC<{ arena: boolean; onClose: () => void; onStart: (q: QuickPick) => void }> = ({ arena, onClose, onStart }) => {
   const [q, setQ] = useState<QuickPick>({ mode: arena ? 'arena' : 'field', mine: 'aurelia', foe: 'volgrad', size: 30, tier: 4, round: 1 });
   const row = <T extends string | number>(name: string, opts: T[], cur: T, set: (v: T) => void, show: (v: T) => string): React.ReactNode => (
-    <div className="mb-3 short:mb-2"><div className="mb-1 text-[11px] text-[#B8AA92]">{name}</div><div className="flex flex-wrap gap-1.5">{opts.map((o) => <button key={o} aria-pressed={o === cur} onClick={() => set(o)} className={`plate plate-hover min-h-8 rounded px-2.5 text-xs ${o === cur ? 'plate-on font-semibold' : ''}`}>{show(o)}</button>)}</div></div>
+    <div className="mb-3 short:mb-2"><div className="mb-1 text-[11px] text-muted">{name}</div><div className="flex flex-wrap gap-1.5">{opts.map((o) => <button key={o} aria-pressed={o === cur} onClick={() => set(o)} className={`plate plate-hover min-h-8 rounded px-2.5 text-xs ${o === cur ? 'plate-on font-semibold' : ''}`}>{show(o)}</button>)}</div></div>
   );
   return (
     <Modal title={t(arena ? 'menu.arena' : 'menu.quick')} onClose={onClose} foot={<Btn primary onClick={() => onStart(q)}><Swords size={14} />{t('quick.start')}</Btn>}>
-      <p className="mb-3 text-xs text-[#CDBFA5]">{t(arena ? 'quick.arenaNote' : 'quick.note')}</p>
+      <p className="mb-3 text-xs text-soft">{t(arena ? 'quick.arenaNote' : 'quick.note')}</p>
       {arena ? row(t('quick.round'), [0, 1, 2, 3, 4], q.round, (round) => setQ({ ...q, round }), (r) => t(`arena.round${r}`)) : (
         <>
           {row(t('quick.mode'), ['field', 'siege', 'naval'] as BattleType[], q.mode, (mode) => setQ({ ...q, mode }), (m) => t(`quick.${m}`))}
