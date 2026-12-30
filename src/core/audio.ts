@@ -43,6 +43,8 @@ class SolmarAudio {
         this.noiseBuffer = this.createNoiseBuffer();
         this.applyVolumes();
         this.unlockHooks.splice(0).forEach((f) => f());
+        // A phone put away or a tab left behind falls silent, and picks up where it stopped
+        document.addEventListener('visibilitychange', () => { void (document.hidden ? this.ctx?.suspend() : this.ctx?.resume()); });
       }
       if (this.ctx.state === 'suspended') {
         void this.ctx.resume();

@@ -482,6 +482,9 @@ export default function App(): React.ReactElement {
   const people = place?.originalCulture ?? s.hero.culture;
   useEffect(() => { music.play(tune, people, losing); setBadge(tune); }, [tune, people, losing]);
 
+  // The Android app reads this: Back leaves the game only from the bare title screen
+  useEffect(() => { document.documentElement.dataset.back = view === 'menu' && !topic && !guide && !menu && !system ? 'leave' : 'escape'; }, [view, topic, guide, menu, system]);
+
   // ---- Keys ------------------------------------------------------------------------------
   useEffect(() => {
     const key = (e: KeyboardEvent): void => {
