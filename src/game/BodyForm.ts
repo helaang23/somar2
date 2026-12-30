@@ -63,6 +63,11 @@ export function buildNeck(b: Builder, skin: Surface, k: number, seg: number): vo
       // Shadow under the jaw, and the two cords running down to the collarbone
       const front = smoothstep(p.z, -0.01, 0.035);
       c.multiplyScalar((1 - smoothstep(p.y, 1.522, 1.57) * front * 0.42) * (1 - smoothstep(1.505 - p.y, 0, 0.03) * 0.25));
+      // Skin folds round the throat, and the colour cools away from the light
+      const fold = bell(p.y - 1.533 - p.x * 0.1, 0.0032) + bell(p.y - 1.512 + p.x * 0.07, 0.003) * 0.8;
+      c.multiplyScalar(1 - fold * 0.13 * (0.4 + front * 0.6));
+      const shade = smoothstep(p.y, 1.515, 1.57);
+      c.r *= 1 - shade * 0.06; c.b *= 1 + shade * 0.05;
       c.multiplyScalar(1 - front * 0.12 * bell(Math.abs(p.x) - lerp(0.012, 0.045, clamp((p.y - 1.48) / 0.09, 0, 1)) - 0.011, 0.006));
     },
   }, 'none');

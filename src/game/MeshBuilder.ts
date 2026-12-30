@@ -39,7 +39,7 @@ export const S = {
   fur: { slot: 0, color: 0x5a4331, rough: 0.98, metal: 0, layer: LAYER.hair, density: 6 } as Surface,
   string: { slot: 0, color: 0xd8ccb0, rough: 0.8, metal: 0, layer: LAYER.plain } as Surface,
 };
-export const skinOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.66, metal: 0, tint: 0.12, layer: LAYER.plain, density: 3 });
+export const skinOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.8, metal: 0, tint: 0.12, layer: LAYER.skin, density: 30 });
 export const hairOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.86, metal: 0, layer: LAYER.hair, density: 6 });
 
 export interface GridOpts {
@@ -148,6 +148,14 @@ export class Builder {
         facing += normals[i][j].dot(a.copy(pts[i][j]).sub(ref ?? centroids[i]));
       }
     }
+    // The middle of a hollow faces the same way as the slope around it
+    [0, rows - 1].forEach((i) => {
+      if (!normals[i][0].userPole || rows < 3) return;
+      a.set(0, 0, 0);
+      normals[i ? i - 1 : 1].forEach((n) => a.add(n));
+      const way = facing < 0 ? 1 : -1;
+      if (a.lengthSq() > 1 && a.dot(normals[i][0]) * way < 0) normals[i].forEach((n) => n.negate());
+    });
     const flip = facing < 0;
     const soft = o.soft ? new THREE.Vector3(...(typeof o.soft === 'function' ? o.soft(pts[0][0]) : o.soft)) : null;
     const bent = o.softness ?? 0.55;

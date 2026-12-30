@@ -72,7 +72,7 @@ function bake(size: number, layers: { fn: SurfaceFn; relief: number }[]): { deta
 }
 
 /** Layer index of every character surface. */
-export const LAYER = { plain: 0, weave: 1, mail: 2, lamellar: 3, leather: 4, wood: 5, steel: 6, hair: 7 } as const;
+export const LAYER = { plain: 0, weave: 1, mail: 2, lamellar: 3, leather: 4, wood: 5, steel: 6, hair: 7, skin: 8 } as const;
 
 /** rg = normal, b = roughness multiplier, a = cavity. */
 export function createCharacterSurfaceArray(maxAniso: number): THREE.DataArrayTexture {
@@ -131,6 +131,12 @@ export function createCharacterSurfaceArray(maxAniso: number): THREE.DataArrayTe
     const s = valueNoise(u * 40, v * 3, 19, 0);
     return { h: s, rough: 0.85 + s * 0.15, ao: 0.55 + s * 0.45 };
   };
+  const skin: SurfaceFn = (u, v) => {
+    // Pores over soft unevenness; oil and dryness change the shine more than the shape
+    const pore = smoothstep(0.62, 0.9, valueNoise(u * 34, v * 34, 23, 34));
+    const f = fbm(u * 7, v * 7, 3, 24, 7);
+    return { h: f * 0.7 - pore * 0.5 + 0.4, rough: 0.9 + f * 0.1 + pore * 0.05, ao: 0.94 + f * 0.06 - pore * 0.07 };
+  };
   const { detail } = bake(size, [
     { fn: plain, relief: 1.2 },
     { fn: weave, relief: 2.2 },
@@ -140,8 +146,9 @@ export function createCharacterSurfaceArray(maxAniso: number): THREE.DataArrayTe
     { fn: wood, relief: 1.8 },
     { fn: steel, relief: 1.6 },
     { fn: hair, relief: 1.8 },
+    { fn: skin, relief: 0.2 },
   ]);
-  return finishArray(new THREE.DataArrayTexture(detail, size, size, 8), Math.min(4, maxAniso));
+  return finishArray(new THREE.DataArrayTexture(detail, size, size, 9), Math.min(4, maxAniso));
 }
 
 /** Layer index of every terrain material. */
