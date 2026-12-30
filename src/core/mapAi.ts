@@ -4,14 +4,14 @@ import type { CampaignState, EncounterState, MapParty } from '../data/types';
 import { WORLD_HALF_SIZE } from '../data/world';
 import { profilePower, stackPower } from '../game/combatMath';
 import { garrisonTroops, heroFighter, partyDefeated, partyPower, partySetup } from './battleOutcome';
-import { absHour } from './clock';
+import { absHour, mapHour } from './clock';
 import { atWar, clamp, clanTier, heroById, hostileTo, log, roll } from './gameState';
 import { armyCanActNow } from './kingdom';
 import { endFieldBattles, enemies, hostOf, isOutlaw, joinFieldBattles, muster, openFieldBattle, stormFief } from './war';
 import { partyPerk } from './perks';
 import { banditParty, caravanParty, headcount, HIDEOUT_FACTIONS, hideoutParty, villagerParty } from './setup';
 
-/** Map metres covered per hour at speed 1. */
+/** Map metres covered per hour of road at speed 1. */
 export const PACE = 0.34;
 
 /** Steps towards a point, feeling its way round water. Returns false when boxed in. */
@@ -42,9 +42,16 @@ const hostilePair = (s: CampaignState, a: MapParty, b: MapParty): boolean => !a.
 export const hostileParty = (s: CampaignState, p: MapParty): boolean => isOutlaw(p) || (p.kind !== 'companion' && hostileTo(s, p.kingdom));
 const fighter = (p: MapParty): boolean => p.kind !== 'caravan' && p.kind !== 'villager';
 
-function think(s: CampaignState, p: MapParty, now: number, myPower: number): void {
+/**
+ * One party's next plan. `now` is the map hour. On the march many plans fit into one hour of the calendar,
+ * so `calm` (calendar hours per hour marched, 1 in camp) thins out those that start a war or spoil a village:
+ * the realms bleed by the day, however fast the hero rides.
+ */
+function think(s: CampaignState, p: MapParty, now: number, myPower: number, calm: number): void {
+  const dares = (): boolean => calm >= 1 || roll(s) < calm;
   p.thinkAt = now + 3 + roll(s) * 4;
-  if ((p.restUntil ?? 0) > now) { p.goal = 'patrol'; return; }
+  const today = absHour(s.clock);
+  if ((p.restUntil ?? 0) > today) { p.goal = 'patrol'; return; }
   const pw = stackPower(p.troops);
   // The hero is judged by the same power as anyone else
   const dh = Math.hypot(s.partyX - p.x, s.partyZ - p.z);
@@ -56,16 +63,16 @@ function think(s: CampaignState, p: MapParty, now: number, myPower: number): voi
   let best: MapParty | null = null;
   let bd = 15;
   s.mapParties.forEach((o) => {
-    if (o === p || o.battleId || (o.restUntil ?? 0) > now) return;
+    if (o === p || o.battleId || (o.restUntil ?? 0) > today) return;
     const d = Math.hypot(o.x - p.x, o.z - p.z);
     if (d < bd && hostilePair(s, p, o)) { bd = d; best = o; }
   });
   if (best) {
     const r = pw / Math.max(1, stackPower((best as MapParty).troops));
-    if (r > 1.2 && fighter(p)) { p.goal = 'chase'; p.targetSettlementId = (best as MapParty).id; return; }
+    if (r > 1.2 && fighter(p) && dares()) { p.goal = 'chase'; p.targetSettlementId = (best as MapParty).id; return; }
     if (r < 0.7) { p.goal = 'flee'; p.targetSettlementId = (best as MapParty).id; return; }
   }
-  if (p.kind === 'companion') { clanPlan(s, p, now); return; }
+  if (p.kind === 'companion') { clanPlan(s, p, now, dares); return; }
   if (p.kind === 'lord') {
     if (p.goal === 'siege' && s.settlements.some((f) => f.siege?.by === p.id)) return;
     const army = s.armies.find((a) => a.leaderPartyId === p.id);
@@ -73,7 +80,7 @@ function think(s: CampaignState, p: MapParty, now: number, myPower: number): voi
     if (army && !armyCanActNow(s, army)) { p.goal = 'travel'; p.targetSettlementId = p.homeSettlementId; p.thinkAt = now + 4; return; }
     const foes = [...(s.kingdoms.find((k) => k.id === p.kingdom)?.atWarWith ?? []), ...(s.clanWars.includes(p.kingdom!) ? ['player_kingdom' as const] : [])];
     const pwAll = army ? hostOf(s, p).reduce((v, x) => v + stackPower(x.troops), 0) : pw;
-    if (foes.length && p.size > 45 && (army || roll(s) < 0.4)) {
+    if (foes.length && p.size > 45 && (army || (roll(s) < 0.4 && dares()))) {
       const near = s.settlements.filter((f) => foes.includes(f.ownerKingdom) && !f.siege && (!army || f.type !== 'village') && !(f.raidedHours && f.type === 'village')).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
       if (near) {
         const strong = near.type !== 'village' && pwAll > stackPower(garrisonTroops(near)) * 0.75;
@@ -96,7 +103,8 @@ function think(s: CampaignState, p: MapParty, now: number, myPower: number): voi
     if (!at || Math.hypot(at.x - p.x, at.z - p.z) < 3) {
       if (at === mart && !mart.siege) home.localGoods.forEach((g) => { const m = s.market[mart.id]; if (m) m[g] = (m[g] ?? 0) + 4; });
       p.targetSettlementId = at === mart ? home.id : mart.id;
-      p.restUntil = now + 8;
+      // The road itself takes no time worth the name on the march, so the stay makes up for it
+      p.restUntil = today + 8 + 10 * (1 - calm);
     }
     p.goal = 'travel';
     return;
@@ -115,7 +123,7 @@ function think(s: CampaignState, p: MapParty, now: number, myPower: number): voi
 }
 
 /** What a party of the clan does by itself, within the orders it was given. */
-function clanPlan(s: CampaignState, p: MapParty, now: number): void {
+function clanPlan(s: CampaignState, p: MapParty, now: number, dares: () => boolean): void {
   const o = s.clanOrders;
   if (o.donate && p.size > 40) {
     const f = s.settlements.find((x) => x.ownerClanId === 'player' && x.type !== 'village' && x.garrison < 200);
@@ -127,13 +135,14 @@ function clanPlan(s: CampaignState, p: MapParty, now: number): void {
         t.wounded = Math.min(t.wounded, t.count);
         p.size = headcount(p.troops);
         f.garrison += n;
+        p.restUntil = absHour(s.clock) + 10;
         log(s, 'log.donated', { name: p.leaderName, n, place: f.name });
       }
       p.goal = 'travel'; p.targetSettlementId = f.id; p.thinkAt = now + 10;
       return;
     }
   }
-  if (o.raid && p.size > 25) {
+  if (o.raid && p.size > 25 && dares()) {
     const v = s.settlements.filter((f) => f.type === 'village' && !f.raidedHours && hostileTo(s, f.ownerKingdom)).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
     if (v && Math.hypot(v.x - p.x, v.z - p.z) < 60) { p.goal = 'raid'; p.targetSettlementId = v.id; p.thinkAt = now + 12; return; }
   }
@@ -170,9 +179,15 @@ function clash(s: CampaignState, a: MapParty, b: MapParty): void {
   partyDefeated(s, lose, win.id);
 }
 
-/** Advances every party by some hours; mutates the draft's own party list. Returns a forced encounter. */
-export function mapStep(s: CampaignState, hours: number): EncounterState | null {
-  const now = absHour(s.clock);
+/**
+ * Advances every party by `march` hours of road while the calendar moves on by `hours`; the same in camp.
+ * Mutates the draft's own party list. Returns a forced encounter.
+ */
+export function mapStep(s: CampaignState, hours: number, march = hours): EncounterState | null {
+  const now = mapHour(s);
+  const calm = clamp(hours / Math.max(march, 1e-6), 0, 1);
+  // Roads fill up again at the pace they are travelled
+  if (Math.floor(now / 24) > Math.floor((now - march) / 24)) { respawnBands(s); respawnTraders(s); }
   const myPower = partyPower(s);
   let met: MapParty | null = null;
   joinFieldBattles(s);
@@ -190,21 +205,21 @@ export function mapStep(s: CampaignState, hours: number): EncounterState | null 
       const lead = a?.leaderPartyId === 'player' ? { x: s.partyX, z: s.partyZ } : s.mapParties.find((x) => x.id === a?.leaderPartyId);
       if (lead && lead !== p) {
         const d = Math.hypot(lead.x - p.x, lead.z - p.z);
-        if (d > 3) stepTowards(p, lead.x, lead.z, Math.max(p.speed, 5.5) * PACE * hours, ok);
+        if (d > 3) stepTowards(p, lead.x, lead.z, Math.max(p.speed, 5.5) * PACE * march, ok);
         else p.vx = p.vz = 0;
         continue;
       }
     }
     if (p.goal === 'escort') {
       // A hired wagon train keeps close to the hero, slower than most
-      if (Math.hypot(s.partyX - p.x, s.partyZ - p.z) > 2.5) stepTowards(p, s.partyX, s.partyZ, Math.max(p.speed, 5) * PACE * hours, ok);
+      if (Math.hypot(s.partyX - p.x, s.partyZ - p.z) > 2.5) stepTowards(p, s.partyX, s.partyZ, Math.max(p.speed, 5) * PACE * march, ok);
       else p.vx = p.vz = 0;
       continue;
     }
-    if (now >= (p.thinkAt ?? 0)) think(s, p, now, myPower);
+    if (now >= (p.thinkAt ?? 0)) think(s, p, now, myPower, calm);
     let tx = p.x;
     let tz = p.z;
-    let pace = p.speed * PACE * hours;
+    let pace = p.speed * PACE * march;
     if (p.goal === 'chase' || p.goal === 'flee') {
       const t = p.targetSettlementId === 'player' || p.goal === 'flee' && !s.mapParties.some((o) => o.id === p.targetSettlementId) ? { x: s.partyX, z: s.partyZ } : s.mapParties.find((o) => o.id === p.targetSettlementId);
       if (!t) p.thinkAt = 0;
@@ -218,7 +233,7 @@ export function mapStep(s: CampaignState, hours: number): EncounterState | null 
         if (d < 1.5 && p.goal === 'chase' && 'kind' in t && s.mapParties.includes(t as MapParty)) { clash(s, p, t as MapParty); continue; }
       }
     } else if (p.goal === 'patrol') {
-      if ((p.restUntil ?? 0) > now) { p.vx = p.vz = 0; continue; }
+      if ((p.restUntil ?? 0) > absHour(s.clock)) { p.vx = p.vz = 0; continue; }
       tx = p.x + Math.sin(p.patrolAngle) * 6;
       tz = p.z + Math.cos(p.patrolAngle) * 6;
       pace *= 0.45;
@@ -277,8 +292,8 @@ export function encounterWith(s: CampaignState, p: MapParty, attackedByThem = fa
     hostile: hostileParty(s, p), attackedByThem, allyJoin: names(m.ally), enemyJoin: names(m.enemy),
   };
 }
-/** Bandits a little stronger as the hero's name grows, never enough to outpace a careful captain. */
-export function respawnBandits(s: CampaignState): void {
+/** New camps, day by day. */
+export function respawnLairs(s: CampaignState): void {
   const lairs = s.mapParties.filter((p) => p.hideout);
   // A cleared camp stays empty for weeks before new outlaws dare to settle
   if (lairs.length < HIDEOUT_FACTIONS.length && roll(s) < 0.03) {
@@ -292,6 +307,10 @@ export function respawnBandits(s: CampaignState): void {
       break;
     }
   }
+}
+/** Bandits a little stronger as the hero's name grows, never enough to outpace a careful captain. */
+function respawnBands(s: CampaignState): void {
+  const lairs = s.mapParties.filter((p) => p.hideout);
   // Every camp keeps a couple of bands on the roads around it; without camps only vagrants and corsairs are left
   const bands = s.mapParties.filter((p) => p.factionId && !p.hideout);
   const lair = lairs[Math.floor(roll(s) * lairs.length)];
@@ -325,7 +344,7 @@ export function lordGoal(s: CampaignState, h: ReturnType<typeof heroById>): numb
   return h?.id === c?.leaderId ? 100 + (c?.tier ?? 2) * 35 : 90 + (c?.tier ?? 2) * 12;
 }
 /** Trade never stops for long: new caravans set out, and villagers take the harvest to market. */
-export function respawnTraders(s: CampaignState): void {
+function respawnTraders(s: CampaignState): void {
   const towns = s.settlements.filter((f) => (f.type === 'town' || f.type === 'port') && !f.siege);
   if (s.mapParties.filter((p) => p.kind === 'caravan').length < 14 && towns.length && roll(s) < 0.7) {
     const f = towns[Math.floor(roll(s) * towns.length)];

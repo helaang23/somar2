@@ -7,7 +7,7 @@ import {
   GARRISON_WAGE, atWar, clamp, dailyFood, fiefTrend, financeLines, foodStore, getPartyCounts, grantSkillXp, influenceLines, kingdomOf, log, refresh, roll, sum, townById, clanParties,
 } from './gameState';
 import { armyFood, bindAllies, captureFief, cohesionLoss, declareWar, disbandArmy, leaveService, makePeace, realmPower, tributeTerms } from './kingdom';
-import { recruitLords, respawnBandits, respawnTraders } from './mapAi';
+import { recruitLords, respawnLairs } from './mapAi';
 import { callBanners } from './war';
 import { partyPerk, partySkill } from './perks';
 import { policyEffects } from './policies';
@@ -138,8 +138,7 @@ export function advanceDay(s: CampaignState): void {
 
   diplomacy(s);
   recruitLords(s);
-  respawnBandits(s);
-  respawnTraders(s);
+  respawnLairs(s);
   // A realm at war musters its hosts now and then, and more eagerly when it is the stronger
   s.kingdoms.forEach((k) => { if ((k.atWarWith.length || s.clanWars.includes(k.id)) && roll(s) < 0.14) callBanners(s, k.id); });
   questDay(s);

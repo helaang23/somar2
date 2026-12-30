@@ -5,7 +5,7 @@ import type { ActiveBattleSetup, BattleReport, CampaignState, HostParty, MapPart
 import { getCampaignBiome } from '../data/world';
 import { fightersOf, simulateBattle, type SimFighter } from '../game/battleSim';
 import { heroProfile, profilePower, stackPower, type FighterProfile } from '../game/combatMath';
-import { absDay, absHour } from './clock';
+import { absDay, absHour, mapHour } from './clock';
 import { addItem, findItem } from './economy';
 import { addMorale, allegiance, changeRealm, changeRelation, chronicle, clamp, computeMorale, feat, gainRenown, getPartyCapacity, getPartyCounts, grantHeroXp, grantSkillXp, heroById, hostileTo, log, roll, townById } from './gameState';
 import { deathChance, succession } from './dynasty';
@@ -310,8 +310,8 @@ export function applyBattle(s: CampaignState, setup: ActiveBattleSetup, r: Fight
   const rough = clamp(r.allyDown.reduce((v, d) => v + d.count, 0) / Math.max(1, ours), 0, 1);
   s.companions.filter((c) => c.recruited && !c.leadingSubParty).forEach((c) => { if (roll(s) < rough * (won ? 0.18 : 0.5)) { c.hurtUntil = absDay(s.clock) + 3 + Math.round(roll(s) * 7 * (1 - Math.min(0.6, surgeon * 0.003))); log(s, 'log.companionHurt', { name: c.name }); } });
   s.hero.hp = clamp(r.playerDown ? 15 : r.playerHp, 1, s.hero.maxHp);
-  s.disorganizedUntil = absHour(s.clock) + 6;
-  s.graceUntil = absHour(s.clock) + 5;
+  s.disorganizedUntil = mapHour(s) + 6;
+  s.graceUntil = mapHour(s) + 5;
   if (won) {
     const foes = (setup.enemyHosts ?? []).map((h) => s.mapParties.find((p) => p.id === h.id)).filter((p): p is MapParty => !!p);
     if (party && !foes.includes(party)) foes.unshift(party);
@@ -361,7 +361,7 @@ export function applyBattle(s: CampaignState, setup: ActiveBattleSetup, r: Fight
       report.gold = -lostGold;
       s.captives = [];
       s.troops = s.troops.map((t) => ({ ...t, count: Math.round(t.count * (0.25 + roll(s) * 0.25)) })).filter((t) => t.count > 0).map((t) => ({ ...t, wounded: Math.min(t.wounded, t.count) }));
-      s.graceUntil = absHour(s.clock) + 30;
+      s.graceUntil = mapHour(s) + 30;
       const a = myArmy(s);
       if (a) disbandArmy(s, a.id);
       const safe = s.settlements.filter((f) => !hostileTo(s, f.ownerKingdom)).sort((x, y) => Math.hypot(x.x - s.partyX, x.z - s.partyZ) - Math.hypot(y.x - s.partyX, y.z - s.partyZ))[0];
@@ -428,7 +428,7 @@ export function partyDefeated(s: CampaignState, p: MapParty, by: string, report?
     p.size = 8;
     p.goal = 'patrol';
     p.restUntil = absHour(s.clock) + 24 * (h.captiveOf ? 14 : 6);
-    p.thinkAt = p.restUntil;
+    p.thinkAt = mapHour(s) + 3;
     return;
   }
   if (p.kind === 'companion') {

@@ -2,7 +2,7 @@ import type { CampaignState, DialogueChoice, DialogueState, Expression, KingdomI
 import { stackPower } from '../game/combatMath';
 import { addCrime, companionCost, hireCompanion } from './actions';
 import { partyLabel, partyPower } from './battleOutcome';
-import { absDay, absHour } from './clock';
+import { absDay, mapHour } from './clock';
 import { RELATION_FOR_COURTSHIP, affinity, canCourt, clanLeaderOf, dowry, marry, spendTime } from './dynasty';
 import { allegiance, changeRealm, changeRelation, clamp, clanTier, grantSkillXp, heroById, heroPerkOf, hostileTo, kingdomOf, log, roll, townById } from './gameState';
 import { callToArmy, err, inviteCost, leaveService, signMercenary, swearFealty } from './kingdom';
@@ -220,7 +220,7 @@ export function choose(s: CampaignState, d: DialogueState, id: string): Dialogue
       changeRelation(s, h.id, -15);
       return end('battle');
     }
-    case 'withdraw': s.graceUntil = absHour(s.clock) + 3; return end('leaveParty');
+    case 'withdraw': s.graceUntil = mapHour(s) + 3; return end('leaveParty');
     case 'demand': {
       const r = partyPower(s) / Math.max(1, stackPower(party!.troops));
       if (roll(s) < surrenderChance(r)) {
@@ -238,13 +238,13 @@ export function choose(s: CampaignState, d: DialogueState, id: string): Dialogue
       const n = tollFor(s, party!.size);
       if (s.hero.gold < n) return { dialogue: { ...d, speech: m('dlg.toll.poor'), expression: 'angry', choices: d.choices.filter((c) => c.id !== 'toll') }, effect: null, toast: err('needGold', { n }) };
       s.hero.gold -= n;
-      s.graceUntil = absHour(s.clock) + 24;
-      party!.goal = 'patrol'; party!.thinkAt = absHour(s.clock) + 24;
+      s.graceUntil = mapHour(s) + 24;
+      party!.goal = 'patrol'; party!.thinkAt = mapHour(s) + 24;
       return end('leaveParty', m('ok.toll', { n }));
     }
     case 'talkdown': {
       grantSkillXp(s, 'roguery', 25);
-      if (roll(s) < clamp(0.15 + s.hero.skills.roguery.level * 0.005, 0, 0.8)) { s.graceUntil = absHour(s.clock) + 24; party!.goal = 'patrol'; party!.thinkAt = absHour(s.clock) + 24; return end('leaveParty', m('ok.talkdown')); }
+      if (roll(s) < clamp(0.15 + s.hero.skills.roguery.level * 0.005, 0, 0.8)) { s.graceUntil = mapHour(s) + 24; party!.goal = 'patrol'; party!.thinkAt = mapHour(s) + 24; return end('leaveParty', m('ok.talkdown')); }
       return { dialogue: { ...d, speech: m('dlg.demand.no', name), expression: 'angry', choices: d.choices.filter((c) => c.id !== 'talkdown') }, effect: null };
     }
     default: return say(m('dlg.moreWords', name));

@@ -1,6 +1,6 @@
 import type { CampaignState, CouncilVote, KingdomDef, KingdomId, Msg, NobleClan } from '../data/types';
 import { stackPower } from '../game/combatMath';
-import { absDay, absHour } from './clock';
+import { absDay, mapHour } from './clock';
 import { allegiance, atWar, changeRealm, changeRelation, chronicle, clamp, clanTier, feat, grantSkillXp, heroById, kingdomOf, log, myFiefs, myPolicies, roll, side } from './gameState';
 import { partyPerk } from './perks';
 import { POLICY_MAP } from './policies';
@@ -452,12 +452,12 @@ export function callToArmy(s: CampaignState, partyId: string): Result {
   }
   a.memberPartyIds.push(partyId);
   p.armyId = a.id;
-  a.gatherUntil = Math.max(a.gatherUntil ?? 0, absHour(s.clock) + Math.min(48, 4 + Math.hypot(p.x - s.partyX, p.z - s.partyZ) / 1.6));
+  a.gatherUntil = Math.max(a.gatherUntil ?? 0, mapHour(s) + Math.min(48, 4 + Math.hypot(p.x - s.partyX, p.z - s.partyZ) / 1.6));
   p.goal = 'follow';
   return null;
 }
 /** Everyone called has come in, or the time given them has run out. */
-export const armyCanActNow = (s: CampaignState, a: CampaignState['armies'][number]): boolean => absHour(s.clock) >= (a.gatherUntil ?? 0) || armyMissing(s, a) === 0;
+export const armyCanActNow = (s: CampaignState, a: CampaignState['armies'][number]): boolean => mapHour(s) >= (a.gatherUntil ?? 0) || armyMissing(s, a) === 0;
 export function armyMissing(s: CampaignState, a: CampaignState['armies'][number]): number {
   const at = a.leaderPartyId === 'player' ? { x: s.partyX, z: s.partyZ } : s.mapParties.find((p) => p.id === a.leaderPartyId);
   return at ? a.memberPartyIds.filter((id) => { const p = s.mapParties.find((x) => x.id === id); return p && Math.hypot(p.x - at.x, p.z - at.z) > 6; }).length : 0;

@@ -14,7 +14,7 @@ import { SettingsModal } from './components/screens/SettingsModal';
 import { addCrime, arenaOdds, arenaSetup, enter, freeCaptive, leave, loseDuel, submitArrest, takeAlley, winTournament } from './core/actions';
 import { audio } from './core/audio';
 import { applyBattle, grantDeeds, heroFighter, partySetup } from './core/battleOutcome';
-import { absDay, absHour } from './core/clock';
+import { CLOCK_PER_SECOND, MARCH_PER_SECOND, absDay, absHour, mapHour } from './core/clock';
 import { advanceDay } from './core/daily';
 import { choose, openDialogue } from './core/dialogue';
 import { findItem } from './core/economy';
@@ -57,7 +57,6 @@ const OWN_SCENE: Panel[] = ['inventory', 'market', 'character', 'forge', 'walk']
 const KEYS: Record<string, Panel> = { KeyP: 'party', KeyI: 'inventory', KeyC: 'character', KeyL: 'clan', KeyF: 'dynasty', KeyK: 'kingdom', KeyQ: 'quests', KeyN: 'encyclopedia' };
 /** Failures that still happened: a guard took offence, the goods were seized. */
 const CONSEQUENCES = ['err.bribeFailed', 'err.sneakFailed', 'err.smuggleCaught', 'err.defectRefused'];
-const HOURS_PER_SECOND = 0.42;
 const FULL_SAVE_EVERY = 45000;
 
 type View = 'menu' | 'create' | 'game';
@@ -427,11 +426,15 @@ export default function App(): React.ReactElement {
       const prey = goal?.party ? d.mapParties.find((p) => p.id === goal.party) : undefined;
       if (prey) { d.partyTargetX = prey.x; d.partyTargetZ = prey.z; }
       const waiting = d.waitingUntil > absHour(d.clock);
-      const hours = dt * HOURS_PER_SECOND * (d.clock.speed === 2 ? 2 : 1) * (waiting ? 3 : 1);
+      // Riding covers ground while the calendar barely turns; camp and rest let it run
+      const pace = dt * (d.clock.speed === 2 ? 2 : 1);
+      const road = pace * MARCH_PER_SECOND;
+      const hours = waiting ? road : pace * CLOCK_PER_SECOND;
       d.clock.hour += hours;
+      d.mapLead = (d.mapLead ?? 0) + road - hours;
       let next: CampaignState = d;
-      const march = heroMarch(next, hours);
-      const met = mapStep(next, hours);
+      const march = heroMarch(next, road);
+      const met = mapStep(next, hours, road);
       if (next.clock.hour >= 24) {
         next = structuredClone(next);
         next.clock.hour -= 24;
@@ -537,7 +540,7 @@ export default function App(): React.ReactElement {
       if (p) startFight(partySetup(d, p), 'encounter');
       return;
     }
-    if (step.effect === 'leaveParty') act((x) => { x.encounter = null; x.graceUntil = Math.max(x.graceUntil, absHour(x.clock) + 2); });
+    if (step.effect === 'leaveParty') act((x) => { x.encounter = null; x.graceUntil = Math.max(x.graceUntil, mapHour(x) + 2); });
   };
   const load = (slot: number): void => {
     const c = loadCampaignSlot(slot);

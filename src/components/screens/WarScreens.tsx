@@ -2,7 +2,7 @@ import { AlertTriangle, Castle, Hammer, Shield, Swords, Users } from 'lucide-rea
 import React, { useState } from 'react';
 import { bossSetup, chiefAccepts } from '../../core/actions';
 import { applyBattle, autoResolve, garrisonTroops, partyLabel, partyPower, partySetup } from '../../core/battleOutcome';
-import { absHour } from '../../core/clock';
+import { absHour, mapHour } from '../../core/clock';
 import { allegiance, atWar, getPartyCounts, heroById, kingdomOf, townById } from '../../core/gameState';
 import {
   ENGINE_FIRE, ENGINE_HOURS, ENGINE_HP, KEEP_SQUAD, SLOTS, assaultSetup, attackHosts, battleSides, breakIn, breakInLoss, consequences, defenceSetup, deployPark, isOutlaw, keepReserves, keepSetup, keepSquad, liftSiege, outrageOf, parley, parleyChance,
@@ -71,7 +71,7 @@ export const EncounterDialog: React.FC = () => {
   const press = (how: 'lead' | 'send'): void => { if (e.hostile || !p.kingdom) strike(how); else setWarn(how); };
   if (warn && p.kingdom) return <WarWarning realm={p.kingdom} what={outrageOf(p)} at={p} skip={[p.id]} yes="warn.attack" onNo={() => setWarn(null)} onYes={() => { const how = warn; setWarn(null); g.act((d) => { provoke(d, p.kingdom!, outrageOf(p), p); }); strike(how); }} />;
   return (
-    <Modal title={t(e.attackedByThem ? 'enc.ambush' : 'enc.meet', { who: partyLabel(p) })} name="encounter" onClose={e.attackedByThem && e.hostile ? undefined : () => g.act((d) => { d.encounter = null; d.graceUntil = absHour(d.clock) + 1; })}>
+    <Modal title={t(e.attackedByThem ? 'enc.ambush' : 'enc.meet', { who: partyLabel(p) })} name="encounter" onClose={e.attackedByThem && e.hostile ? undefined : () => g.act((d) => { d.encounter = null; d.graceUntil = mapHour(d) + 1; })}>
       <div className="flex items-center gap-4 short:gap-2">
         <div className="text-center"><HeroPortrait hero={s.hero} w={74} /><div className="mt-1 text-xs tabular-nums">{t('ui.men', { n: e.allyCount })}</div></div>
         <div className="min-w-0 flex-1">
@@ -88,7 +88,7 @@ export const EncounterDialog: React.FC = () => {
         {p.hideout && <Tip body={t(chiefAccepts(s, p) ? 'enc.duel.d' : 'enc.duel.no', { n: Math.ceil(p.size / 3) })}><Btn data-boss disabled={!chiefAccepts(s, p)} onClick={() => { const setup = bossSetup(s, p); g.act((d) => { d.encounter = null; }); g.fight(setup, 'boss'); }}>{t('enc.duel')}</Btn></Tip>}
         <Btn data-auto-resolve onClick={() => press('send')} disabled={healthy === 0}>{t('enc.auto')}</Btn>
         <Btn primary data-fight onClick={() => press('lead')}><Swords size={14} />{t(e.hostile ? 'enc.fight' : 'enc.strike')}</Btn>
-        {!(e.attackedByThem && e.hostile) && <Btn onClick={() => g.act((d) => { d.encounter = null; d.graceUntil = absHour(d.clock) + 2; })}>{t('enc.leave')}</Btn>}
+        {!(e.attackedByThem && e.hostile) && <Btn onClick={() => g.act((d) => { d.encounter = null; d.graceUntil = mapHour(d) + 2; })}>{t('enc.leave')}</Btn>}
       </div>
     </Modal>
   );

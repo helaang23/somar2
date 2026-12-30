@@ -104,8 +104,8 @@ export function plotWay(naval: boolean, ax: number, az: number, tx: number, tz: 
 
 let way: Way | null = null;
 const stood = { x: Infinity, z: Infinity };
-/** Marches the hero's own party towards where it was sent; mutates the draft. */
-export function heroMarch(s: CampaignState, hours: number): March {
+/** Marches the hero's own party for some hours of road towards where it was sent; mutates the draft. */
+export function heroMarch(s: CampaignState, march: number): March {
   if (s.partyTargetX === null || s.partyTargetZ === null || s.currentSettlementId) return 'idle';
   const halt = (r: March): March => { s.partyTargetX = s.partyTargetZ = null; way = null; return r; };
   const { partyTargetX: tx, partyTargetZ: tz, partyOnShip: naval } = s;
@@ -121,7 +121,7 @@ export function heroMarch(s: CampaignState, hours: number): March {
   stood.x = s.partyX; stood.z = s.partyZ;
   // Woods, fords and nightfall slow the column where it actually is
   s.partySpeed = computePartySpeed(s);
-  let left = Math.max(1, s.partySpeed) * PACE * hours;
+  let left = Math.max(1, s.partySpeed) * PACE * march;
   const ok = naval ? navigable : walkable;
   while (route.pts.length) {
     const p = route.pts[0];

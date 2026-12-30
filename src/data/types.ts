@@ -648,14 +648,14 @@ export interface MapParty {
   wealth?: number;
   /** Absolute hour until which the party avoids fights. */
   restUntil?: number;
-  /** Absolute hour of the next change of plan. */
+  /** Map hour (`mapHour`) of the next change of plan. */
   thinkAt?: number;
   armyId?: string;
   /** A bandit camp: never moves, and feeds the bands of its region until it is cleared. */
   hideout?: boolean;
   /** Locked in a running battle on the map. */
   battleId?: string;
-  /** Absolute hour a clan fleet makes land again. */
+  /** Map hour a clan fleet makes land again. */
   sailUntil?: number;
 }
 
@@ -1195,12 +1195,14 @@ export interface CampaignState {
   heroes: NpcHero[];
   /** Stock per settlement and item; price follows stock. */
   market: Record<string, Record<string, number>>;
-  /** Absolute hours. */
+  /** How many hours of marching the map is ahead of the calendar; see `mapHour`. */
+  mapLead?: number;
+  /** Map hours. */
   disorganizedUntil: number;
   unpaidDays: number;
   moraleEvents: { k: string; value: number; days: number }[];
   weather: 'clear' | 'rain' | 'storm' | 'snow';
-  /** Absolute hour until which hostile parties leave the hero alone after a fight. */
+  /** Map hour until which hostile parties leave the hero alone after a fight. */
   graceUntil: number;
   /** Rolling seed for everything random on the map. */
   rngSeed: number;

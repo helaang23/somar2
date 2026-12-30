@@ -3,7 +3,7 @@ import type { ActiveBattleSetup, CampaignState, FieldBattle, HostParty, KingdomI
 import { getCampaignBiome } from '../data/world';
 import { stackPower } from '../game/combatMath';
 import { armyAllies, garrisonTroops, partyLabel, partyPower, partyTactics } from './battleOutcome';
-import { absDay, absHour } from './clock';
+import { absDay, absHour, mapHour } from './clock';
 import { addCrime } from './actions';
 import { feat, allegiance, atWar, changeRealm, chronicle, clamp, getPartyCounts, grantSkillXp, heroById, kingdomOf, log, roll, side, townById } from './gameState';
 import { captureFief, disbandArmy, warOnClan } from './kingdom';
@@ -111,7 +111,7 @@ export function provoke(s: CampaignState, k: KingdomId, what: Outrage, at: { x: 
 }
 /** Word spreads: lords close by turn on the offender, and the crown calls its banners. */
 export function retaliate(s: CampaignState, k: KingdomId, at: { x: number; z: number }): number {
-  const now = absHour(s.clock);
+  const now = mapHour(s);
   let n = 0;
   s.mapParties.forEach((p) => {
     if (p.kind !== 'lord' || p.kingdom !== k || p.armyId || !fit(s, p) || dist(p, at) > 45) return;
@@ -131,7 +131,7 @@ export function retaliate(s: CampaignState, k: KingdomId, at: { x: number; z: nu
 /** The strongest lord spends influence to gather the realm's hosts, then marches on an enemy wall. */
 export function callBanners(s: CampaignState, k: KingdomId, angry = false): boolean {
   if (k === 'player_kingdom' || s.armies.some((a) => a.kingdom === k && a.leaderPartyId !== 'player')) return false;
-  const now = absHour(s.clock);
+  const now = mapHour(s);
   const free = s.mapParties.filter((p) => p.kind === 'lord' && p.kingdom === k && !p.armyId && fit(s, p) && p.goal !== 'siege' && !(p.goal === 'chase' && p.targetSettlementId === 'player') && p.size >= 60);
   const clanOf = (p: MapParty) => s.nobleClans.find((c) => c.id === heroById(s, p.heroId)?.clanId);
   const lead = free.filter((p) => heroById(s, p.heroId)?.role === 'ruler' || (clanOf(p)?.tier ?? 0) >= 2).sort((a, b) => b.size - a.size)[0];
@@ -168,7 +168,7 @@ export function openFieldBattle(s: CampaignState, a: MapParty, b: MapParty): boo
   const nb = sb.reduce((v, p) => v + p.size, 0);
   if (Math.min(na, nb) < 20 || a.isNaval) return false;
   const id = `fb_${Math.round(absHour(s.clock) * 10)}_${a.id}`;
-  const fb: FieldBattle = { id, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, a: sa.map((p) => p.id), b: sb.map((p) => p.id), start: { a: na, b: nb }, until: absHour(s.clock) + 5 + Math.min(12, (na + nb) / 90) };
+  const fb: FieldBattle = { id, x: (a.x + b.x) / 2, z: (a.z + b.z) / 2, a: sa.map((p) => p.id), b: sb.map((p) => p.id), start: { a: na, b: nb }, until: mapHour(s) + 5 + Math.min(12, (na + nb) / 90) };
   [...sa, ...sb].forEach((p) => { p.battleId = id; p.vx = p.vz = 0; });
   s.fieldBattles.push(fb);
   if (na + nb > 120) log(s, 'log.fieldBattle', { a: partyLabel(a), b: partyLabel(b), n: na, m: nb });
@@ -203,7 +203,7 @@ export function endFieldBattles(s: CampaignState, defeated: (p: MapParty, by: st
     const A = find(s, fb.a);
     const B = find(s, fb.b);
     if (!A.length || !B.length) { free(s, fb); return; }
-    if (now < fb.until || s.meeting?.id === fb.id) return;
+    if (mapHour(s) < fb.until || s.meeting?.id === fb.id) return;
     const pa = powerOf(A);
     const pb = powerOf(B);
     const r = (pa / Math.max(1, pb)) ** 1.7;
@@ -273,7 +273,7 @@ export function parley(s: CampaignState, f: SettlementDef): boolean {
 }
 export function endSiege(s: CampaignState, f: SettlementDef, foes: MapParty[], rest: number): void {
   f.siege = null;
-  foes.forEach((p) => { p.goal = p.goal === 'follow' ? 'follow' : 'travel'; p.targetSettlementId = p.homeSettlementId; p.restUntil = absHour(s.clock) + rest; p.thinkAt = absHour(s.clock) + rest / 2; });
+  foes.forEach((p) => { p.goal = p.goal === 'follow' ? 'follow' : 'travel'; p.targetSettlementId = p.homeSettlementId; p.restUntil = absHour(s.clock) + rest; p.thinkAt = mapHour(s) + rest / 2; });
   const a = s.armies.find((x) => x.id === foes[0]?.armyId);
   if (a) disbandArmy(s, a.id);
 }
@@ -318,14 +318,14 @@ export function openSiege(s: CampaignState, id: string): void {
   s.partyTargetX = s.partyTargetZ = null;
   s.waitingUntil = 0;
   s.meeting = null;
-  s.graceUntil = Math.max(s.graceUntil, absHour(s.clock) + 6);
+  s.graceUntil = Math.max(s.graceUntil, mapHour(s) + 6);
   log(s, 'log.siege', { who: s.hero.name, place: f.name });
 }
 export function liftSiege(s: CampaignState): void {
   const f = townById(s, s.siegePrep?.settlementId);
   if (f?.siege?.by === 'player') f.siege = null;
   s.siegePrep = null;
-  s.graceUntil = Math.max(s.graceUntil, absHour(s.clock) + 3);
+  s.graceUntil = Math.max(s.graceUntil, mapHour(s) + 3);
 }
 export const siegeLimit = (s: CampaignState, k: SiegeEngineKind): boolean => { const w = s.siegePrep!; const q = w.works.filter((x) => x.kind === k).length; return k === 'ram' ? w.ramBuilt || q > 0 : k === 'tower' ? w.towers + q >= 2 : w.engines.length + w.works.filter((x) => ENGINE_HP[x.kind]).length >= 8; };
 export function queueWork(s: CampaignState, k: SiegeEngineKind): void { if (!siegeLimit(s, k)) s.siegePrep!.works.push({ kind: k, left: ENGINE_HOURS[k] }); }

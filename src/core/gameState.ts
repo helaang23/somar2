@@ -5,7 +5,7 @@ import { SKILL_MAP, learningRateForSkill, xpForNextSkillLevel } from '../data/sk
 import type { CampaignState, ChronicleKind, HeroCharacter, KingdomDef, KingdomId, Msg, NpcHero, SettlementDef, SkillId } from '../data/types';
 import { getCampaignBiome, riverDistance } from '../data/world';
 import { heroMaxHp } from '../game/combatMath';
-import { absHour, isNight } from './clock';
+import { isNight, mapHour } from './clock';
 import { cargoWeight, countOf, findItem, foodKinds, priceFactor } from './economy';
 import { ITEMS } from '../data/items';
 import { shipStats } from './ship';
@@ -133,13 +133,12 @@ export function speedLines(s: CampaignState, x = s.partyX, z = s.partyZ): Line[]
   const heroMounted = !!s.hero.loadouts[s.hero.activeLoadout].mount;
   const cav = s.troops.reduce((v, t) => v + (TROOPS[t.troopId]?.mounted ? t.count : 0), 0) + (heroMounted ? 1 : 0);
   const total = getPartyCounts(s.troops).total + 1 + activeCompanions(s).length;
-  const now = absHour(s.clock);
   const biome = getCampaignBiome(x, z);
   const lines: Line[] = [{ k: 'why.base', v: BASE_SPEED }, { k: 'why.cavalry', v: cavalryBonus(total - cav, cav) * (heroMounted && s.hero.loadouts[s.hero.activeLoadout].mount === 'mount_mule' && total <= 3 ? 0.3 : 1) }];
   const mul = (k: string, f: number): void => { if (f) lines.push({ k, v: BASE_SPEED * f }); };
   mul('why.size', -sizePenalty(total));
   mul('why.cargo', -cargoPenalty(cargoWeight(s) / carryCapacity(s)));
-  mul('why.disorganized', now < s.disorganizedUntil ? -0.3 : 0);
+  mul('why.disorganized', mapHour(s) < s.disorganizedUntil ? -0.3 : 0);
   mul('why.wounded', -Math.min(0.12, (getPartyCounts(s.troops).wounded / Math.max(1, total)) * 0.2));
   mul('why.night', isNight(s.clock) ? -0.18 * (1 + perk('night_pen')) : 0);
   const herd = herdOf(s);

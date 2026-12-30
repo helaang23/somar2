@@ -4,7 +4,7 @@ import { canEmbark, EMBARK_FEE, launchPoint } from '../data/naval';
 import { SKILL_MAP } from '../data/skills';
 import type { ActiveBattleSetup, CampaignState, ClanRoleId, EquipSlot, ItemCategory, ItemDef, KingdomId, LoadoutType, MapParty, SettlementDef, SkillId, SmithingOrder } from '../data/types';
 import { partyLabel, ransomValue } from './battleOutcome';
-import { absDay, absHour } from './clock';
+import { absDay, absHour, mapHour } from './clock';
 import { addItem, buyPrice, countOf, findItem, newUid, removeItem, removeUid, sellPrice, stacks } from './economy';
 import {
   addMorale, allegiance, caravanLimit, changeRealm, changeRelation, chronicle, clamp, clanParties, clanTier, companionLimit, feat, getPartyCapacity, governorSkill, getPartyCounts, gainRenown, grantHeroXp, grantSkillXp, heroById, hostileTo, log, roll, townById, workshopLimit,
@@ -427,7 +427,7 @@ export function bossSetup(s: CampaignState, p: MapParty): ActiveBattleSetup {
 export function loseDuel(s: CampaignState): void {
   s.hero.hp = Math.min(s.hero.hp, 15);
   s.hero.gold -= Math.round(s.hero.gold * 0.1);
-  s.graceUntil = absHour(s.clock) + 6;
+  s.graceUntil = mapHour(s) + 6;
   addMorale(s, 'why.duelLost', -8, 4);
 }
 export function takeAlley(s: CampaignState, id: string): void {
