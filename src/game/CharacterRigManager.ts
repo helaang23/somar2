@@ -3,13 +3,14 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import modelFiles from 'virtual:solmar-models';
 import { CULTURES } from '../data/cultures';
 import type { AttackDir, CultureId, FaceDNA, TroopDef, WeaponKind } from '../data/types';
+import { FALL } from './Fallen';
 import { EXPRESSIONS, buildFaceGeometry, faceKey, type Expression } from '../three/characterMeshBuilder';
 import { SKIN_PALETTE, bodyScale } from '../three/faceDna';
 import {
-  ACTION_TIMING, ATTACK_CLIP, HORSE_LOCO, HUMAN_LOCO, clipOf,
+  ACTION_TIMING, ATTACK_CLIP, HORSE_LOCO, HUMAN_LOCO, clipOf, drawsOver,
   type ClipId, type Grip, type HorseLoco, type HumanLoco, type UpperAction,
 } from './CharacterClips';
-import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
+import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, wearsOver, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
 import { createCharacterMaterial, type Tint } from './CharacterMaterial';
 import { RIDER_ROOT, boneInverses, createBones, type RigKind } from './CharacterSkeleton';
 import type { GlbLibrary, GlbRig } from './GlbAssets';
@@ -63,6 +64,12 @@ export const AT_REST: Motion = {
   cheering: false, slope: 0, aimPitch: 0, stunned: false, distance: 5,
 };
 
+/** Holds that close both fists even without a shield. */
+const TWO_HANDS = new Set(['two', 'xbow', 'bow', 'pole']);
+/** Most idle bodies kept per grip. */
+const IDLE_BODIES = 48;
+const STOW_TIME = 0.24;
+const DRAW_TIME = 0.32;
 const { damp, clamp } = THREE.MathUtils;
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
@@ -126,7 +133,47 @@ class AnimatedBody {
       this.mixer = new THREE.AnimationMixer(this.root);
       // Names repeat between horse and rider, so bind tracks through this skeleton only
       (this.root as unknown as { skeleton: THREE.Skeleton }).skeleton = skeleton;
+      this.root.children[0].traverse((o) => { this.rest.push({ o, p: o.position.clone(), q: o.quaternion.clone() }); });
     }
+  }
+
+  private readonly rest: { o: THREE.Object3D; p: THREE.Vector3; q: THREE.Quaternion }[] = [];
+  /** Which pool the body belongs to; null for one-off bodies. */
+  public poolKey: string | null = null;
+
+  /** Everything a last life could have left behind, undone: pose, clips, wounds to scale, shadows, visibility. */
+  public reset(): void {
+    this.mixer.stopAllAction();
+    this.saved.clear();
+    this.layers.forEach((l) => { l.weight = 0; l.target = 0; });
+    this.current = '';
+    this.upperBusy = 0;
+    this.fade = 0.2;
+    this.rest.forEach(({ o, p, q }) => { o.position.copy(p); o.quaternion.copy(q); o.scale.setScalar(1); o.visible = true; });
+    this.root.position.set(0, 0, 0);
+    this.root.quaternion.identity();
+    this.root.scale.setScalar(1);
+    this.root.visible = true;
+    this.shadows(true);
+  }
+
+  public shadows(on: boolean): void {
+    this.near.forEach((m) => { m.castShadow = on; });
+    this.far.forEach((m) => { m.castShadow = on; });
+  }
+
+  /** Puts another man's clothes on the same bones: only references change, nothing is created. */
+  public dressAs(tier: 'near' | 'far', i: number, geo: THREE.BufferGeometry | null, mat?: THREE.Material | THREE.Material[]): void {
+    const mesh = this[tier][i] as THREE.SkinnedMesh | undefined;
+    if (!geo) {
+      if (mesh) { mesh.removeFromParent(); }
+      return;
+    }
+    if (!mesh) { this.addSkin(geo, mat!, tier); return; }
+    mesh.geometry = geo;
+    mesh.material = mat!;
+    mesh.visible = true;
+    if (mesh.parent !== this.root) this.root.add(mesh);
   }
 
   public addSkin(geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], tier: 'near' | 'far'): THREE.SkinnedMesh {
@@ -151,7 +198,7 @@ class AnimatedBody {
   }
 
   /** Crossfades to a locomotion state; matching gaits keep their footfall phase. */
-  public play(name: string, fade: number): void {
+  public play(name: string, fade: number, from?: number): void {
     if (this.current === name) return;
     const prev = this.layers.get(this.current);
     let layer = this.layers.get(name);
@@ -167,7 +214,7 @@ class AnimatedBody {
     const l = layer;
     const oneShot = name === 'Jump';
     if (l.weight <= 0.001) {
-      const phase = prev && GAIT_NAMES.has(name) && GAIT_NAMES.has(prev.name) ? prev.actions[0].action.time / prev.duration : oneShot ? 0 : Math.random();
+      const phase = from ?? (prev && GAIT_NAMES.has(name) && GAIT_NAMES.has(prev.name) ? prev.actions[0].action.time / prev.duration : oneShot ? 0 : Math.random());
       l.actions.forEach(({ action }) => {
         action.reset();
         action.time = phase * l.duration;
@@ -211,7 +258,7 @@ class AnimatedBody {
   }
 
   /** Whole-body clip that overrides everything else. */
-  public playFull(name: string): number {
+  public playFull(name: string, length: number): number {
     const clip = this.makeClip(name, 'full');
     if (!clip) return 0;
     this.layers.forEach((l) => { l.target = 0; });
@@ -221,6 +268,7 @@ class AnimatedBody {
     const action = this.mixer.clipAction(clip);
     action.reset().setLoop(THREE.LoopOnce, 1);
     action.clampWhenFinished = true;
+    action.timeScale = clip.duration / length;
     this.layers.set(name, { name, actions: [{ action, upper: false }], weight: 0, target: 1, duration: clip.duration, speed: 0 });
     action.play();
     this.current = name;
@@ -274,66 +322,7 @@ class AnimatedBody {
   }
 }
 
-/**
- * Freezes a posed body into plain meshes with no skeleton, mixer or per-frame work.
- * The result belongs to the caller's scene.
- */
-function bakeStatic(manager: CharacterRigManager, src: AnimatedBody, root: THREE.Object3D, tint: Tint): THREE.Object3D {
-  root.updateMatrixWorld(true);
-  const group = new THREE.Group();
-  group.applyMatrix4(root.matrixWorld);
-  const inv = root.matrixWorld.clone().invert();
-  const meshes = (src.far.length ? src.far : src.near) as THREE.SkinnedMesh[];
-  const p = new THREE.Vector3();
-  const n = new THREE.Vector3();
-  const bone = new THREE.Matrix4();
-  meshes.forEach((mesh) => {
-    const g = mesh.geometry.clone();
-    const mat = src.glb ? mesh.material : manager.materials(tint, true, false);
-    if (mesh.isSkinnedMesh) {
-      mesh.skeleton.update();
-      const pos = g.attributes.position;
-      const nrm = g.attributes.normal;
-      const si = g.attributes.skinIndex;
-      const sw = g.attributes.skinWeight;
-      const toRoot = _m.multiplyMatrices(inv, mesh.matrixWorld).clone().multiply(mesh.bindMatrixInverse);
-      const normalM = new THREE.Matrix3();
-      const outP = new Float32Array(pos.count * 3);
-      const outN = new Float32Array(pos.count * 3);
-      for (let i = 0; i < pos.count; i++) {
-        p.set(0, 0, 0);
-        n.set(0, 0, 0);
-        for (let k = 0; k < 4; k++) {
-          const w = sw.getComponent(i, k);
-          if (w === 0) continue;
-          bone.fromArray(mesh.skeleton.boneMatrices as unknown as number[], si.getComponent(i, k) * 16).multiply(mesh.bindMatrix).premultiply(toRoot);
-          p.addScaledVector(_v.fromBufferAttribute(pos, i).applyMatrix4(bone), w);
-          n.addScaledVector(_v.fromBufferAttribute(nrm, i).applyMatrix3(normalM.setFromMatrix4(bone)), w);
-        }
-        n.normalize();
-        p.toArray(outP, i * 3);
-        n.toArray(outN, i * 3);
-      }
-      g.setAttribute('position', new THREE.BufferAttribute(outP, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(outN, 3));
-    } else {
-      g.applyMatrix4(_m.multiplyMatrices(inv, mesh.matrixWorld));
-    }
-    g.deleteAttribute('skinIndex');
-    g.deleteAttribute('skinWeight');
-    if (!Array.isArray(mat)) g.clearGroups();
-    g.computeBoundingSphere();
-    const still = new THREE.Mesh(g, mat);
-    still.receiveShadow = true;
-    still.castShadow = true;
-    still.matrixAutoUpdate = false;
-    still.userData.sharedMaterial = true;
-    group.add(still);
-  });
-  return group;
-}
-
-/** A riderless horse: runs off, slows, and is then frozen in a grazing stance. */
+/** A riderless horse: runs off by itself until it is out of the way. */
 export class StrayHorse {
   public readonly root = new THREE.Group();
   private pending = 0;
@@ -343,6 +332,8 @@ export class StrayHorse {
     this.root.rotation.set(0, from.rotation.y + yaw, 0);
     this.root.add(body.root);
   }
+
+  public setShadows(on: boolean): void { this.body.shadows(on); }
 
   public update(dt: number, speed: number, slope: number): void {
     this.pending += dt;
@@ -354,12 +345,8 @@ export class StrayHorse {
     this.body.root.rotation.x = damp(this.body.root.rotation.x, -slope, 6, dt);
   }
 
-  public bake(): THREE.Object3D {
-    return bakeStatic(this.manager, this.body, this.root, this.tint);
-  }
-
   public dispose(): void {
-    this.body.dispose();
+    this.manager.giveBack(this.body);
     this.root.removeFromParent();
     this.manager.untrack(this);
   }
@@ -383,6 +370,7 @@ export class CharacterRig {
   public gaze: { yaw: number; pitch: number } = { yaw: 0, pitch: 0 };
   private action: { name: UpperAction; t: number; length: number; weight: number; node: THREE.AnimationAction } | null = null;
   private hold: { name: UpperAction; weight: number; node: THREE.AnimationAction } | null = null;
+  private swap: { options: SoldierOptions; left: number } | null = null;
   private time = Math.random() * 10;
   private lod = -1;
   private pendingDt = 0;
@@ -401,6 +389,39 @@ export class CharacterRig {
   private headHidden = false;
   private crouched = 0;
 
+  private castsShadow = true;
+
+  /** Real shadow or the soft blob the engine draws instead. */
+  public setShadows(on: boolean): void {
+    this.castsShadow = on;
+    this.body.shadows(on);
+    this.horse?.shadows(on);
+  }
+
+  /** A pooled rig starts its next life exactly like a new one. */
+  public revive(options: SoldierOptions): void {
+    this.fallen = false;
+    this.face = null;
+    EXPRESSIONS.forEach((k) => { this.mood[k] = 0; this.moodNow[k] = 0; });
+    this.nextBlink = 2;
+    this.headTurn = this.headTilt = this.gaze.yaw = this.gaze.pitch = 0;
+    this.action = null;
+    this.hold = null;
+    this.swap = null;
+    this.time = Math.random() * 10;
+    this.pendingDt = this.twist = this.horseYaw = this.lean = this.bank = this.capeSwing = this.peek = this.lastSpeed = 0;
+    this.recoil = this.recoilSide = this.slope = this.slump = this.crouched = 0;
+    this.headHidden = false;
+    this.castsShadow = true;
+    this.horsePivot.rotation.set(0, 0, 0);
+    this.root.rotation.set(0, 0, 0, 'XYZ');
+    this.root.position.set(0, 0, 0);
+    this.root.visible = true;
+    this.options = { ...options, skinToneIdx: options.skinToneIdx ?? Math.floor(Math.random() * 3) };
+    this.applyScale();
+    this.mount();
+  }
+
   constructor(private readonly manager: CharacterRigManager, options: SoldierOptions) {
     this.options = { ...options, skinToneIdx: options.skinToneIdx ?? Math.floor(Math.random() * 3) };
     this.applyScale();
@@ -415,8 +436,33 @@ export class CharacterRig {
   /** Changes clothes, arms, mount or face on a live rig; the pose carries straight on. */
   public outfit(options: SoldierOptions): void {
     this.options = { ...options, skinToneIdx: options.skinToneIdx ?? this.options.skinToneIdx };
+    this.swap = null;
     this.applyScale();
     this.mount();
+  }
+
+  /**
+   * Changes what is in the hands the way a man would: reach to belt or shoulder, swap there, come
+   * back to the ready stance. A blow struck meanwhile finishes the change at once.
+   */
+  public rearm(options: SoldierOptions): void {
+    if (this.fallen || !!options.mounted !== this.mounted || this.body.glb) { this.outfit(options); return; }
+    if (!this.swap) this.startAction('Stow', STOW_TIME);
+    this.swap = { options, left: this.swap?.left ?? STOW_TIME };
+  }
+
+  private finishSwap(draw: boolean): void {
+    const next = this.swap;
+    if (!next) return;
+    this.outfit(next.options);
+    if (!draw) return;
+    this.startAction('Draw', DRAW_TIME);
+    if (this.action) {
+      this.action.weight = 1;
+      this.action.node.setEffectiveWeight(1);
+      this.body.upperBusy = 1;
+      this.body.advance(0);
+    }
   }
 
   /** Target weights for the sculpted face; ignored by plain soldiers. */
@@ -430,16 +476,21 @@ export class CharacterRig {
 
   /** Builds (or rebuilds, when quality or the GLB toggle changes) every mesh of this rig. */
   public mount(): void {
-    this.unmount();
     const o = this.options;
+    // The new body takes up the stride exactly where the old one left it
+    const was = this.body && !this.fallen && this.body.current.startsWith('Ride') === !!o.mounted ? { name: this.body.current, phase: this.body.phase } : null;
+    this.unmount();
     const kind = o.weaponKind ?? 'sword_1h';
     const shield = !o.unarmed && o.hasShield !== false && !['bow', 'crossbow', 'sword_2h', 'axe_2h', 'mace_2h', 'polearm_2h'].includes(kind);
-    const grip: Grip = { hold: holdClassOf(kind), shield };
+    const held = holdClassOf(kind);
+    const grip: Grip = o.unarmed ? { hold: 'none', shield: false, over: drawsOver(held) } : { hold: held, shield };
     const tint = this.tint();
     this.body = this.manager.buildBody(this.spec(kind, shield), grip, tint, !!o.detailedPortrait);
-    this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, (o.helmetStyle ?? 'none') !== 'none', tint) : null;
+    this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, wearsOver(o.helmetStyle ?? 'none'), tint, !!o.detailedPortrait) : null;
+    if (!this.castsShadow) { this.body.shadows(false); }
     if (o.mounted) {
       this.horse = this.manager.buildHorse({ coat: o.skinToneIdx ?? 0, barded: (o.armorTier ?? 3) >= 4, breed: o.breed, tack: o.tack, lod: 0 }, grip, tint, !!o.detailedPortrait);
+      if (!this.castsShadow) this.horse.shadows(false);
       this.horsePivot.add(this.horse.root);
       this.root.add(this.horsePivot);
       const seat = this.horse.nodes.body ?? this.horse.root;
@@ -460,7 +511,8 @@ export class CharacterRig {
       this.root.add(this.body.root);
     }
     this.lod = -1;
-    this.body.play(o.mounted ? 'RideIdle' : 'Idle', 0.01);
+    if (was) this.body.play(was.name, 0.01, was.phase);
+    else this.body.play(o.mounted ? 'RideIdle' : 'Idle', 0.01);
     this.horse?.play('Idle', 0.01);
     this.body.advance(0);
     this.horse?.advance(0);
@@ -471,9 +523,10 @@ export class CharacterRig {
   private unmount(): void {
     this.action = null;
     this.hold = null;
-    this.body?.dispose();
-    this.horse?.dispose();
+    if (this.body) this.manager.giveBack(this.body);
+    if (this.horse) this.manager.giveBack(this.horse);
     this.horse = null;
+    this.body = null as unknown as AnimatedBody;
     this.horsePivot.removeFromParent();
   }
 
@@ -488,9 +541,9 @@ export class CharacterRig {
     const north = o.culture === 'volgrad' || o.culture === 'skarheim';
     return {
       culture: o.culture, helmet: o.helmetStyle ?? 'nasal', weapon, shield,
-      tier: o.armorTier ?? 3, skin: f ? SKIN_PALETTE[f.skinTone] : o.skinToneIdx ?? 0, look: o.look, bareWeapon: o.unarmed, bareHead: !!f,
+      tier: o.armorTier ?? 3, skin: f ? SKIN_PALETTE[f.skinTone] : o.skinToneIdx ?? 0, look: o.look, bareWeapon: o.unarmed, bareHead: !!f, grips: o.unarmed ? 'none' : TWO_HANDS.has(holdClassOf(weapon)) ? 'both' : 'right',
       female: f?.gender === 'female', girth: f ? 0.86 + f.build * 0.3 : undefined, muscle: f ? (f.muscle - 0.5) * 2 : undefined,
-      beard: o.beardStyle ?? (north ? 2 : (o.skinToneIdx ?? 0) % 2), hair: o.hairColor, lod: 0,
+      beard: o.beardStyle ?? (north ? 2 : (o.skinToneIdx ?? 0) % 2), hair: o.hairColor, lod: 0, fine: !!o.detailedPortrait,
     };
   }
 
@@ -508,6 +561,7 @@ export class CharacterRig {
   }
 
   private startAction(name: UpperAction, length: number): number {
+    if (this.swap && name !== 'Stow') this.finishSwap(false);
     const node = this.body.upper(name);
     const spec = ACTION_TIMING[name];
     if (this.action && this.action.node !== node) this.action.node.stop();
@@ -533,6 +587,7 @@ export class CharacterRig {
    * horse is handed back to run on by itself.
    */
   public fall(backwards: boolean): { settle: number; horse: StrayHorse | null } {
+    if (this.swap) this.finishSwap(false);
     this.fallen = true;
     this.action = null;
     this.hold = null;
@@ -540,7 +595,8 @@ export class CharacterRig {
     if (this.horse) {
       this.root.updateMatrixWorld(true);
       this.body.root.removeFromParent();
-      this.body.root.position.set(0.8, 0, -0.2);
+      // The caller sets the rig down beside the horse, where he knows the ground
+      this.body.root.position.set(0, 0, 0);
       this.body.root.quaternion.identity();
       this.body.root.scale.setScalar(1);
       this.root.add(this.body.root);
@@ -550,7 +606,8 @@ export class CharacterRig {
       this.horsePivot.removeFromParent();
     }
     this.setFirstPerson(false);
-    return { settle: this.body.playFull(backwards ? 'FallBack' : 'FallFront'), horse: stray };
+    this.setShadows(false);
+    return { settle: this.body.playFull(backwards ? 'FallBack' : 'FallFront', FALL.drop), horse: stray };
   }
 
   private locomotion(m: Motion, dt: number): void {
@@ -612,6 +669,7 @@ export class CharacterRig {
       this.horse?.setLod(near === 1);
     }
 
+    if (this.swap && (this.swap.left -= dt) <= 0) this.finishSwap(true);
     if (!this.fallen) {
       this.locomotion(m, dt);
       this.updateUpper(m, dt);
@@ -642,13 +700,14 @@ export class CharacterRig {
     if (this.action) {
       this.action.t += dt;
       const u = this.action.t / this.action.length;
-      this.action.weight = clamp(this.action.weight + (u < 0.78 ? dt / 0.07 : -dt / (this.action.length * 0.24)), 0, 1);
+      this.action.weight = clamp(this.action.weight + (u < 0.78 || this.action.name === 'Stow' ? dt / 0.09 : -dt / (this.action.length * 0.24)), 0, 1);
       if (u >= 1) {
         this.action.node.stop();
         this.action = null;
       }
     }
-    const a = this.action?.weight ?? 0;
+    const w = this.action?.weight ?? 0;
+    const a = w * w * (3 - 2 * w);
     const h = (this.hold?.weight ?? 0) * (1 - a);
     this.action?.node.setEffectiveWeight(a);
     this.hold?.node.setEffectiveWeight(h);
@@ -718,6 +777,11 @@ export class CharacterRig {
     });
   }
 
+  /** Binds the clips a fight will ask for, so the first blow costs nothing extra. */
+  public warmClips(): void {
+    (['AttackUp', 'AttackDown', 'AttackLeft', 'AttackRight', 'ShieldBlock', 'Shoot'] as const).forEach((n) => this.body.upper(n));
+  }
+
   public setFirstPerson(on: boolean): void {
     this.headHidden = on;
     const head = this.body.nodes.head;
@@ -742,12 +806,8 @@ export class CharacterRig {
     return (this.horse ?? this.body).phase;
   }
 
-  /** Freezes the settled body into plain meshes; see bakeStatic. */
-  public bake(): THREE.Object3D {
-    return bakeStatic(this.manager, this.body, this.root, this.tint());
-  }
-
   public dispose(): void {
+    if (!this.body) return;
     this.unmount();
     this.root.removeFromParent();
     this.manager.forget(this);
@@ -818,13 +878,60 @@ export class CharacterRigManager {
   }
 
   public createSoldier(options: SoldierOptions): CharacterRig {
-    const rig = new CharacterRig(this, options);
+    let rig = this.idleRigs.pop();
+    if (rig) rig.revive(options);
+    else rig = new CharacterRig(this, options);
     this.rigs.add(rig);
     return rig;
   }
 
   public forget(rig: CharacterRig): void {
-    this.rigs.delete(rig);
+    if (this.rigs.delete(rig) && this.pooling && this.idleRigs.length < IDLE_BODIES) this.idleRigs.push(rig);
+  }
+
+  /**
+   * On during a battle: bodies that leave the field wait here for the next man instead of being
+   * destroyed. Any body fits anyone with the same grip, since clothes are only geometry references.
+   */
+  public pooling = false;
+  private readonly idle = new Map<string, AnimatedBody[]>();
+  private readonly idleRigs: CharacterRig[] = [];
+  /** Bodies built since the last scene change, and how many were served from the pool. */
+  public readonly tally = { built: 0, reused: 0 };
+
+  private take(kind: RigKind, grip: Grip): AnimatedBody {
+    const key = kind === 'horse' ? 'horse' : `${grip.hold}|${grip.shield}|${grip.over ?? ''}`;
+    const body = this.idle.get(key)?.pop();
+    if (body) { this.tally.reused++; return body; }
+    this.tally.built++;
+    const fresh = new AnimatedBody(kind, grip, null);
+    fresh.poolKey = key;
+    return fresh;
+  }
+
+  public giveBack(body: AnimatedBody): void {
+    const list = body.poolKey ? this.idle.get(body.poolKey) ?? [] : null;
+    if (!list || !this.pooling || body.far.length !== 1 || list.length >= IDLE_BODIES) { body.dispose(); return; }
+    body.reset();
+    body.root.removeFromParent();
+    list.push(body);
+    this.idle.set(body.poolKey!, list);
+  }
+
+  /** Builds the look's meshes ahead of time; true when there was anything to build. */
+  public warm(options: SoldierOptions): boolean {
+    const before = this.geometries.size;
+    const rig = this.createSoldier(options);
+    rig.warmClips();
+    rig.dispose();
+    return this.geometries.size > before;
+  }
+
+  private drainPool(): void {
+    this.idle.forEach((l) => l.forEach((b) => b.dispose()));
+    this.idle.clear();
+    this.idleRigs.length = 0;
+    this.tally.built = this.tally.reused = 0;
   }
 
   public track(stray: StrayHorse): void {
@@ -836,14 +943,15 @@ export class CharacterRigManager {
   }
 
   /** Adds the sculpted head to a body, on the same skeleton. */
-  public addFace(body: AnimatedBody, dna: FaceDNA, covered: boolean, tint: Tint): THREE.SkinnedMesh {
-    const g = this.geometry(`f|${covered}|${faceKey(dna)}`, () => {
+  public addFace(body: AnimatedBody, dna: FaceDNA, covered: boolean, tint: Tint, portrait: boolean): THREE.SkinnedMesh {
+    const g = this.geometry(`f|${covered}|${portrait}|${faceKey(dna)}`, () => {
       // Sliders create a new face on every step; only the latest few stay in memory
       const old = [...this.geometries.keys()].filter((k) => k.startsWith('f|'));
       if (old.length > 40) this.faceTrash.push(...old.slice(0, old.length - 40));
-      return buildFaceGeometry(dna, covered);
+      return buildFaceGeometry(dna, covered, portrait, !portrait);
     });
-    return body.addSkin(g, this.materials(tint, false, false) as THREE.Material, 'near');
+    body.dressAs('near', 1, g, this.materials(tint, false, false));
+    return body.near[1] as THREE.SkinnedMesh;
   }
 
   /** Frees faces no live rig uses any more. */
@@ -880,7 +988,8 @@ export class CharacterRigManager {
 
   private skins(body: AnimatedBody, key: string, build: (lod: 0 | 1) => THREE.BufferGeometry, tint: Tint, portrait: boolean): void {
     const near = this.geometry(`${key}#0`, () => build(0));
-    body.addSkin(near, this.materials(tint, false, this.physical), 'near');
+    body.dressAs('near', 0, near, this.materials(tint, false, this.physical));
+    body.dressAs('near', 1, null);
     if (portrait) return;
     // Distant bodies are one draw call: groups are dropped along with the detail
     const far = this.geometry(`${key}#1`, () => {
@@ -888,7 +997,7 @@ export class CharacterRigManager {
       g.clearGroups();
       return g;
     });
-    body.addSkin(far, this.materials(tint, false, false), 'far');
+    body.dressAs('far', 0, far, this.materials(tint, false, false));
   }
 
   public buildBody(spec: HumanSpec, grip: Grip, tint: Tint, portrait: boolean): AnimatedBody {
@@ -896,7 +1005,7 @@ export class CharacterRigManager {
     const swordGlb = lib?.sword && !spec.bareWeapon && spec.weapon === 'sword_1h' ? lib.sword : null;
     const round = spec.culture === 'skarheim' || spec.culture === 'qazari' || spec.culture === 'khorgan' || spec.culture === 'gaeloc';
     const shieldGlb = lib?.shield && spec.shield && round ? lib.shield : null;
-    const body = new AnimatedBody('human', grip, lib?.soldier ?? null);
+    const body = lib?.soldier || swordGlb || shieldGlb || portrait ? new AnimatedBody('human', grip, lib?.soldier ?? null) : this.take('human', grip);
     let sockets: Record<string, THREE.Object3D> = body.nodes;
     if (body.glb) {
       sockets = body.glb.addSockets(body.root.children[0]);
@@ -917,7 +1026,7 @@ export class CharacterRigManager {
     } else {
       const s: HumanSpec = { ...spec, bareWeapon: !!swordGlb || !!spec.bareWeapon, bareShield: !!shieldGlb };
       const look = s.look ? JSON.stringify(s.look) : '';
-      const key = `h|${s.culture}|${s.helmet}|${s.weapon}|${s.shield}|${s.tier}|${s.skin}|${s.beard}|${s.hair ?? ''}|${s.bareWeapon}|${s.bareShield}|${s.bareHead}|${s.female}|${s.girth?.toFixed(2)}|${s.muscle?.toFixed(2)}|${look}`;
+      const key = `h|${s.culture}|${s.helmet}|${s.weapon}|${s.shield}|${s.tier}|${s.skin}|${s.beard}|${s.hair ?? ''}|${s.grips}|${s.fine}|${s.bareWeapon}|${s.bareShield}|${s.bareHead}|${s.female}|${s.girth?.toFixed(2)}|${s.muscle?.toFixed(2)}|${look}`;
       // From afar the simple built-in head is enough even for named people
       this.skins(body, key, (lod) => buildHumanGeometry({ ...s, lod, bareHead: s.bareHead && lod === 0 }), tint, portrait);
     }
@@ -931,7 +1040,7 @@ export class CharacterRigManager {
 
   public buildHorse(spec: HorseSpec, grip: Grip, tint: Tint, portrait: boolean): AnimatedBody {
     const lib = this.active;
-    const body = new AnimatedBody('horse', grip, lib?.horse ?? null);
+    const body = lib?.horse || portrait ? new AnimatedBody('horse', grip, lib?.horse ?? null) : this.take('horse', grip);
     if (body.glb) this.tintGlb(body, tint);
     else this.skins(body, `q|${spec.coat % 5}|${spec.barded}|${spec.breed}|${spec.tack}`, (lod) => buildHorseGeometry({ ...spec, coat: spec.coat % 5, lod }), tint, portrait);
     return body;
@@ -958,9 +1067,11 @@ export class CharacterRigManager {
 
   /** Drops every rig and all cached GPU data; called between scenes. */
   public clear(): void {
+    this.pooling = false;
     [...this.rigs].forEach((r) => r.dispose());
     [...this.strays].forEach((h) => h.dispose());
     this.rigs.clear();
+    this.drainPool();
     this.geometries.forEach((g) => g.dispose());
     this.geometries.clear();
     this.mats.forEach((m) => (Array.isArray(m) ? m : [m]).forEach((x) => x.dispose()));

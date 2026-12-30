@@ -6,6 +6,14 @@ import { SkySystem } from './SkySystem';
 
 export { IS_SOFTWARE_GL, MOOD_CONFIGS, getQualitySpec, isMobileViewport, resolveGraphics, type GradeConfig, type MoodConfig, type QualitySpec, type ResolvedQuality } from './GraphicsProfile';
 
+const STREET_FILL: Record<TimeMood, { sky: number; ground: number; power: number }> = {
+  daylight: { sky: 0xc2daf0, ground: 0xa08562, power: 2.1 },
+  golden: { sky: 0xc4d2e4, ground: 0x987850, power: 1.7 },
+  dawn: { sky: 0xc8d0e6, ground: 0x907458, power: 1.6 },
+  sunset: { sky: 0x9ea0c0, ground: 0x7c5c46, power: 1.4 },
+  night: { sky: 0x4a7c90, ground: 0x3c3a34, power: 1.3 },
+};
+
 type CompileHook = THREE.Material['onBeforeCompile'];
 
 /**
@@ -133,6 +141,14 @@ export class SceneLighting {
     this.rim.color.setHex(cfg.rimColor);
     this.rim.intensity = cfg.rimIntensity;
     renderer.toneMappingExposure = cfg.exposure;
+  }
+
+  /** Narrow streets see little open sky: pale blue from above and warm bounce off the paving keep shade readable. */
+  public fillStreet(mood: TimeMood): void {
+    const f = STREET_FILL[mood];
+    this.hemi.color.setHex(f.sky);
+    this.hemi.groundColor.setHex(f.ground);
+    this.hemi.intensity = f.power;
   }
 
   /** Closed interior sets replace the sky with a plain dark backdrop but keep its reflections. */

@@ -419,10 +419,12 @@ export function mergeStatic(group: THREE.Group, keep: (name: string) => boolean 
     if (o !== group && keep(o.name)) return;
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh && !(mesh as unknown as THREE.InstancedMesh).isInstancedMesh && !Array.isArray(mesh.material)) {
+      const tinted = mesh.material.vertexColors;
       const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
       Object.keys(src.attributes).forEach((a) => {
-        if (a !== 'position' && a !== 'normal' && a !== 'uv') src.deleteAttribute(a);
+        if (a !== 'position' && a !== 'normal' && a !== 'uv' && !(a === 'color' && tinted)) src.deleteAttribute(a);
       });
+      if (tinted && !src.attributes.color) src.setAttribute('color', new THREE.BufferAttribute(new Float32Array(src.attributes.position.count * 3).fill(1), 3));
       src.applyMatrix4(_m.multiplyMatrices(inv, mesh.matrixWorld));
       const density = mesh.material.userData.worldUV as number | undefined;
       if (density) projectUV(src, density / Math.max(0.001, (mesh.material as THREE.MeshStandardMaterial).map?.repeat.x ?? 1));

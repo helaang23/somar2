@@ -1,21 +1,25 @@
 import * as THREE from 'three';
 import type { AttackDir } from '../data/types';
 import type { HoldClass } from './CharacterGeometry';
-import { BONES, HUMAN, Poser, type RigKind } from './CharacterSkeleton';
+import { BONES, HUMAN, Poser, basisQuat, type RigKind } from './CharacterSkeleton';
 
 export type HumanLoco =
   | 'Idle' | 'Walk' | 'Run' | 'Sprint' | 'StrafeL' | 'StrafeR' | 'Turn' | 'Jump' | 'Crouch' | 'CrouchWalk'
   | 'RideIdle' | 'RideWalk' | 'RideTrot' | 'RideGallop';
 export type HorseLoco = 'Idle' | 'Walk' | 'Trot' | 'Gallop' | 'Graze';
-export type UpperAction = 'AttackUp' | 'AttackDown' | 'AttackLeft' | 'AttackRight' | 'ShieldBlock' | 'ShieldBash' | 'Shoot' | 'Throw' | 'Couch' | 'Cheer';
+export type UpperAction = 'AttackUp' | 'AttackDown' | 'AttackLeft' | 'AttackRight' | 'ShieldBlock' | 'ShieldBash' | 'Shoot' | 'Throw' | 'Couch' | 'Cheer' | 'Stow' | 'Draw';
 export type FullAction = 'FallBack' | 'FallFront';
 
 /** Clips are authored for one grip: what is held decides where the hands go. */
 export interface Grip {
   hold: HoldClass;
   shield: boolean;
+  /** Empty hands reach over the shoulder instead of to the hip when they draw. */
+  over?: boolean;
 }
-export const gripKey = (g: Grip): string => `${g.hold}${g.shield ? '+s' : ''}`;
+export const gripKey = (g: Grip): string => `${g.hold}${g.shield ? '+s' : ''}${g.over ? '+o' : ''}`;
+/** Long weapons ride on the back, the rest at the belt. */
+export const drawsOver = (h: HoldClass): boolean => h !== 'one' && h !== 'throw' && h !== 'none';
 
 export interface LocoSpec {
   /** Ground speed (m/s) at which the authored feet do not slide. */
@@ -60,6 +64,8 @@ export const ACTION_TIMING: Record<UpperAction, { length: number; hit: number }>
   ShieldBlock: { length: 0.8, hit: 0 },
   Couch: { length: 0.8, hit: 0 },
   Cheer: { length: 1.1, hit: 0 },
+  Stow: { length: 0.34, hit: 1 },
+  Draw: { length: 0.42, hit: 0 },
 };
 
 export const ATTACK_CLIP: Record<AttackDir, UpperAction> = { up: 'AttackUp', down: 'AttackDown', left: 'AttackLeft', right: 'AttackRight' };
@@ -105,38 +111,80 @@ interface HandPose {
   shieldN: THREE.Vector3;
 }
 
+/** Ready stance: weapon forward and up from a bent elbow, shield slanted across chest and ribs. */
 function restHands(g: Grip): HandPose {
-  const o: HandPose = { r: V(-0.3, 1.0, 0.15), dir: V(-0.06, 0.5, 0.86), edge: V(0, -0.6, 0.8), l: V(0.28, 0.95, 0.12), shieldN: V(0.72, 0.02, 0.7) };
+  const o: HandPose = { r: V(-0.31, 1.1, 0.2), dir: V(-0.1, 0.74, 0.66), edge: V(0, -0.66, 0.74), l: V(0.28, 1.0, 0.16), shieldN: V(0.46, 0.03, 0.88) };
   switch (g.hold) {
-    case 'two': o.r = V(-0.17, 1.06, 0.26); o.dir = V(-0.3, 0.88, 0.36); break;
-    case 'pole': o.r = V(-0.31, 1.13, 0.2); o.dir = V(-0.02, 1, 0.06); break;
+    case 'none': o.r = V(-0.262, 0.905, 0.07); o.l = V(0.262, 0.905, 0.07); break;
+    case 'two': o.r = V(-0.15, 1.08, 0.27); o.dir = V(-0.26, 0.82, 0.48); break;
+    case 'pole': o.r = V(-0.31, 1.13, 0.2); o.dir = V(-0.02, 1, 0.1); break;
     case 'lance': o.r = V(-0.31, 1.06, 0.14); o.dir = V(-0.03, 0.95, 0.3); break;
     case 'xbow': o.r = V(-0.19, 1.06, 0.14); o.dir = V(0.42, 0.42, 0.8); o.edge = V(1, 0, 0); break;
-    case 'throw': o.r = V(-0.32, 1.08, 0.12); o.dir = V(-0.04, 0.72, 0.7); break;
-    case 'bow': o.r = V(-0.29, 0.94, 0.1); o.l = V(0.31, 1.0, 0.22); break;
+    case 'throw': o.r = V(-0.32, 1.1, 0.16); o.dir = V(-0.04, 0.78, 0.62); break;
+    case 'bow': o.r = V(-0.27, 0.93, 0.1); o.l = V(0.3, 1.02, 0.22); break;
     default:
   }
-  if (g.shield) o.l = V(0.27, 1.13, 0.25);
+  if (g.shield) o.l = V(0.05, 1.15, 0.33);
   return o;
+}
+
+const PALM_REACH = 0.08;
+const WRIST_LIMIT = 0.87;
+
+/**
+ * Turns a fist so the haft along `dir` lies in it. The wrist stays as straight as the pose allows and
+ * never bends past its limit; whatever is left is taken up inside the grip. Returns where the knuckles point.
+ */
+function gripHand(p: Poser, side: 'L' | 'R', dir: THREE.Vector3, edge: THREE.Vector3): THREE.Vector3 {
+  const f = p.worldPos(`hand${side}`).sub(p.worldPos(`foreArm${side}`)).normalize();
+  const d = dir.clone().normalize();
+  const e = edge.clone().addScaledVector(d, -edge.dot(d));
+  if (e.lengthSq() < 1e-6) e.set(0, -1, 0.01).addScaledVector(d, d.y);
+  const k = f.clone().addScaledVector(d, -f.dot(d)).addScaledVector(e.normalize(), 0.25).normalize();
+  const bend = Math.acos(THREE.MathUtils.clamp(f.dot(k), -1, 1));
+  if (bend > WRIST_LIMIT) {
+    k.addScaledVector(f, -f.dot(k)).normalize().multiplyScalar(sin(WRIST_LIMIT)).addScaledVector(f, cos(WRIST_LIMIT));
+  }
+  p.setWorldQuat(`hand${side}`, basisQuat(k.clone().negate(), d, new THREE.Quaternion()));
+  return k;
+}
+
+/** The shield is strapped along the forearm: it can roll round the arm but never leaves it. */
+function strapShield(p: Poser, normal: THREE.Vector3): void {
+  const f = p.worldPos('handL').sub(p.worldPos('foreArmL')).normalize();
+  const n = normal.clone().addScaledVector(f, -normal.dot(f)).normalize();
+  p.face('shield', n, V(0, 1, 0));
+  p.setWorldQuat('handL', basisQuat(f.clone().negate(), f.clone().cross(n), new THREE.Quaternion()));
 }
 
 /** Places both arms and the held gear. World-space inputs. */
 function applyHands(p: Poser, g: Grip, h: HandPose, twoGrip = 0.17): void {
   arm(p, 'R', h.r);
+  if (g.hold !== 'none' && g.hold !== 'bow') gripHand(p, 'R', h.dir, h.edge);
   p.aim('weapon', h.dir, h.edge);
   const both = !g.shield && (g.hold === 'two' || g.hold === 'xbow' || (g.hold === 'pole' && twoGrip > 0.2));
   if (both) {
     const along = g.hold === 'xbow' ? 0.3 : -twoGrip;
     const palm = p.worldPos('weapon').addScaledVector(h.dir.clone().normalize(), along);
-    // The wrist sits a palm's length short of the haft
-    const back = palm.clone().sub(p.worldPos('upperArmL')).normalize().multiplyScalar(0.075);
-    arm(p, 'L', palm.sub(back));
+    // The wrist sits a palm's length short of the haft; settle wrist and fist together
+    let k = palm.clone().sub(p.worldPos('upperArmL')).normalize();
+    for (let i = 0; i < 4; i++) {
+      arm(p, 'L', palm.clone().addScaledVector(k, -PALM_REACH));
+      k = gripHand(p, 'L', h.dir, h.edge);
+    }
   } else {
-    arm(p, 'L', h.l);
+    // The shield arm carries its elbow out and level, so the boards stand upright clear of the coat
+    if (g.shield) arm(p, 'L', h.l, V(0.92, -0.32, 0.12));
+    else arm(p, 'L', h.l);
   }
-  if (g.shield) p.face('shield', h.shieldN, V(0, 1, 0));
-  if (g.hold === 'bow') p.aim('bow', chestDir(p, V(-0.25, 0.86, 0.45)), chestDir(p, V(1, 0, 0)));
+  if (g.shield) strapShield(p, h.shieldN);
+  if (g.hold === 'bow') holdBow(p, chestDir(p, V(-0.25, 0.86, 0.45)), chestDir(p, V(1, 0, 0)));
   p.bone('arrow').scale.setScalar(0.001);
+}
+
+function holdBow(p: Poser, up: THREE.Vector3, across: THREE.Vector3): void {
+  gripHand(p, 'L', up, p.worldPos('handL').sub(p.worldPos('foreArmL')));
+  p.aim('bow', up, across);
 }
 
 /** Resting hands that follow the chest, with counter-swing from the gait. */
@@ -230,17 +278,19 @@ function stepCycle(p: Poser, name: HumanLoco, t: number, grip: Grip): void {
 function idle(p: Poser, t: number, grip: Grip, crouch: number): void {
   const breath = sin(t * TAU);
   const shift = sin(t * TAU + 0.8) * 0.012;
-  p.bone('hips').position.set(shift, 0.935 - crouch * 0.3 + breath * 0.003, crouch * -0.03);
-  p.rot('hips', crouch * 0.12, -0.12, shift * 1.4);
+  // Armed men stand ready: feet a shoulder apart, knees soft, the strong side a step back
+  const g = grip.hold === 'none' ? 0 : 1;
+  p.bone('hips').position.set(shift, 0.936 - g * 0.034 - crouch * 0.27 + breath * 0.004, -g * 0.012 - crouch * 0.03);
+  p.rot('hips', g * 0.03 + crouch * 0.1, -0.05 - g * 0.17, shift * 1.4);
   p.root.updateMatrixWorld(true);
-  placeLeg(p, 'L', 0.12, 0, 0.06 + crouch * 0.17, 0, 0.1);
-  placeLeg(p, 'R', -0.14, 0, -0.07 - crouch * 0.12, crouch * 0.18, -0.35, 0.3);
-  p.rot('spine', 0.02 + crouch * 0.22 + breath * 0.008, 0.06, -shift);
-  p.rot('chest', 0.01 + crouch * 0.14 + breath * 0.016, 0.06, -shift);
-  p.rot('neck', -crouch * 0.18);
-  p.rot('head', -crouch * 0.16 - breath * 0.01, sin(t * TAU * 1) * 0.05);
+  placeLeg(p, 'L', 0.105 + g * 0.05, 0, 0.04 + g * 0.08 + crouch * 0.12, 0, 0.06, 0.12 + g * 0.1);
+  placeLeg(p, 'R', -0.115 - g * 0.06, 0, -0.03 - g * 0.12 - crouch * 0.08, crouch * 0.18, -0.12 - g * 0.32, 0.18 + g * 0.2);
+  p.rot('spine', 0.015 + g * 0.045 + crouch * 0.2 + breath * 0.01, 0.025 + g * 0.05, -shift);
+  p.rot('chest', 0.005 + g * 0.035 + crouch * 0.12 + breath * 0.02, 0.025 + g * 0.05, -shift);
+  p.rot('neck', -g * 0.04 - crouch * 0.18);
+  p.rot('head', -g * 0.05 - crouch * 0.16 - breath * 0.012, g * 0.06 + sin(t * TAU) * 0.05);
   p.root.updateMatrixWorld(true);
-  carryHands(p, grip, 0, 0, breath * 0.005 + crouch * 0.05);
+  carryHands(p, grip, breath * 0.004, breath * 0.004, breath * 0.007 + crouch * 0.05 * g);
 }
 
 function turnStep(p: Poser, t: number, grip: Grip): void {
@@ -295,7 +345,8 @@ function ride(p: Poser, name: HumanLoco, t: number, grip: Grip): void {
   p.root.updateMatrixWorld(true);
   const h = restHands(grip);
   if (!grip.shield && grip.hold !== 'bow') h.l = V(0.09, 1.13, 0.33 + beat * 0.03 * k);
-  else if (grip.shield) h.l = V(0.24, 1.15, 0.25);
+  else if (grip.shield) h.l = V(0.14, 1.16, 0.3);
+  if (grip.hold === 'none') h.r = V(-0.09, 1.1, 0.32 + beat * 0.03 * k);
   h.r.y += 0.04;
   (['r', 'l'] as const).forEach((s) => { h[s] = onChest(p, h[s]); });
   h.dir = chestDir(p, h.dir);
@@ -397,7 +448,7 @@ function attack(p: Poser, dir: AttackDir, t: number, grip: Grip): void {
   const keys = [home(0), ...src.keys, home(1)];
   const v = sampleKeys(keys, t, (k) => [...k.r, ...k.d, k.yaw, k.pitch]);
   twistTorso(p, v[6] * (two ? 1.15 : 1), v[7]);
-  const h: HandPose = { r: V(v[0] + (two ? 0.09 : 0), v[1], v[2] - (two ? 0.05 : 0)), dir: V(v[3], v[4], v[5]).normalize(), edge: V(...src.edge), l: onChest(p, V(0.27, grip.shield ? 1.2 : 1.12, grip.shield ? 0.24 : 0.14)), shieldN: chestDir(p, V(0.6, 0.02, 0.8)) };
+  const h: HandPose = { r: V(v[0] + (two ? 0.09 : 0), v[1], v[2] - (two ? 0.05 : 0)), dir: V(v[3], v[4], v[5]).normalize(), edge: V(...src.edge), l: onChest(p, grip.shield ? rest.l.clone().add(V(0.03, 0.04, -0.01)) : V(0.27, 1.12, 0.14)), shieldN: chestDir(p, rest.shieldN) };
   const active = ss(t, 0.02, 0.2) * (1 - ss(t, 0.8, 1));
   h.edge.lerp(rest.edge, 1 - active);
   if (!grip.shield && !two) h.l.lerp(onChest(p, V(0.36, 1.2, -0.08)), active * 0.7);
@@ -421,9 +472,9 @@ function bash(p: Poser, t: number, grip: Grip): void {
   const push = ss(t, 0.24, 0.42) * (1 - ss(t, 0.55, 1));
   twistTorso(p, back * 0.4 - push * 0.55, push * 0.2);
   const rest = restHands(grip);
-  const l = V(0.24, 1.16, 0.25).lerp(V(0.24, 1.3, 0.1), back).lerp(V(0.06, 1.38, 0.54), push);
+  const l = rest.l.clone().lerp(V(0.12, 1.24, 0.2), back).lerp(V(0.0, 1.36, 0.5), push);
   const r = grip.shield ? V(-0.34, 1.12, -0.02) : rest.r.clone().lerp(V(-0.1, 1.32, 0.5), push);
-  applyHands(p, grip, { r: rest.r.clone().lerp(r, max(back, push)), dir: rest.dir.clone().lerp(V(0.2, 0.9, 0.2), push), edge: rest.edge, l, shieldN: V(0.72, 0.02, 0.7).lerp(V(0, 0.04, 1), max(back, push)) });
+  applyHands(p, grip, { r: rest.r.clone().lerp(r, max(back, push)), dir: rest.dir.clone().lerp(V(0.2, 0.9, 0.2), push), edge: rest.edge, l, shieldN: rest.shieldN.clone().lerp(V(0, 0.04, 1), max(back, push)) });
 }
 
 function shoot(p: Poser, t: number, grip: Grip): void {
@@ -449,7 +500,7 @@ function shoot(p: Poser, t: number, grip: Grip): void {
   const rest = restHands(grip);
   const bowHand = onChest(p, rest.l).lerp(V(0.03, 1.46, 0.62), up);
   arm(p, 'L', bowHand, V(0.7, -0.35, -0.3));
-  p.aim('bow', chestDir(p, V(-0.25, 0.86, 0.45)).lerp(V(-0.12, 1, 0), up).normalize(), V(1, 0, 0).lerp(chestDir(p, V(1, 0, 0)), 1 - up));
+  holdBow(p, chestDir(p, V(-0.25, 0.86, 0.45)).lerp(V(-0.12, 1, 0), up).normalize(), V(1, 0, 0).lerp(chestDir(p, V(1, 0, 0)), 1 - up));
   const bow = p.bone('bow');
   bow.updateWorldMatrix(true, false);
   const slack = V(0, 0, -0.17).applyMatrix4(bow.matrixWorld);
@@ -466,14 +517,14 @@ function shoot(p: Poser, t: number, grip: Grip): void {
   if (t >= 0.68) local.set(0, 0, -0.17 + sin((t - 0.68) * 160) * 0.03 * max(0, 1 - (t - 0.68) * 12));
   nock.position.copy(local);
   p.bone('arrow').scale.setScalar(t > 0.14 && t < 0.68 ? 1 : 0.001);
-  if (grip.shield) p.face('shield', chestDir(p, V(0.9, 0, 0.3)), V(0, 1, 0));
+  if (grip.shield) strapShield(p, chestDir(p, V(0.9, 0, 0.3)));
 }
 
 function couch(p: Poser, t: number, grip: Grip): void {
   const b = sin(t * TAU) * 0.012;
   twistTorso(p, -0.12, 0.16);
   const rest = restHands(grip);
-  applyHands(p, grip, { r: V(-0.25, 1.17 + b, 0.06), dir: V(0.07, -0.015 + b * 0.4, 1), edge: V(0, -1, 0), l: onChest(p, grip.shield ? V(0.24, 1.18, 0.27) : V(0.09, 1.13, 0.33)), shieldN: chestDir(p, rest.shieldN) });
+  applyHands(p, grip, { r: V(-0.25, 1.17 + b, 0.06), dir: V(0.07, -0.015 + b * 0.4, 1), edge: V(0, -1, 0), l: onChest(p, grip.shield ? V(0.14, 1.17, 0.3) : V(0.09, 1.13, 0.33)), shieldN: chestDir(p, rest.shieldN) });
 }
 
 function cheer(p: Poser, t: number, grip: Grip): void {
@@ -484,6 +535,25 @@ function cheer(p: Poser, t: number, grip: Grip): void {
   applyHands(p, grip, { r: V(-0.3, 1.74 + k * 0.1, 0.1), dir: V(-0.06, 1, 0.1), edge: V(0, 0, 1), l: onChest(p, V(0.3, grip.shield ? 1.2 : 1.35, 0.2)), shieldN: V(0.6, 0.1, 0.8) }, 0);
 }
 
+/** From the ready stance to the scabbard (or over the shoulder); `Draw` is the same path back. */
+function reach(p: Poser, t: number, grip: Grip): void {
+  const over = grip.over ?? drawsOver(grip.hold);
+  const u = t * t * (3 - 2 * t);
+  const arc = sin(u * Math.PI);
+  twistTorso(p, u * (over ? -0.12 : 0.24), u * (over ? -0.02 : 0.07));
+  p.rot('head', u * (over ? 0 : 0.1), u * (over ? 0.05 : 0.08));
+  p.root.updateMatrixWorld(true);
+  const rest = restHands(grip);
+  const to = over ? V(-0.22, 1.6, -0.06) : V(0.1, 1.1, 0.24);
+  const r = rest.r.clone().lerp(to, u).add(over ? V(-0.1, 0, 0.12).multiplyScalar(arc) : V(-0.02, 0.05, 0.12).multiplyScalar(arc));
+  // The point leads into the scabbard's mouth; a long haft swings up over the shoulder
+  const dir = rest.dir.clone().normalize().lerp(over ? V(0.3, 0.62, -0.72) : V(0.42, 0.62, -0.66), u);
+  if (!over) dir.add(V(-0.2, 0.55, 0.3).multiplyScalar(arc));
+  const l = rest.l.clone();
+  if (grip.shield || grip.hold === 'none') l.lerp(V(0.25, 1.06, 0.16), u);
+  applyHands(p, grip, { r: onChest(p, r), dir: chestDir(p, dir.normalize()), edge: chestDir(p, rest.edge), l: onChest(p, l), shieldN: chestDir(p, rest.shieldN.clone().lerp(V(0.92, 0, 0.38), u)) });
+}
+
 // ------------------------------------------------------------------ knocked down
 
 function fall(p: Poser, t: number, back: boolean, grip: Grip): void {
@@ -492,7 +562,7 @@ function fall(p: Poser, t: number, back: boolean, grip: Grip): void {
   const topple = Math.pow(ss(t, 0.12, 0.72), 1.3);
   const settle = t > 0.72 ? sin((t - 0.72) * 11) * 0.03 * (1 - (t - 0.72) / 0.28) : 0;
   const hips = p.bone('hips');
-  hips.position.set(0, mix(mix(0.95, 0.66, buckle), 0.135, topple) + max(0, settle), s * topple * 0.32);
+  hips.position.set(0, mix(mix(0.95, 0.66, buckle), 0.155, topple) + max(0, settle), s * topple * 0.32);
   p.rot('hips', s * topple * 1.5, 0.1 * topple);
   p.root.updateMatrixWorld(true);
   const bend = buckle * (1 - topple * 0.72);
@@ -517,9 +587,16 @@ function fall(p: Poser, t: number, back: boolean, grip: Grip): void {
   slack('upperArmR', new THREE.Euler(back ? 0.06 : -0.12, 0, -1.1));
   slack('foreArmL', new THREE.Euler(-0.18, 0, 0.35));
   slack('foreArmR', new THREE.Euler(-0.18, 0, -0.5));
-  slack('weapon', new THREE.Euler(back ? 0.04 : -0.04, 0, 2.4));
+  // The haft lies level on the ground whatever the hand is doing
+  p.root.updateMatrixWorld(true);
+  const level = (name: string, along: THREE.Vector3): void => {
+    const o = p.bone(name);
+    const want = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize());
+    o.quaternion.slerp(o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(want), flat);
+  };
+  level('weapon', new THREE.Vector3(-0.75, -0.03, s * 0.66));
   slack('shield', new THREE.Euler(back ? 0.05 : Math.PI, 0, 0.3));
-  slack('bow', new THREE.Euler(0, Math.PI / 2, 0.5));
+  level('bow', new THREE.Vector3(0.75, -0.02, s * 0.66));
 }
 
 // ------------------------------------------------------------------ horse
@@ -613,6 +690,8 @@ function evaluate(p: Poser, id: ClipId, t: number, grip: Grip): void {
     case 'Throw': attack(p, 'up', t, grip); break;
     case 'Couch': couch(p, t, grip); break;
     case 'Cheer': cheer(p, t, grip); break;
+    case 'Stow': reach(p, t, grip); break;
+    case 'Draw': reach(p, 1 - t, grip); break;
     case 'FallBack': fall(p, t, true, grip); break;
     case 'FallFront': fall(p, t, false, grip); break;
     default: stepCycle(p, name as HumanLoco, t, grip);
@@ -651,7 +730,8 @@ export function motionOf(id: ClipId, grip: Grip): BakedMotion {
     evaluate(p, id, loop && i === n ? 0 : i / n, grip);
     p.root.updateMatrixWorld(true);
     m.times.push((i / n) * duration);
-    m.local.push(p.set.bones.map((b) => ({ q: b.quaternion.clone(), p: b.position.clone(), s: b.scale.x })));
+    // Positions are recorded against the parent bone, seeing through any socket in between
+    m.local.push(p.set.bones.map((b) => ({ q: b.quaternion.clone(), p: b.parent && !(b.parent as THREE.Bone).isBone && b.parent !== p.root ? b.position.clone().add(b.parent.position) : b.position.clone(), s: b.scale.x })));
     m.world.push(p.set.bones.map((b) => b.getWorldQuaternion(new THREE.Quaternion())));
   }
   motions.set(key, m);

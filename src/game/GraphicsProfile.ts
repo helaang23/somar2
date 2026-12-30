@@ -120,28 +120,28 @@ export function getQualitySpec(preset: QualityPreset): QualitySpec {
   switch (tier) {
     case 'low':
       spec = {
-        tier, dpr: Math.min(base, 1), cascades: 1, shadowSize: 1024, shadowFar: 60, fogDensity: 0.0085, maxActiveUnits: 24, maxFallen: 16,
+        tier, dpr: Math.min(base, 1), cascades: 1, shadowSize: 1024, shadowFar: 60, fogDensity: 0.0085, maxActiveUnits: 24, maxFallen: 8,
         grassBlades: 4000, grassRadius: 15, post: false, msaa: 0, raySteps: 0, reflectionScale: 0, reflectionInterval: 1,
         physical: false, richTerrain: false, dustMotes: 0.35, treeCount: 0.55, label: 'Low', fx: FX.low, air: AIR.low,
       };
       break;
     case 'medium':
       spec = {
-        tier, dpr: Math.min(base, 1.35), cascades: 2, shadowSize: 1024, shadowFar: 85, fogDensity: 0.0068, maxActiveUnits: 40, maxFallen: 26,
+        tier, dpr: Math.min(base, 1.35), cascades: 2, shadowSize: 1024, shadowFar: 85, fogDensity: 0.0068, maxActiveUnits: 40, maxFallen: 8,
         grassBlades: 12000, grassRadius: 21, post: true, msaa: 2, raySteps: 0, reflectionScale: 0.35, reflectionInterval: 2,
         physical: false, richTerrain: true, dustMotes: 0.65, treeCount: 0.8, label: 'Medium', fx: FX.medium, air: AIR.medium,
       };
       break;
     case 'ultra':
       spec = {
-        tier, dpr: base, cascades: 3, shadowSize: 2048, shadowFar: 190, fogDensity: 0.0052, maxActiveUnits: 80, maxFallen: 60,
+        tier, dpr: base, cascades: 3, shadowSize: 2048, shadowFar: 190, fogDensity: 0.0052, maxActiveUnits: 80, maxFallen: 10,
         grassBlades: 48000, grassRadius: 36, post: true, msaa: 4, raySteps: 8, reflectionScale: 0.65, reflectionInterval: 1,
         physical: true, richTerrain: true, dustMotes: 1.4, treeCount: 1.3, label: 'Ultra', fx: FX.ultra, air: AIR.ultra,
       };
       break;
     default:
       spec = {
-        tier: 'high', dpr: Math.min(base, 1.75), cascades: 3, shadowSize: 2048, shadowFar: 125, fogDensity: 0.006, maxActiveUnits: 64, maxFallen: 42,
+        tier: 'high', dpr: Math.min(base, 1.75), cascades: 3, shadowSize: 2048, shadowFar: 125, fogDensity: 0.006, maxActiveUnits: 64, maxFallen: 10,
         grassBlades: 28000, grassRadius: 29, post: true, msaa: 4, raySteps: 6, reflectionScale: 0.5, reflectionInterval: 1,
         physical: true, richTerrain: true, dustMotes: 1, treeCount: 1, label: 'High', fx: FX.high, air: AIR.high,
       };

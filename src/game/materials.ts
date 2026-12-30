@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NOISE_GLSL } from './noise';
 import type { ProceduralTextureSet } from './textures';
 
 /** Uniforms shared by reference by every wind-driven or sun-aware shader. */
@@ -118,5 +119,38 @@ export function createClothMaterial(
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform vec3 uSunView, uSunTint;\n#define TRANSLUCENT_GAIN 0.35')
       .replace('#include <opaque_fragment>', TRANSLUCENCY);
+  });
+}
+
+/**
+ * Street paving. Each stone's own tone drifts with its place in the world, so the sheet never shows
+ * its repeat; earth fills the joints first and then buries whole stones where `aWear` asks for it.
+ */
+export function createPavingMaterial(tex: ProceduralTextureSet): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ map: tex.paveMap, normalMap: tex.paveNormal, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap: tex.paveMask, roughness: 1, metalness: 0, vertexColors: true });
+  return patchMaterial(mat, 'paving', (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aWear;\nvarying vec2 vWear, vPave;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWear = aWear;\nvPave = (modelMatrix * vec4(position, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec2 vWear, vPave;\nfloat paveEarth;\n${NOISE_GLSL}`)
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `#include <map_fragment>
+        {
+          vec4 mask = texture2D(roughnessMap, vRoughnessMapUv);
+          float tone = nValue(vPave * 0.55 + mask.b * 23.0), hue = nValue(vPave * 0.31 + mask.b * 41.0 + 7.0);
+          float drift = nValue(vPave * 1.9) * 0.6 + nValue(vPave * 6.3) * 0.4;
+          diffuseColor.rgb *= 0.6 + tone * 0.72;
+          diffuseColor.rgb *= mix(vec3(0.93, 0.98, 1.07), vec3(1.1, 1.0, 0.86), hue);
+          paveEarth = smoothstep(-0.12, 0.2, vWear.x * 1.3 + (drift - 0.5) * 0.8 - 0.1 - mask.r * 0.62);
+          float moss = smoothstep(0.0, 0.3, vWear.y * 0.95 + (drift - 0.5) * 0.9 - mask.r * 0.78);
+          vec3 earth = vec3(0.17, 0.125, 0.08) * (0.7 + drift * 0.6);
+          diffuseColor.rgb = mix(diffuseColor.rgb, earth, paveEarth * 0.9);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1, 0.105, 0.045) * (0.7 + drift * 0.8), moss * 0.6);
+          paveEarth = max(paveEarth, moss);
+        }`
+      )
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 1.0, paveEarth);');
   });
 }

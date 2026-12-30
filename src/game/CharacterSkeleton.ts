@@ -24,7 +24,7 @@ export const HUMAN: BoneDef[] = build([
   ['upperArmL', 'chest', 0.195, 1.42, 0],
   ['foreArmL', 'upperArmL', 0.215, 1.145, 0],
   ['handL', 'foreArmL', 0.22, 0.89, 0],
-  ['shield', 'foreArmL', 0.26, 0.98, 0],
+  ['shield', 'foreArmL', 0.2185, 0.98, 0],
   ['bow', 'handL', 0.22, 0.81, 0],
   ['nock', 'bow', 0.22, 0.81, -0.17],
   ['arrow', 'nock', 0.22, 0.81, -0.17],
@@ -75,13 +75,17 @@ export const SADDLE_OFFSET = new THREE.Vector3(0, 0.46, 0.02);
 /** Rider hips stay animatable around the saddle, so the rider root hangs below by the bind height. */
 export const RIDER_ROOT = new THREE.Vector3(SADDLE_OFFSET.x, SADDLE_OFFSET.y - HUMAN[0].at[1], SADDLE_OFFSET.z);
 
+/** Named mounting points: the palm of the sword hand and the outside of the shield arm. */
+export const SOCKETS: Record<string, string> = { weapon: 'RightHandSocket', shield: 'LeftForearmSocket' };
+
 export interface BoneSet {
   bones: THREE.Bone[];
-  byName: Record<string, THREE.Bone>;
+  byName: Record<string, THREE.Object3D>;
 }
 
 export function createBones(kind: RigKind): BoneSet {
   const defs = BONES[kind];
+  const sockets: Record<string, THREE.Object3D> = {};
   const bones = defs.map((d) => {
     const b = new THREE.Bone();
     b.name = d.name;
@@ -90,9 +94,18 @@ export function createBones(kind: RigKind): BoneSet {
   defs.forEach((d, i) => {
     const p = d.parent >= 0 ? defs[d.parent].at : [0, 0, 0];
     bones[i].position.set(d.at[0] - p[0], d.at[1] - p[1], d.at[2] - p[2]);
-    if (d.parent >= 0) bones[d.parent].add(bones[i]);
+    if (d.parent < 0) return;
+    const socket = kind === 'human' ? SOCKETS[d.name] : undefined;
+    if (!socket) { bones[d.parent].add(bones[i]); return; }
+    // Held gear hangs from its socket and nowhere else, so it can only turn inside the grip
+    const o = new THREE.Object3D();
+    o.name = socket;
+    o.position.copy(bones[i].position);
+    bones[i].position.set(0, 0, 0);
+    bones[d.parent].add(o.add(bones[i]));
+    sockets[socket] = o;
   });
-  return { bones, byName: Object.fromEntries(bones.map((b) => [b.name, b])) };
+  return { bones, byName: { ...Object.fromEntries(bones.map((b) => [b.name, b])), ...sockets } };
 }
 
 const inverseCache = new Map<RigKind, THREE.Matrix4[]>();
@@ -154,7 +167,7 @@ export class Poser {
     this.root.updateMatrixWorld(true);
   }
 
-  public bone(name: string): THREE.Bone {
+  public bone(name: string): THREE.Object3D {
     return this.set.byName[name];
   }
 

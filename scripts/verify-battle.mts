@@ -1,5 +1,6 @@
 /** Battle scale, waves, war reactions, keep fights and board games, with the game's own rules. Run: npx tsx scripts/verify-battle.mts */
 import { MAX_TOTAL_ACTORS, WaveEngine, allocate, muster, type Camp, type ReserveMan } from '../src/game/battleScaleEngine';
+import { FALL, FallenField, fallenY, lifeOf } from '../src/game/Fallen';
 import { seeded } from '../src/game/battleSim';
 import { createInitialHero, createNewCampaign } from '../src/core/setup';
 import { RULE_PRESETS } from '../src/core/rules';
@@ -119,6 +120,25 @@ const tally = (banner?: string): number => {
 };
 const bare = tally(); const best = tally('banner_melee_3');
 check('standard tells', best > bare, `net foes downed per even 30 v 30: ${bare.toFixed(1)} bare, ${best.toFixed(1)} under ${ITEMS.banner_melee_3.name ?? 'the Whetstone'}`);
+
+// The fallen: never above or below the ground while they lie, never more than the cap, every body handed back once
+{
+  const back: number[] = [];
+  const field = new FallenField<number>(8, (b) => back.push(b));
+  let most = 0; let drift = 0; let early = 9; let id = 0;
+  for (let t = 0; t < 40; t += 1 / 30) {
+    if (t < 25 && Math.floor(t * 3) >= id) { field.add(id, id, 2.4, 0, id * 0.1); id++; }
+    field.update(1 / 30);
+    most = Math.max(most, field.list.length);
+    field.list.forEach((f) => { if (f.t >= FALL.drop && f.t <= FALL.drop + FALL.rest) drift = Math.max(drift, Math.abs(fallenY(f) - f.groundY)); });
+  }
+  const one = new FallenField<number>(8, () => { early = 0; });
+  let life = 0;
+  one.add(0, 0, 0, 0, 0);
+  while (one.list.length && life < 20) { one.update(1 / 30); life += 1 / 30; }
+  check('the fallen', most <= 8 && drift < 1e-9 && back.length === id && new Set(back).size === id && early === 0, `${id} fell, at most ${most} lying, ${drift.toFixed(3)} off the ground, ${back.length} bodies returned`);
+  check('one fall', FALL.drop >= 0.8 && FALL.drop <= 1.2 && FALL.rest >= 3 && FALL.rest <= 5 && Math.abs(life - lifeOf()) < 0.1, `${FALL.drop}s down, ${FALL.rest}s at rest, gone after ${life.toFixed(1)}s`);
+}
 
 // 6. Clean combat: no gore anywhere a player could read or see it
 const files: string[] = [];

@@ -30,6 +30,11 @@ export interface ProceduralTextureSet {
   roofMap: THREE.CanvasTexture;
   roofNormal: THREE.CanvasTexture;
   roofRough: THREE.CanvasTexture;
+  /** Street setts: colour, normals, and a mask of height (r), roughness (g) and a tone per stone (b). */
+  paveMap: THREE.CanvasTexture;
+  paveNormal: THREE.CanvasTexture;
+  paveMask: THREE.CanvasTexture;
+  strawMap: THREE.CanvasTexture;
   steelNormal: THREE.CanvasTexture;
   steelRough: THREE.CanvasTexture;
   dispose: () => void;
@@ -324,6 +329,84 @@ export function createProceduralTextures(maxAniso = 4): ProceduralTextureSet {
   const roofNormal = finishTex(reliefToNormal(rfB, 1.4), false, 1, maxAniso);
   const roofRough = finishTex(reliefToRoughness(rfB, 0.7, 0.98), false, 1, maxAniso);
 
+  // Street setts: uneven rows of worn stones, wrapped so the sheet repeats without a seam
+  const PV = 512;
+  const [pvC, pvCtx] = makeCanvas(PV, PV);
+  const [pvB, pvBCtx] = makeCanvas(PV, PV);
+  const [pvM, pvMCtx] = makeCanvas(PV, PV);
+  const pvImg = pvCtx.createImageData(PV, PV);
+  const pvRelief = pvBCtx.createImageData(PV, PV);
+  const pvMask = pvMCtx.createImageData(PV, PV);
+  const LANES = 10;
+  const lanes = Array.from({ length: LANES }, (_, r) => {
+    const n = 7 + Math.floor(valueNoise(r + 0.5, 3.5, 61) * 3);
+    const shift = valueNoise(r + 0.5, 8.5, 62);
+    const cuts = Array.from({ length: n }, (__, i) => (i + (valueNoise(i + 0.5, r * 5.1, 63) - 0.5) * 0.6 + shift) / n);
+    return { n, cuts };
+  });
+  for (let y = 0; y < PV; y++) {
+    for (let x = 0; x < PV; x++) {
+      const u = x / PV;
+      const v = y / PV;
+      const wx = (valueNoise(u * 12, v * 12, 64, 12) - 0.5) * 0.022;
+      const wy = (valueNoise(u * 6, v * 6, 65, 6) - 0.5) * 0.5;
+      const ly = (v * LANES + wy + LANES) % LANES;
+      const row = Math.floor(ly);
+      const { n, cuts } = lanes[row];
+      const lx = (u + wx + 1) % 1;
+      let col = n - 1;
+      for (let i = 0; i < n; i++) if (lx >= cuts[i]) col = i;
+      if (lx < cuts[0]) col = n - 1;
+      const from = cuts[col];
+      const to = col + 1 < n ? cuts[col + 1] : cuts[0] + 1;
+      const at = lx < from ? lx + 1 : lx;
+      const w = (to - from) * LANES;
+      // Rounded-box distance in lane heights, so every stone has soft shoulders
+      const dx = Math.abs(((at - from) / (to - from) - 0.5) * w) - w / 2 + 0.2;
+      const dy = Math.abs(ly - row - 0.5) - 0.5 + 0.2;
+      const d = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - 0.2;
+      const face = smoothstep(-0.015, -0.12, d);
+      const id = valueNoise(col * 3.7 + 0.5, row * 5.3 + 0.5, 66);
+      const grain = fbm(u * 32, v * 32, 3, 67, 32);
+      const lum = (0.3 + id * 0.16 + grain * 0.24) * (0.52 + 0.48 * face);
+      const o = (y * PV + x) * 4;
+      const h = face * (0.68 + id * 0.16) + grain * 0.16;
+      pvImg.data[o] = lum * 262;
+      pvImg.data[o + 1] = lum * 252;
+      pvImg.data[o + 2] = lum * 236;
+      for (let k = 0; k < 3; k++) pvRelief.data[o + k] = h * 255;
+      pvMask.data[o] = h * 255;
+      pvMask.data[o + 1] = (0.97 - face * 0.2 + (grain - 0.5) * 0.14) * 255;
+      pvMask.data[o + 2] = id * 255;
+      pvImg.data[o + 3] = pvRelief.data[o + 3] = pvMask.data[o + 3] = 255;
+    }
+  }
+  pvCtx.putImageData(pvImg, 0, 0);
+  pvBCtx.putImageData(pvRelief, 0, 0);
+  pvMCtx.putImageData(pvMask, 0, 0);
+  const paveMap = finishTex(pvC, true, 1, maxAniso);
+  const paveNormal = finishTex(reliefToNormal(pvB, 1.5), false, 1, maxAniso);
+  const paveMask = finishTex(pvM, false, 1, maxAniso);
+
+  // Straw: stalks along v over near-black gaps
+  const [swC, swCtx] = makeCanvas(128, 128);
+  swCtx.fillStyle = '#3a2c18';
+  swCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 460; i++) {
+    const k = i / 460;
+    const x = valueNoise(i + 0.5, 1.5, 72) * 150 - 11;
+    const y = valueNoise(i + 0.5, 9.5, 73) * 128;
+    const l = 26 + valueNoise(i + 0.5, 4.5, 74) * 46;
+    const lean = (valueNoise(i + 0.5, 6.5, 75) - 0.5) * 16;
+    const t = 0.3 + k * 0.62 + (valueNoise(i + 0.5, 2.5, 76) - 0.5) * 0.25;
+    swCtx.strokeStyle = `rgb(${Math.round(255 * t)},${Math.round(246 * t)},${Math.round(224 * t)})`;
+    swCtx.lineWidth = 1 + valueNoise(i + 0.5, 7.5, 77) * 1.2;
+    swCtx.beginPath();
+    [-128, 0, 128].forEach((dy) => { swCtx.moveTo(x, y + dy - l / 2); swCtx.lineTo(x + lean, y + dy + l / 2); });
+    swCtx.stroke();
+  }
+  const strawMap = finishTex(swC, true, 1, maxAniso);
+
   // Sandstone variant
   const [ssC, ssCtx] = makeCanvas(256, 256);
   ssCtx.drawImage(snC, 0, 0, 256, 256);
@@ -379,7 +462,7 @@ export function createProceduralTextures(maxAniso = 4): ProceduralTextureSet {
     steelMap, brassMap, leatherMap, leatherBump, oakMap, oakBump,
     stoneMap, stoneBump, sandstoneMap, contactShadow, sparkSprite, waterNormal,
     stoneNormal, stoneRough, oakNormal, oakRough, leatherNormal, leatherRough,
-    roofMap, roofNormal, roofRough, steelNormal, steelRough,
+    roofMap, roofNormal, roofRough, steelNormal, steelRough, paveMap, paveNormal, paveMask, strawMap,
   ];
 
   return {
@@ -387,7 +470,7 @@ export function createProceduralTextures(maxAniso = 4): ProceduralTextureSet {
     steelMap, brassMap, leatherMap, leatherBump, oakMap, oakBump,
     stoneMap, stoneBump, sandstoneMap, contactShadow, sparkSprite, waterNormal,
     stoneNormal, stoneRough, oakNormal, oakRough, leatherNormal, leatherRough,
-    roofMap, roofNormal, roofRough, steelNormal, steelRough,
+    roofMap, roofNormal, roofRough, steelNormal, steelRough, paveMap, paveNormal, paveMask, strawMap,
     dispose: () => all.forEach((t) => t.dispose()),
   };
 }

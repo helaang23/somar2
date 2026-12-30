@@ -1,293 +1,13 @@
 import * as THREE from 'three';
-import type { CultureId, TroopDef, WeaponKind } from '../data/types';
+import type { CultureId, FaceDNA, TroopDef, WeaponKind } from '../data/types';
+import { SHIELD_AT, SHIELD_OF, buildShield, buildWeapon } from './ArmsForm';
+import { buildBody, buildNeck } from './BodyForm';
 import { HB, HUMAN, QB } from './CharacterSkeleton';
-import { valueNoise } from './noise';
+import { Builder, S, hairOf, headLocal, headScale, joint, only, skinOf, type Ring, type Surface, type V3, type Weights } from './MeshBuilder';
 import { LAYER } from './SurfaceArrays';
-
-/** Which physical material a surface needs; only split on quality tiers that can afford it. */
-type Slot = 0 | 1 | 2; // body, cloth, metal
-
-export interface Surface {
-  slot: Slot;
-  color: number;
-  rough: number;
-  metal: number;
-  layer: number;
-  /** 0 = never tinted, 0.12 = bare skin, 0.5 = trim colour, 1 = faction cloth colour. */
-  tint?: number;
-  /** Texture repeats per metre. */
-  density?: number;
-}
-
-type Weights = [number, number, number]; // bone a, bone b, weight of b
-export type V3 = [number, number, number];
-
-const cloth = (color: number, tint = 0): Surface => ({ slot: 1, color, rough: 0.92, metal: 0, layer: LAYER.weave, tint, density: 5 });
-export const S = {
-  tintCloth: cloth(0xffffff, 1),
-  tintTrim: { ...cloth(0xffffff, 0.5), layer: LAYER.weave },
-  linen: cloth(0xb8a88a),
-  quilt: { ...cloth(0xa8956c), layer: LAYER.weave, density: 9 },
-  darkCloth: cloth(0x3a322a),
-  mail: { slot: 2, color: 0xa7adb2, rough: 0.38, metal: 0.85, layer: LAYER.mail, density: 9 } as Surface,
-  lamellar: { slot: 2, color: 0xb4b6b4, rough: 0.34, metal: 0.84, layer: LAYER.lamellar, density: 4.2 } as Surface,
-  lamellarBrass: { slot: 2, color: 0xc89a4c, rough: 0.34, metal: 0.86, layer: LAYER.lamellar, density: 4.2 } as Surface,
-  steel: { slot: 2, color: 0xc4cad0, rough: 0.3, metal: 0.92, layer: LAYER.steel, density: 3 } as Surface,
-  darkSteel: { slot: 2, color: 0x6e757c, rough: 0.36, metal: 0.88, layer: LAYER.steel, density: 3 } as Surface,
-  blade: { slot: 2, color: 0xdde3e8, rough: 0.22, metal: 0.95, layer: LAYER.steel, density: 1.4 } as Surface,
-  brass: { slot: 2, color: 0xb88f48, rough: 0.33, metal: 0.9, layer: LAYER.steel, density: 3 } as Surface,
-  leather: { slot: 0, color: 0x6a4a30, rough: 0.78, metal: 0, layer: LAYER.leather, density: 4 } as Surface,
-  darkLeather: { slot: 0, color: 0x3c2a1e, rough: 0.74, metal: 0, layer: LAYER.leather, density: 4 } as Surface,
-  wood: { slot: 0, color: 0x8a6844, rough: 0.82, metal: 0, layer: LAYER.wood, density: 2 } as Surface,
-  fur: { slot: 0, color: 0x5a4331, rough: 0.98, metal: 0, layer: LAYER.hair, density: 6 } as Surface,
-  string: { slot: 0, color: 0xd8ccb0, rough: 0.8, metal: 0, layer: LAYER.plain } as Surface,
-};
-export const skinOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.66, metal: 0, tint: 0.12, layer: LAYER.plain, density: 3 });
-export const hairOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.86, metal: 0, layer: LAYER.hair, density: 6 });
-
-interface GridOpts {
-  surf: Surface;
-  weights: (p: THREE.Vector3, row: number, col: number) => Weights;
-  /** Columns form a closed ring. */
-  wrap?: boolean;
-  /** Point the surface faces away from; defaults to each row's centroid. */
-  from?: V3;
-  wave?: (row: number, col: number) => number;
-  shade?: (p: THREE.Vector3, row: number, col: number) => THREE.ColorRepresentation | number;
-  /** Per-vertex colour override. */
-  paint?: (p: THREE.Vector3, row: number, col: number, out: THREE.Color) => void;
-}
-
-interface Ring {
-  c: V3;
-  rx: number;
-  rz: number;
-  /** Section plane axes; default is horizontal. */
-  u?: V3;
-  v?: V3;
-}
-
-/** Accumulates skinned parts into one vertex buffer with up to three material groups. */
-export class Builder {
-  private pos: number[] = [];
-  private nrm: number[] = [];
-  private uv: number[] = [];
-  private col: number[] = [];
-  private surf: number[] = [];
-  private wave: number[] = [];
-  private si: number[] = [];
-  private sw: number[] = [];
-  private idx: number[][] = [[], [], []];
-  /** Positions only: used for expression targets that share another build's topology. */
-  public quick = false;
-  /** Last touch on every point. */
-  public warp: ((v: THREE.Vector3) => THREE.Vector3) | null = null;
-  /** Places a finished part somewhere else on the body, riding another bone. */
-  public place: { at: THREE.Matrix4; bone: number } | null = null;
-  private readonly c = new THREE.Color();
-  private readonly c2 = new THREE.Color();
-
-  /** Core primitive: any part is a grid of points with analytic neighbour normals. */
-  public grid(rows: number, cols: number, at: (i: number, j: number) => V3, o: GridOpts): void {
-    if (this.quick) {
-      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
-        const v = new THREE.Vector3(...at(i, j));
-        this.warp?.(v);
-        this.pos.push(v.x, v.y, v.z);
-      }
-      return;
-    }
-    const base = this.pos.length / 3;
-    const pts: THREE.Vector3[][] = [];
-    for (let i = 0; i < rows; i++) {
-      const r: THREE.Vector3[] = [];
-      for (let j = 0; j < cols; j++) {
-        const v = new THREE.Vector3(...at(i, j));
-        r.push(this.place ? v.applyMatrix4(this.place.at) : this.warp ? this.warp(v) : v);
-      }
-      pts.push(r);
-    }
-    const J = (j: number): number => (o.wrap ? (j + cols - 1) % (cols - 1) : Math.max(0, Math.min(cols - 1, j)));
-    const I = (i: number): number => Math.max(0, Math.min(rows - 1, i));
-    const centroids = pts.map((r) => r.reduce((s, p) => s.add(p), new THREE.Vector3()).divideScalar(cols));
-    const normals: THREE.Vector3[][] = pts.map((r) => r.map(() => new THREE.Vector3()));
-    const a = new THREE.Vector3();
-    const b = new THREE.Vector3();
-    let facing = 0;
-    for (let i = 0; i < rows; i++) {
-      for (let j = 0; j < cols; j++) {
-        a.copy(pts[i][J(j + 1)]).sub(pts[i][J(j - 1)]);
-        b.copy(pts[I(i + 1)][j]).sub(pts[I(i - 1)][j]);
-        const n = normals[i][j].crossVectors(a, b);
-        if (n.lengthSq() < 1e-12) {
-          // Pole of a closed form: the surface looks along the axis
-          const inner = centroids[i === 0 ? 1 : i === rows - 1 ? rows - 2 : i];
-          n.copy(pts[i][j]).sub(inner).multiplyScalar(-1e-4);
-          n.userPole = true;
-        }
-        n.normalize();
-      }
-    }
-    const ref = o.from ? new THREE.Vector3(...o.from) : null;
-    if (ref && this.place) ref.applyMatrix4(this.place.at);
-    else if (ref) this.warp?.(ref);
-    for (let i = 0; i < rows; i++) {
-      for (let j = 0; j < cols; j++) {
-        if (normals[i][j].userPole) continue;
-        facing += normals[i][j].dot(a.copy(pts[i][j]).sub(ref ?? centroids[i]));
-      }
-    }
-    const flip = facing < 0;
-    const s = o.surf;
-    let along = 0;
-    const width = pts[Math.floor(rows / 2)].reduce((w, p, j, r) => (j ? w + p.distanceTo(r[j - 1]) : 0), 0);
-    const dens = s.density ?? 4;
-    // Whole repeats around a ring keep its UV seam invisible
-    const uSpan = o.wrap ? Math.max(1, Math.round(width * dens)) : width * dens;
-    for (let i = 0; i < rows; i++) {
-      if (i) along += centroids[i].distanceTo(centroids[i - 1]) || pts[i][0].distanceTo(pts[i - 1][0]);
-      for (let j = 0; j < cols; j++) {
-        const p = pts[i][j];
-        const n = normals[i][j];
-        if (n.userPole) n.negate();
-        else if (flip) n.negate();
-        this.pos.push(p.x, p.y, p.z);
-        this.nrm.push(n.x, n.y, n.z);
-        this.uv.push((j / (cols - 1)) * uSpan, along * dens);
-        this.c.setHex(s.color);
-        if (o.paint) o.paint(p, i, j, this.c);
-        this.col.push(this.c.r, this.c.g, this.c.b);
-        this.surf.push(s.rough, s.metal, s.tint ?? 0, s.layer);
-        this.wave.push(o.wave ? o.wave(i, j) : 0);
-        const [ba, bb, w] = this.place ? [this.place.bone, this.place.bone, 0] : o.weights(p, i, j);
-        this.si.push(ba, bb, 0, 0);
-        this.sw.push(1 - w, w, 0, 0);
-      }
-    }
-    const list = this.idx[s.slot];
-    for (let i = 0; i < rows - 1; i++) {
-      for (let j = 0; j < cols - 1; j++) {
-        const p = base + i * cols + j;
-        const q = p + cols;
-        if (flip) list.push(p, q, p + 1, p + 1, q, q + 1);
-        else list.push(p, p + 1, q, p + 1, q + 1, q);
-      }
-    }
-  }
-
-  /** Tube through elliptical rings; ends are capped by pinching to a point. */
-  public loft(rings: Ring[], seg: number, o: Omit<GridOpts, 'wrap'>, cap: 'both' | 'start' | 'end' | 'none' = 'both'): void {
-    const rs = [...rings];
-    if (cap === 'both' || cap === 'start') rs.unshift({ ...rings[0], rx: 0, rz: 0 });
-    if (cap === 'both' || cap === 'end') rs.push({ ...rings[rings.length - 1], rx: 0, rz: 0 });
-    this.grid(
-      rs.length,
-      seg + 1,
-      (i, j) => {
-        const r = rs[i];
-        const t = ((j % seg) / seg) * Math.PI * 2;
-        const u = r.u ?? [1, 0, 0];
-        const v = r.v ?? [0, 0, 1];
-        const cu = Math.sin(t) * r.rx;
-        const cv = Math.cos(t) * r.rz;
-        return [r.c[0] + u[0] * cu + v[0] * cv, r.c[1] + u[1] * cu + v[1] * cv, r.c[2] + u[2] * cu + v[2] * cv];
-      },
-      { ...o, wrap: true }
-    );
-  }
-
-  /** Straight tube between two points. */
-  public rod(a: V3, b: V3, ra: number, rb: number, seg: number, surf: Surface, bone: number, squash = 1): void {
-    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
-    const u = new THREE.Vector3(Math.abs(d.x) > 0.9 ? 0 : 1, Math.abs(d.x) > 0.9 ? 1 : 0, 0).addScaledVector(d, -(Math.abs(d.x) > 0.9 ? d.y : d.x)).normalize();
-    const v = new THREE.Vector3().crossVectors(d, u);
-    const frame = { u: u.toArray() as V3, v: v.toArray() as V3 };
-    this.loft([{ c: a, rx: ra, rz: ra * squash, ...frame }, { c: b, rx: rb, rz: rb * squash, ...frame }], seg, { surf, weights: () => [bone, bone, 0] });
-  }
-
-  public ball(c: V3, r: V3, rows: number, seg: number, surf: Surface, bone: number, paint?: GridOpts['paint']): void {
-    const rings: Ring[] = [];
-    for (let i = 0; i < rows; i++) {
-      const t = (i / (rows - 1)) * Math.PI;
-      rings.push({ c: [c[0], c[1] + Math.cos(t) * r[1], c[2]], rx: Math.sin(t) * r[0], rz: Math.sin(t) * r[2] });
-    }
-    this.loft(rings, seg, { surf, weights: () => [bone, bone, 0], paint }, 'none');
-  }
-
-  /** Flat-faced block with crisp edges. */
-  public box(c: V3, s: V3, surf: Surface, bone: number, rot?: THREE.Euler): void {
-    const m = rot ? new THREE.Matrix4().makeRotationFromEuler(rot) : new THREE.Matrix4();
-    const p = new THREE.Vector3();
-    const faces: [V3, V3, V3][] = [
-      [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 1, 0], [0, 0, 1]],
-      [[0, 1, 0], [1, 0, 0], [0, 0, 1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
-      [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [1, 0, 0], [0, 1, 0]],
-    ];
-    faces.forEach(([n, a, b]) =>
-      this.grid(
-        2, 2,
-        (i, j) => {
-          const ka = i ? 1 : -1;
-          const kb = j ? 1 : -1;
-          p.set(((n[0] + a[0] * ka + b[0] * kb) * s[0]) / 2, ((n[1] + a[1] * ka + b[1] * kb) * s[1]) / 2, ((n[2] + a[2] * ka + b[2] * kb) * s[2]) / 2).applyMatrix4(m);
-          return [p.x + c[0], p.y + c[1], p.z + c[2]];
-        },
-        { surf, weights: () => [bone, bone, 0], from: c }
-      )
-    );
-  }
-
-  public positions(): Float32Array {
-    return new Float32Array(this.pos);
-  }
-
-  public build(): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry();
-    const f = (a: number[], n: number): THREE.BufferAttribute => new THREE.BufferAttribute(new Float32Array(a), n);
-    g.setAttribute('position', f(this.pos, 3));
-    g.setAttribute('normal', f(this.nrm, 3));
-    g.setAttribute('uv', f(this.uv, 2));
-    g.setAttribute('color', f(this.col, 3));
-    g.setAttribute('aSurf', f(this.surf, 4));
-    g.setAttribute('aWave', f(this.wave, 1));
-    g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(this.si), 4));
-    g.setAttribute('skinWeight', f(this.sw, 4));
-    const all = this.idx.flat();
-    g.setIndex(this.pos.length / 3 > 65535 ? new THREE.BufferAttribute(new Uint32Array(all), 1) : new THREE.BufferAttribute(new Uint16Array(all), 1));
-    let start = 0;
-    this.idx.forEach((l, slot) => {
-      if (l.length) g.addGroup(start, l.length, slot);
-      start += l.length;
-    });
-    g.computeBoundingSphere();
-    return g;
-  }
-
-  public mix(hexA: number, hexB: number, t: number, out: THREE.Color): void {
-    out.setHex(hexA).lerp(this.c2.setHex(hexB), t);
-  }
-}
-
-const HELMET_LIFT = 0.021;
-const HEAD_SCALE = 1.1;
-/** Enlarges the head around the top of the neck. */
-export function headScale(v: THREE.Vector3): THREE.Vector3 {
-  const k = 1 + (HEAD_SCALE - 1) * THREE.MathUtils.smoothstep(v.y, 1.5, 1.61);
-  return v.set(v.x * k, 1.585 + (v.y - 1.585) * k, v.z * k);
-}
-
-declare module 'three' {
-  interface Vector3 {
-    userPole?: boolean;
-  }
-}
-
-/** Blend between two bones around a joint height. */
-export const joint = (y: number, soft: number, above: number, below: number) => (p: THREE.Vector3): Weights => {
-  const t = THREE.MathUtils.smoothstep(y + soft - p.y, 0, soft * 2);
-  return [above, below, t];
-};
-export const only = (b: number) => (): Weights => [b, b, 0];
+import { sculptInto } from '../three/characterMeshBuilder';
+import { BEARD_STYLES, faceFromSeed } from '../three/faceDna';
+import { valueNoise } from './noise';
 
 export const SKIN_TONES = [0xd9b091, 0xc49a78, 0xab7a58, 0x8a5e40, 0x6e4730];
 const HAIR_TONES = [0x261b14, 0x3a2618, 0x5a3c22, 0x7a5a36, 0x1a1614];
@@ -327,14 +47,19 @@ export interface HumanSpec {
   skin: number;
   beard: number;
   hair?: string;
+  /** Which fists close: `both` for two-handed arms and bows. */
+  grips?: 'none' | 'right' | 'both';
   /** Leave the sword / shield out when a GLB replacement is attached instead. */
   bareWeapon?: boolean;
   bareShield?: boolean;
+  /** Menus and portraits: stitches, nails, bindings. */
+  fine?: boolean;
   /** 0 = close-up, 1 = battlefield distance. */
   lod: 0 | 1;
 }
 
-export type HoldClass = 'one' | 'two' | 'pole' | 'lance' | 'bow' | 'xbow' | 'throw';
+/** `none`: empty hands hanging at ease. */
+export type HoldClass = 'none' | 'one' | 'two' | 'pole' | 'lance' | 'bow' | 'xbow' | 'throw';
 
 export function holdClassOf(kind: WeaponKind): HoldClass {
   switch (kind) {
@@ -355,281 +80,48 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
   const { culture } = spec;
   const look = spec.look;
   // Outfit pieces map onto the tier ladder the soldiers use, piece by piece
-  const LADDER: Record<BodyLook, number> = { tunic: 1, gambeson: 1.5, leather: 2, mail: 3, lamellar: 3.5, plate: 4, gilded: 5 };
-  const tier = look ? LADDER[look.body] : spec.tier;
-  const girth = spec.girth ?? 1;
-  const brawn = 1 + (spec.muscle ?? 0) * 0.1;
   const skin = skinOf(spec.skin >= SKIN_TONES.length ? spec.skin : SKIN_TONES[spec.skin]);
   const hairHex = spec.hair ? new THREE.Color(spec.hair).getHex() : HAIR_TONES[(spec.skin * 2 + spec.tier) % HAIR_TONES.length];
   const hair = hairOf(hairHex);
-  const body: Surface = tier >= 5 ? S.lamellarBrass : tier >= 3.5 ? S.lamellar : tier === 3 ? S.mail : tier === 2 ? S.leather : tier === 1.5 ? S.quilt : S.linen;
-  const plate = tier >= 5 ? S.brass : S.steel;
 
-  // ---- Torso: one tapered shell from pelvis to collar, bending over hips, spine and chest
-  const torsoW = (p: THREE.Vector3): Weights => (p.y < 1.14 ? joint(1.04, 0.09, HB.spine, HB.hips)(p) : joint(1.24, 0.1, HB.chest, HB.spine)(p));
-  const fem = spec.female ? 1 : 0;
-  const waist = girth * (1 - fem * 0.07);
-  const torso = (grow: number): Ring[] => [
-    { c: [0, 0.9, 0], rx: 0.155 * girth * (1 + fem * 0.03) + grow, rz: 0.118 * girth + grow },
-    { c: [0, 1.0, 0], rx: 0.15 * girth + grow, rz: 0.112 * girth + grow },
-    { c: [0, 1.09, 0.004], rx: 0.146 * waist + grow, rz: 0.11 * waist + grow },
-    { c: [0, 1.2, 0.01], rx: 0.166 * waist + grow, rz: 0.122 * girth + grow + fem * 0.004 },
-    { c: [0, 1.32, 0.012 + fem * 0.006], rx: 0.187 * (0.5 + girth * 0.5) * (1 - fem * 0.06) * brawn + grow, rz: 0.13 * (0.5 + girth * 0.5) + grow + fem * 0.01 },
-    { c: [0, 1.41, 0.004], rx: 0.184 * (1 - fem * 0.07) * (0.7 + brawn * 0.3) + grow, rz: 0.118 + grow },
-    { c: [0, 1.465, -0.004], rx: 0.128 + grow * 0.7, rz: 0.092 + grow * 0.7 },
-    { c: [0, 1.5, -0.008], rx: 0.07 + grow * 0.5, rz: 0.068 + grow * 0.5 },
-  ];
-  b.loft(torso(tier === 1.5 ? 0.02 : tier >= 3 ? 0.016 : 0.008), q(18, 9), { surf: body, weights: torsoW });
-  if (hi && look?.body === 'gambeson') {
-    // Quilting ridges
-    for (let k = -4; k <= 4; k++) b.grid(7, 3, (i, j) => {
-      const y = 1.03 + i * 0.055;
-      const a = k * 0.3 + (j - 1) * 0.03;
-      const ring = torso(0.021 + (j === 1 ? 0.005 : 0)).reduce((m, x) => (Math.abs(x.c[1] - y) < Math.abs(m.c[1] - y) ? x : m));
-      return [Math.sin(a) * ring.rx, y, Math.cos(a) * ring.rz + 0.004];
-    }, { surf: S.quilt, weights: torsoW, from: [0, 1.2, 0] });
-  }
-  if (hi && look?.body === 'leather') {
-    for (let k = 0; k < 24; k++) b.ball([((k % 6) - 2.5) * 0.045, 1.12 + Math.floor(k / 6) * 0.075, 0.152 - Math.pow((k % 6) - 2.5, 2) * 0.006], [0.006, 0.006, 0.004], 4, 6, S.brass, HB.spine);
-  }
+  buildBody(b, spec, skin);
 
-  // Tabard over the armour: the only place besides shield, cape and skirt that shows faction colour
-  const panel = (front: 1 | -1, half: number, y0: number, y1: number, off: number): void => {
-    const rows = q(9, 5);
-    const cols = q(7, 4);
-    const prof = torso(off);
-    const radius = (y: number, k: 'rx' | 'rz'): number => {
-      for (let i = 0; i < prof.length - 1; i++) {
-        const a = prof[i];
-        const c = prof[i + 1];
-        if (y <= c.c[1]) return THREE.MathUtils.lerp(a[k], c[k], THREE.MathUtils.clamp((y - a.c[1]) / (c.c[1] - a.c[1]), 0, 1));
-      }
-      return prof[prof.length - 1][k];
-    };
-    b.grid(
-      rows, cols,
-      (i, j) => {
-        const y = y0 + ((y1 - y0) * i) / (rows - 1);
-        const a = ((j / (cols - 1)) * 2 - 1) * half;
-        const flare = y < 0.96 ? Math.min(0.036, (0.96 - y) * 0.6) + (0.96 - y) * 0.2 : 0;
-        return [Math.sin(a) * (radius(y, 'rx') + flare), y, front * Math.cos(a) * (radius(y, 'rz') + flare) + 0.006];
-      },
-      {
-        surf: S.tintCloth, from: [0, 1, 0],
-        weights: (p) => (p.y > 0.95 ? torsoW(p) : [HB.hips, p.x > 0 ? HB.thighL : HB.thighR, THREE.MathUtils.clamp((0.95 - p.y) * 2.2, 0, 0.72) * THREE.MathUtils.clamp(Math.abs(p.x) * 9, 0, 1)]),
-        wave: (i) => (i < rows * 0.4 ? 0.012 * (1 - i / (rows * 0.4)) : 0),
-      }
-    );
-  };
-  if (tier >= 4) {
-    // Officers wear plate on top; the tabard shows below the belt
-    // Breastplate follows the chest: narrow waist, full ribs, a keel down the middle
-    const shell = torso(0.032);
-    const at = (y: number, k: 'rx' | 'rz'): number => {
-      const n = shell.findIndex((ring) => ring.c[1] >= y);
-      const lo = shell[Math.max(0, n - 1)];
-      const up = shell[Math.max(1, n)];
-      return THREE.MathUtils.lerp(lo[k], up[k], (y - lo.c[1]) / (up.c[1] - lo.c[1]));
-    };
-    const pr = q(10, 5);
-    const pc = q(17, 7);
-    [1, -1].forEach((dir) =>
-      b.grid(
-        pr, pc,
-        (i, j) => {
-          const t = i / (pr - 1);
-          const u = (j / (pc - 1)) * 2 - 1;
-          const scoop = Math.pow(1 - Math.abs(u), 1.4) * 0.035;
-          const y = 1.115 + t * (0.31 - (dir > 0 ? scoop : 0));
-          const a = u * (1.36 - Math.pow(t, 5) * 0.55);
-          const keel = dir > 0 ? Math.exp(-u * u * 40) * 0.008 + Math.sin(t * Math.PI) * 0.014 : 0;
-          return [Math.sin(a) * (at(y, 'rx') + 0.002), y, dir * (Math.cos(a) * (at(y, 'rz') + keel)) + 0.008];
-        },
-        { surf: plate, weights: torsoW, from: [0, 1.25, 0] }
-      )
-    );
-    if (hi) {
-      // Rolled lower edge and a sun boss
-      b.loft([{ c: [0, 1.108, 0.008], rx: 0.183, rz: 0.146 }, { c: [0, 1.12, 0.008], rx: 0.19, rz: 0.153 }, { c: [0, 1.132, 0.008], rx: 0.187, rz: 0.15 }], 22, { surf: tier >= 5 ? S.steel : S.brass, weights: torsoW }, 'none');
-      b.ball([0, 1.31, 0.188], [0.026, 0.026, 0.01], 6, 12, tier >= 5 ? S.steel : S.brass, HB.chest);
+  if (!spec.bareHead) {
+    b.warp = headScale;
+    if (hi) sculptInto(b, plainFace(spec), wearsOver(spec.helmet), { skin: skin.color, hair: hairHex });
+    else {
+      b.warp = null;
+      buildNeck(b, skin, spec.female ? 0.9 : 1, 7);
+      b.warp = headScale;
+      buildHead(b, spec, skin, hair);
     }
-    panel(1, 0.8, 0.52, 0.98, 0.03);
-    panel(-1, 0.8, 0.52, 0.98, 0.03);
-  } else {
-    // Poor clothes carry no colours; armour below plate shows them on a short surcoat
-    const top = look ? (tier < 2 ? 0 : 0.98) : 1.43;
-    if (top) [1, -1].forEach((f) => panel(f as 1 | -1, look ? 0.6 : 0.95, tier >= 2 ? 0.58 : 0.66, top, 0.024));
   }
-
-  // Mail or leather skirt, split between both thighs
-  const skirtRows = q(6, 4);
-  b.grid(
-    skirtRows, q(19, 11),
-    (i, j) => {
-      const t = i / (skirtRows - 1);
-      const a = (j / (q(19, 11) - 1)) * Math.PI * 2;
-      const ripple = 1 + Math.sin(a * 7) * 0.035 * t;
-      return [Math.sin(a) * (0.166 + t * 0.075) * ripple, 0.98 - t * 0.36, Math.cos(a) * (0.13 + t * 0.075) * ripple];
-    },
-    {
-      surf: tier >= 3 ? S.mail : tier === 2 ? S.darkCloth : tier === 1.5 ? S.quilt : S.linen, wrap: true,
-      weights: (p) => [HB.hips, p.x > 0 ? HB.thighL : HB.thighR, THREE.MathUtils.clamp((0.95 - p.y) * 2.2, 0, 0.72) * THREE.MathUtils.clamp(Math.abs(p.x) * 9, 0, 1)],
-      wave: (i) => (i / skirtRows) * 0.006,
-    }
-  );
-  // Belt, buckle and scabbard
-  b.loft([{ c: [0, 0.965, 0], rx: 0.182, rz: 0.146 }, { c: [0, 0.99, 0], rx: 0.187, rz: 0.15 }, { c: [0, 1.02, 0], rx: 0.18, rz: 0.144 }], q(18, 9), { surf: S.darkLeather, weights: only(HB.hips) }, 'none');
-  if (hi) {
-    b.box([0, 0.992, 0.155], [0.055, 0.05, 0.018], S.brass, HB.hips);
-    b.rod([0.17, 0.94, 0.02], [0.14, 1.0, 0.11], 0.035, 0.03, 6, S.leather, HB.hips);
-  }
-  if (look ? !spec.bareWeapon && spec.weapon.startsWith('sword') : spec.weapon.startsWith('sword') || spec.weapon === 'bow') b.rod([0.2, 0.98, 0.06], [0.235, 0.36, -0.24], 0.024, 0.016, q(8, 5), S.darkLeather, HB.hips, 0.5);
-
-  // ---- Limbs: tapered lofts that bend across the joint
-  [1, -1].forEach((sd) => {
-    const L = sd > 0;
-    const T = L ? HB.thighL : HB.thighR;
-    const K = L ? HB.shinL : HB.shinR;
-    const F = L ? HB.footL : HB.footR;
-    const U = L ? HB.upperArmL : HB.upperArmR;
-    const A = L ? HB.foreArmL : HB.foreArmR;
-    const H = L ? HB.handL : HB.handR;
-    const legTier = look ? { bare: 0, shoes: 1, boots: 2, greaves: 4 }[look.legs] : tier;
-    const legSurf = legTier >= 3 ? S.mail : S.darkCloth;
-    const g = (legTier >= 3 ? 0.006 : 0) + (girth - 1) * 0.06;
-    b.loft(
-      [
-        { c: [sd * 0.092, 0.93, 0], rx: 0.088, rz: 0.098 },
-        { c: [sd * 0.096, 0.8, 0.004], rx: 0.085 + g, rz: 0.094 + g },
-        { c: [sd * 0.097, 0.64, 0.006], rx: 0.068 + g, rz: 0.075 + g },
-        { c: [sd * 0.098, 0.54, 0.004], rx: 0.057 + g, rz: 0.062 + g },
-        { c: [sd * 0.098, 0.5, 0.002], rx: 0.055 + g, rz: 0.06 + g },
-        { c: [sd * 0.098, 0.45, -0.004], rx: 0.053 + g, rz: 0.058 + g },
-        { c: [sd * 0.099, 0.36, -0.016], rx: 0.056, rz: 0.062 },
-        { c: [sd * 0.1, 0.2, -0.008], rx: 0.042, rz: 0.045 },
-        { c: [sd * 0.1, 0.09, 0], rx: 0.038, rz: 0.042 },
-      ],
-      q(12, 7), { surf: legSurf, weights: joint(0.5, 0.07, T, K) }
-    );
-    // Boot shaft, then the foot: heel, instep, toe
-    const bootSurf = look?.legs === 'bare' ? skin : look?.legs === 'shoes' ? S.leather : S.darkLeather;
-    if (!look || legTier >= 2) b.loft([{ c: [sd * 0.1, 0.34, -0.014], rx: 0.063, rz: 0.069 }, { c: [sd * 0.1, 0.2, -0.007], rx: 0.05, rz: 0.054 }, { c: [sd * 0.1, 0.1, 0], rx: 0.046, rz: 0.053 }], q(10, 6), { surf: S.darkLeather, weights: joint(0.1, 0.04, K, F) }, 'none');
-    const up: V3 = [0, 1, 0];
-    const foot = (z: number, y: number, rx: number, ry: number): Ring => ({ c: [sd * 0.103, y, z], rx, rz: ry, u: [1, 0, 0], v: up });
-    b.loft([foot(-0.062, 0.05, 0.03, 0.036), foot(-0.03, 0.058, 0.042, 0.052), foot(0.03, 0.055, 0.044, 0.05), foot(0.09, 0.04, 0.048, 0.036), foot(0.145, 0.03, 0.042, 0.026), foot(0.18, 0.024, 0.026, 0.016)], q(10, 6), { surf: bootSurf, weights: only(F) });
-    if (legTier >= 4) {
-      // Greave and knee cop
-      b.grid(q(6, 3), q(8, 5), (i, j) => {
-        const y = 0.12 + (i / (q(6, 3) - 1)) * 0.32;
-        const a = ((j / (q(8, 5) - 1)) * 2 - 1) * 1.7;
-        const r = 0.058 + (y - 0.12) * 0.045;
-        return [sd * 0.099 + Math.sin(a) * r, y, Math.cos(a) * (r + 0.012) - 0.008];
-      }, { surf: legTier === 5 || (look && tier >= 5) ? S.brass : S.steel, weights: only(K), from: [sd * 0.099, 0.3, -0.02] });
-      b.ball([sd * 0.098, 0.505, 0.042], [0.05, 0.055, 0.035], q(7, 5), q(10, 6), S.brass, K);
-    }
-
-    // Arm: deltoid, biceps, elbow, forearm, wrist
-    const sleeve = tier >= 3 ? S.mail : tier === 2 ? S.darkCloth : tier === 1.5 ? S.quilt : S.linen;
-    const s = (tier >= 3 ? 0.007 : tier === 1.5 ? 0.009 : 0.004) + (brawn - 1) * 0.07 - fem * 0.006;
-    const hands = look?.hands ?? (tier >= 4 ? 'plate' : tier >= 3 ? 'leather' : 'wraps');
-    b.loft(
-      [
-        { c: [sd * 0.165, 1.445, 0], rx: 0.05, rz: 0.062 },
-        { c: [sd * 0.195, 1.415, 0], rx: 0.058 + s, rz: 0.068 + s },
-        { c: [sd * 0.203, 1.34, 0], rx: 0.053 + s, rz: 0.06 + s },
-        { c: [sd * 0.209, 1.24, 0.002], rx: 0.045 + s, rz: 0.051 + s },
-        { c: [sd * 0.214, 1.17, 0], rx: 0.039 + s, rz: 0.043 + s },
-        { c: [sd * 0.215, 1.12, 0], rx: 0.039 + s, rz: 0.043 + s },
-        { c: [sd * 0.217, 1.06, 0.003], rx: 0.041, rz: 0.044 },
-        { c: [sd * 0.219, 0.96, 0.002], rx: 0.031, rz: 0.034 },
-        { c: [sd * 0.22, 0.89, 0], rx: 0.026, rz: 0.03 },
-      ],
-      q(11, 6), { surf: sleeve, weights: (p) => (p.y > 1.4 ? [U, HB.chest, THREE.MathUtils.clamp((p.y - 1.4) * 9, 0, 0.5)] : joint(1.145, 0.05, U, A)(p)) }
-    );
-    b.loft(
-      [{ c: [sd * 0.217, 1.075, 0.003], rx: 0.048, rz: 0.052 }, { c: [sd * 0.219, 0.97, 0.002], rx: 0.039, rz: 0.043 }, { c: [sd * 0.22, 0.895, 0], rx: 0.034, rz: 0.038 }],
-      q(10, 6), { surf: hands === 'plate' ? (look ? S.steel : plate) : hands === 'leather' ? S.darkLeather : hands === 'wraps' ? (look ? S.linen : S.leather) : sleeve, weights: only(A) }, 'none'
-    );
-    // Gripping hand: palm, curled fingers, thumb
-    const glove = look ? (hands === 'plate' ? S.steel : hands === 'leather' ? S.darkLeather : hands === 'wraps' ? S.linen : skin) : tier >= 3 ? S.darkLeather : skin;
-    b.loft([{ c: [sd * 0.22, 0.9, 0], rx: 0.021, rz: 0.029 }, { c: [sd * 0.221, 0.86, 0.002], rx: 0.02, rz: 0.04 }, { c: [sd * 0.22, 0.825, 0.004], rx: 0.02, rz: 0.043 }, { c: [sd * 0.211, 0.795, 0.004], rx: 0.02, rz: 0.04 }], q(9, 5), { surf: glove, weights: only(H) });
-    if (hi) {
-      for (let f = 0; f < 4; f++) b.rod([sd * 0.214, 0.792, 0.032 - f * 0.02], [sd * 0.184, 0.81, 0.032 - f * 0.02], 0.0105, 0.009, 6, glove, H);
-      b.rod([sd * 0.212, 0.858, 0.036], [sd * 0.188, 0.822, 0.042], 0.012, 0.0095, 6, glove, H);
-    }
-
-    // Pauldrons
-    if (look ? look.cape === 'pauldrons' || tier >= 4 : tier >= 4) {
-      for (let p = 0; p < 3; p++) {
-        const y = 1.475 - p * 0.05;
-        const out = 0.2 + p * 0.016;
-        b.grid(q(5, 3), q(9, 5), (i, j) => {
-          const t = i / (q(5, 3) - 1);
-          const a = ((j / (q(9, 5) - 1)) * 2 - 1) * 1.45;
-          const r = 0.06 + t * 0.022 + p * 0.003;
-          return [sd * (out - 0.03 + Math.cos(a) * r * 0.9), y - t * 0.062, Math.sin(a) * (r + 0.022)];
-        }, { surf: look?.cape === 'pauldrons' ? S.brass : p === 0 || tier < 5 ? S.steel : S.brass, weights: () => [U, HB.chest, 0.45 - p * 0.18], from: [sd * 0.17, y - 0.08, 0] });
-      }
-    } else if (look ? look.cape === 'mail' : tier >= 2) {
-      b.grid(q(6, 4), q(11, 6), (i, j) => {
-        const t = (i / (q(6, 4) - 1)) * 1.35;
-        const a = (j / (q(11, 6) - 1)) * Math.PI * 2;
-        return [sd * (0.192 + Math.sin(t) * Math.cos(a) * 0.072), 1.42 + Math.cos(t) * 0.062, Math.sin(t) * Math.sin(a) * 0.088];
-      }, { surf: look ? S.mail : tier === 3 ? S.steel : S.leather, weights: () => [U, HB.chest, 0.4], from: [sd * 0.18, 1.38, 0], wrap: true });
-    }
-  });
-
-  if (look ? look.cape === 'fur' || look.cape === 'mail' : culture === 'volgrad' || culture === 'skarheim' || spec.helmet === 'hood') {
-    // Northern fur mantle
-    b.loft([{ c: [0, 1.395, -0.01], rx: 0.236, rz: 0.166 }, { c: [0, 1.44, -0.01], rx: 0.226, rz: 0.166 }, { c: [0, 1.485, -0.01], rx: 0.15, rz: 0.125 }, { c: [0, 1.51, -0.012], rx: 0.098, rz: 0.088 }], q(20, 9), {
-      surf: look?.cape === 'mail' ? S.mail : { ...S.fur, color: culture === 'skarheim' ? 0x6e6254 : 0x4e3a2a }, weights: (p) => [HB.chest, p.x > 0 ? HB.upperArmL : HB.upperArmR, THREE.MathUtils.clamp((Math.abs(p.x) - 0.14) * 4, 0, 0.35)],
-    }, 'none');
-  }
-
-  // ---- Cape: hung from the shoulders on two trailing bones, rippled in the vertex shader
-  if (look ? look.cape !== 'none' && look.cape !== 'mail' : tier >= 3 || culture === 'gaeloc') {
-    // A traveller's cloak ends at the hip, a commander's nearly sweeps the ground
-    const hang = look?.cape === 'wool' ? 0.62 : 0.915;
-    const rows = q(11, 6);
-    const cols = q(11, 6);
-    b.grid(rows, cols, (i, j) => {
-      const t = i / (rows - 1);
-      const u = (j / (cols - 1)) * 2 - 1;
-      const half = 0.19 + t * 0.12;
-      const fold = Math.cos(u * 9.5) * 0.012 * (0.3 + t);
-      return [u * half, 1.475 - t * hang, -0.168 - t * 0.05 + (1 - Math.cos(u * 1.2)) * 0.075 * (1 - t * 0.55) + fold];
-    }, {
-      surf: look?.cape === 'wool' ? { ...S.darkCloth, color: 0x5c5240, density: 4 } : { ...S.tintCloth, density: 4 }, from: [0, 1.1, 0.2],
-      weights: (p) => (p.y > 1.4 ? [HB.cape1, HB.chest, THREE.MathUtils.clamp((p.y - 1.38) * 12, 0, 0.8)] : joint(1.02, 0.16, HB.cape1, HB.cape2)(p)),
-      wave: (i) => Math.pow(i / (rows - 1), 1.4) * 0.05,
-    });
-    if (hi) [0.115, -0.115].forEach((x) => b.ball([x, 1.44, 0.115], [0.022, 0.022, 0.012], 6, 10, S.brass, HB.chest));
-  }
-
-  if (spec.bareHead) {
-    // Sculpted heads are a touch larger, and wear their helmets above the brow
-    b.warp = (v) => { v.y += THREE.MathUtils.smoothstep(v.y, 1.5, 1.66) * HELMET_LIFT; return headScale(v); };
-    if (spec.helmet !== 'none') buildHelmet(b, spec, hair, hi);
-    b.warp = null;
-  } else buildHead(b, spec, skin, hair, hi);
-  if (!spec.bareWeapon) buildWeapon(b, spec.weapon, hi, look?.club);
+  // Helmets sit above the brow; loose hair on a plain head is built with them
+  b.warp = spec.helmet === 'none' ? headScale : (v) => { v.y += THREE.MathUtils.smoothstep(v.y, 1.5, 1.66) * 0.021; return headScale(v); };
+  if (spec.helmet !== 'none' || !hi) buildHelmet(b, spec, hair, hi);
+  b.warp = null;
+  if (!spec.bareWeapon) buildWeapon(b, spec.weapon, hi, look?.club, hi && !!spec.fine);
   const shape = look?.shield ?? SHIELD_OF[culture];
-  if (spec.shield && !spec.bareShield) buildShield(b, shape, hi);
+  if (spec.shield && !spec.bareShield) buildShield(b, shape, hi, hi && !!spec.fine);
   else if (look?.shield && look.shieldOnBack) {
-    b.place = { at: new THREE.Matrix4().makeTranslation(0, 1.2, -0.27).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).multiply(new THREE.Matrix4().makeTranslation(-0.26, -0.98, -0.1)), bone: HB.chest };
-    buildShield(b, shape, hi);
+    b.place = { at: new THREE.Matrix4().makeTranslation(0, 1.2, -0.27).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).multiply(new THREE.Matrix4().makeTranslation(-SHIELD_AT[0], -SHIELD_AT[1], 0)), bone: HB.chest };
+    buildShield(b, shape, hi, hi && !!spec.fine);
     b.place = null;
   }
   // Undrawn weapons: short ones at the right hip, long ones across the back
   (look?.slung ?? []).slice(0, 3).forEach((kind, n) => {
     const long = holdClassOf(kind) !== 'one' && kind !== 'throwing_axe' && kind !== 'throwing_knife';
     const grip = new THREE.Matrix4().makeTranslation(kind === 'bow' ? -0.22 : 0.22, -0.81, 0);
-    const pose = long
-      ? new THREE.Matrix4().makeRotationZ(0.5 - n * 0.35).setPosition(0.02 - n * 0.05, 1.18, -0.19 - n * 0.035)
-      : new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(-2.75, 0.2, -0.1)).setPosition(-0.19, 1.0, 0.03 - n * 0.09);
+    const pose = new THREE.Matrix4();
+    const along = (x: number, y: number, z: number): THREE.Matrix4 => pose.makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(_v.set(0, 1, 0), new THREE.Vector3(x, y, z).normalize()));
+    if (kind === 'sword_1h') along(0.056, -0.91, -0.41).scale(_v.set(0.72, 1, 0.72)).setPosition(0.191, 1.085, 0.098);
+    else if (kind.startsWith('sword')) along(0.42, -0.9, -0.03).setPosition(-0.17 + n * 0.05, 1.5, -0.2 - n * 0.035);
+    else if (long) along(-0.48 + n * 0.3, 0.87, 0).setPosition(0.02 - n * 0.05, 1.18, -0.19 - n * 0.035);
+    // Short hafts hang head down outside the skirt, through a loop on the belt
+    else along(-0.1, -0.95, -0.24).setPosition(-0.232, 1.02, 0.045 - n * 0.09);
     b.place = { at: pose.multiply(grip), bone: long ? HB.chest : HB.hips };
-    if (kind === 'lance') buildWeapon(b, 'spear', hi);
-    else buildWeapon(b, kind, hi);
+    if (kind === 'lance') buildWeapon(b, 'spear', hi, false, hi && !!spec.fine);
+    else buildWeapon(b, kind, hi, false, hi && !!spec.fine);
     b.place = null;
   });
   if (spec.weapon === 'bow' || look?.slung.includes('bow')) {
@@ -650,24 +142,38 @@ export function buildGearGeometry(part: 'weapon' | 'bow' | 'shield', spec: Human
   return g;
 }
 
+/** Helmets that hide the hair; a hood only frames it. */
+export const wearsOver = (h: HumanSpec['helmet']): boolean => h !== 'none' && h !== 'hood';
+
+/** One face per kind of soldier: same trade, people and build, same man. */
+function plainFace(spec: HumanSpec): FaceDNA {
+  const seed = spec.culture.length * 7919 + spec.culture.charCodeAt(1) * 131 + spec.tier * 977 + spec.skin * 389 + spec.beard * 71 + spec.weapon.length * 53;
+  const d = faceFromSeed(seed, spec.culture, spec.female ? 'female' : 'male', 24 + (seed % 23));
+  return { ...d, beardStyle: BEARD_STYLES.indexOf((['stubble', 'short', 'full'] as const)[Math.min(2, Math.max(0, spec.beard))]), marking: 0 };
+}
+
+const _l = new THREE.Vector3();
+const _v = new THREE.Vector3();
 export const gauss = (x: number, y: number, sx: number, sy: number): number => Math.exp(-((x * x) / (sx * sx) + (y * y) / (sy * sy)));
 
-function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface, hi: boolean): void {
-  const q = (h: number, l: number): number => (hi ? h : l);
+/** Head for battlefield distance. */
+function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface): void {
+  const q = (_h: number, l: number): number => l;
   const cy = 1.7;
   const H = HB.head;
-  b.loft([{ c: [0, 1.46, -0.012], rx: 0.062, rz: 0.066 }, { c: [0, 1.54, -0.004], rx: 0.053, rz: 0.057 }, { c: [0, 1.62, 0.004], rx: 0.053, rz: 0.06 }], q(12, 7), { surf: skin, weights: joint(1.55, 0.05, HB.head, HB.neck) }, 'none');
 
   // Skull sculpted from an ellipsoid; columns crowd towards the face so features stay sharp
   const rows = q(26, 9);
   const cols = q(33, 11);
   const beardHex = hair.color;
+  // Nothing of the skull is built where a helmet hides it
+  const top = wearsOver(spec.helmet) ? 1.16 : 0;
   b.grid(
     rows, cols,
     (i, j) => {
-      const th = (i / (rows - 1)) * Math.PI;
+      const th = top + (i / (rows - 1)) * (Math.PI - top);
       const uu = (j / (cols - 1)) * 2 - 1;
-      const ph = Math.PI * Math.sign(uu) * Math.pow(Math.abs(uu), hi ? 1.55 : 1.15);
+      const ph = Math.PI * Math.sign(uu) * Math.pow(Math.abs(uu), 1.15);
       const y = Math.cos(th) * 0.118;
       let rx = 0.078;
       let rz = 0.094;
@@ -698,7 +204,8 @@ function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface, hi
     },
     {
       surf: skin, wrap: true, weights: only(H),
-      paint: (p, _i, _j, c) => {
+      paint: (at, _i, _j, c) => {
+        const p = headLocal(at, _l);
         const y = p.y - cy;
         const f = THREE.MathUtils.smoothstep(p.z, 0.03, 0.07);
         const shade = 1 - (gauss(p.x - 0.032, y - 0.013, 0.02, 0.014) + gauss(p.x + 0.032, y - 0.013, 0.02, 0.014)) * 0.3 * f;
@@ -715,18 +222,6 @@ function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface, hi
       },
     }
   );
-  if (hi) {
-    [1, -1].forEach((sd) => {
-      const e: V3 = [sd * 0.0315, cy + 0.0105, 0.0805];
-      b.ball(e, [0.0125, 0.0105, 0.0115], 13, 16, { ...skin, rough: 0.28 }, H, (p, _i, _j, c) => {
-        const r = Math.hypot(p.x - e[0], p.y - e[1]);
-        c.setHex(p.z < e[2] ? 0xbfb5a9 : r < 0.0028 ? 0x0a0806 : r < 0.0066 ? [0x5a4026, 0x4a6272, 0x5a6a3a][spec.skin % 3] : 0xbfb5a9);
-        if (p.y > e[1] + 0.0036) c.copy(new THREE.Color(skin.color)).multiplyScalar(0.62);
-      });
-      b.ball([sd * 0.081, cy - 0.006, -0.004], [0.009, 0.026, 0.016], 7, 8, skin, H);
-    });
-  }
-
   const beard = spec.beard;
   if (beard >= 1) {
     const len = beard >= 2 ? 0.085 : 0.034;
@@ -741,15 +236,12 @@ function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface, hi
       const lip = gauss(a, t, 0.24, 0.24) * -0.008;
       return [Math.sin(a) * (0.075 * taper + clump), y, Math.cos(a) * (0.092 * (1 - t * 0.1) * Math.max(0.6, taper) + clump) + 0.014 + lip];
     }, { surf: hair, weights: only(H), from: [0, cy - 0.06, 0] });
-    if (hi) [1, -1].forEach((sd) => b.rod([sd * 0.003, cy - 0.038, 0.107], [sd * 0.034, cy - 0.052, 0.092], 0.0075, 0.003, 7, hair, H, 0.7));
   }
-
-  buildHelmet(b, spec, hair, hi);
 }
 
 /** Lathed skull piece: profile of [height above skull centre, radius]. */
 function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): void {
-  const q = (h: number, l: number): number => (hi ? h : l);
+  const q = (h: number, l: number): number => (hi ? (spec.fine ? h : Math.max(l, Math.round(h * 0.75))) : l);
   const cy = 1.7;
   const H = HB.head;
   const seg = q(22, 10);
@@ -763,7 +255,7 @@ function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): v
       const a = Math.PI + ((j / (C - 1)) * 2 - 1) * (Math.PI - open);
       const r = THREE.MathUtils.lerp(r0, r1, t * t * 0.6 + t * 0.4);
       return [Math.sin(a) * r, cy + THREE.MathUtils.lerp(y0, y1, t), Math.cos(a) * r * 1.1 + 0.002];
-    }, { surf, weights: (p) => [H, HB.chest, THREE.MathUtils.clamp((1.56 - p.y) * 6, 0, 0.7)], from: [0, cy - 0.05, 0] });
+    }, { surf, weights: (p) => [H, HB.chest, THREE.MathUtils.clamp((1.515 - p.y) * 6, 0, 0.7)], from: [0, cy - 0.05, 0] });
   };
   const longHair = (): void => {
     const R = q(12, 6);
@@ -793,7 +285,7 @@ function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): v
       longHair();
       return;
     case 'hood': {
-      longHair();
+      if (!hi) longHair();
       const c = S.tintCloth;
       const R = q(12, 6);
       const C = q(21, 9);
@@ -805,7 +297,7 @@ function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): v
         const r = t < 0.5 ? Math.sin(t * Math.PI) * 0.102 : 0.102 + Math.pow((t - 0.5) * 2, 2) * 0.075;
         const peak = Math.max(0, 0.32 - t) * 0.22;
         return [Math.sin(a) * r, cy + y + peak * 0.3, Math.cos(a) * r * 1.12 - peak - 0.004];
-      }, { surf: c, weights: (p) => [H, HB.chest, THREE.MathUtils.clamp((1.6 - p.y) * 5, 0, 0.85)], from: [0, cy - 0.04, 0] });
+      }, { surf: c, weights: (p) => [H, HB.chest, THREE.MathUtils.clamp((1.555 - p.y) * 5, 0, 0.85)], from: [0, cy - 0.04, 0] });
       return;
     }
     case 'turban': {
@@ -882,196 +374,9 @@ function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): v
         });
       }
       if (tall || spec.tier >= 3) curtain(S.mail, 0.012, -0.19, 0.1, 0.148, spec.helmet === 'winged' ? 1.2 : 0.62);
-      else longHair();
+      else if (!hi) longHair();
       if (spec.culture === 'khorgan' && hi) b.rod([0, cy + 0.14, 0], [0, cy + 0.25, -0.05], 0.012, 0.03, 8, { ...S.fur, color: 0x2a1e18 }, H);
     }
-  }
-}
-
-/** Held gear is modelled around its bone's bind position, pointing +Y with the edge on +X. */
-function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = false): void {
-  const q = (h: number, l: number): number => (hi ? h : l);
-  const W = HB.weapon;
-  const at = (x: number, y: number, z = 0): V3 => [-0.22 + x, 0.81 + y, z];
-  const blade = (y0: number, y1: number, w: number, t: number): void => {
-    // Diamond section with a fuller-like taper; four facets give the edge its hard glint
-    const secs = [0, 0.75, 0.93, 1];
-    const half: [number, number][] = [[1, 1], [0.84, 0.8], [0.6, 0.6], [0.02, 0.1]];
-    ([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const).forEach(([sx, sz]) =>
-      b.grid(4, 2, (i, j) => at(j ? 0 : sx * half[i][0] * w, y0 + (y1 - y0) * secs[i], j ? sz * half[i][1] * t : 0), { surf: S.blade, weights: only(W), from: at(0, (y0 + y1) / 2) })
-    );
-  };
-  const axeHead = (y: number, k: number): void => {
-    [1, -1].forEach((sz) =>
-      b.grid(5, 5, (i, j) => {
-        const t = j / 4;
-        const v = (i / 4) * 2 - 1;
-        const spread = 0.035 + Math.pow(t, 1.7) * 0.085;
-        return at((0.012 + t * 0.13 - Math.abs(v) * t * t * 0.03) * k, y + v * spread * k + t * 0.012, sz * (0.017 - t * 0.0165) * k);
-      }, { surf: S.blade, weights: only(W), from: at(0.05, y, -sz) })
-    );
-    b.rod(at(0, y - 0.035 * k), at(0, y + 0.035 * k), 0.022 * k, 0.022 * k, 8, S.darkSteel, W);
-  };
-  switch (kind) {
-    case 'bow': {
-      // Recurve limbs ride the bow bone; the string's middle rides the nock
-      const B = HB.bow;
-      const c: V3 = [0.22, 0.81, 0];
-      const rows = q(23, 11);
-      const spine = (t: number): V3 => {
-        const y = t * 0.62;
-        return [c[0], c[1] + y, 0.045 - 0.225 * Math.pow(Math.abs(t), 1.8) + 0.07 * Math.pow(Math.abs(t), 7)];
-      };
-      const rings: Ring[] = [];
-      for (let i = 0; i < rows; i++) {
-        const t = (i / (rows - 1)) * 2 - 1;
-        const th = 0.017 * (1 - Math.abs(t) * 0.55);
-        rings.push({ c: spine(t), rx: th * 1.05, rz: th * 0.75 });
-      }
-      b.loft(rings, q(8, 5), { surf: S.wood, weights: only(B) });
-      b.rod([c[0], c[1] - 0.06, 0.045], [c[0], c[1] + 0.06, 0.045], 0.021, 0.021, q(8, 5), S.leather, B);
-      const tip = spine(1);
-      const nock: V3 = [c[0], c[1], -0.17];
-      [1, -1].forEach((sd) => {
-        const e: V3 = [c[0], c[1] + sd * 0.61, tip[2]];
-        b.grid(2, 5, (i, j) => {
-          const a = (j / 4) * Math.PI * 2;
-          const p = i ? nock : e;
-          return [p[0] + Math.sin(a) * 0.0028, p[1], p[2] + Math.cos(a) * 0.0028];
-        }, { surf: S.string, wrap: true, weights: (_p, i) => (i ? [HB.nock, HB.nock, 0] : [B, B, 0]) });
-      });
-      if (b.place) return;
-      // Nocked arrow: its bone is scaled to nothing except while an arrow is on the string
-      b.rod(nock, [nock[0], nock[1], nock[2] + 0.72], 0.0045, 0.0045, 5, S.string, HB.arrow);
-      b.rod([nock[0], nock[1], nock[2] + 0.72], [nock[0], nock[1], nock[2] + 0.78], 0.009, 0.001, 4, S.darkSteel, HB.arrow);
-      return;
-    }
-    case 'crossbow': {
-      b.rod(at(0, -0.22), at(0, 0.44), 0.03, 0.02, 6, S.wood, W, 0.8);
-      const R = q(11, 7);
-      b.loft(Array.from({ length: R }, (_, i) => {
-        const t = (i / (R - 1)) * 2 - 1;
-        return { c: at(t * 0.34, 0.4 - t * t * 0.13), rx: 0.016 * (1.2 - Math.abs(t) * 0.6), rz: 0.013, u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 };
-      }), 7, { surf: S.steel, weights: only(W) });
-      [1, -1].forEach((sd) => b.rod(at(sd * 0.33, 0.275, -0.018), at(0, 0.1, -0.026), 0.0032, 0.0032, 4, S.string, W));
-      b.rod(at(0, 0.1, -0.03), at(0, 0.5, -0.03), 0.006, 0.006, 5, S.string, W);
-      return;
-    }
-    case 'spear': case 'lance': case 'polearm_2h': case 'javelin': {
-      const len = kind === 'lance' ? 2.9 : kind === 'polearm_2h' ? 2.2 : kind === 'javelin' ? 1.25 : 2.05;
-      const lo = kind === 'lance' ? -0.62 : -len * 0.38;
-      const top = lo + len;
-      b.rod(at(0, lo), at(0, top), kind === 'lance' ? 0.024 : 0.0155, 0.0135, q(8, 5), S.wood, W);
-      const hd = kind === 'javelin' ? 0.16 : 0.27;
-      b.rod(at(0, top - 0.05), at(0, top + 0.05), 0.019, 0.013, q(8, 5), S.steel, W);
-      blade(top + 0.03, top + 0.03 + hd, 0.027, 0.008);
-      if (kind === 'polearm_2h') {
-        axeHead(top - 0.1, 1.5);
-        b.rod(at(-0.13, top - 0.12), at(0, top - 0.08), 0.004, 0.016, 5, S.steel, W);
-      }
-      if (kind === 'lance') {
-        // Pennon in the bearer's colours
-        b.grid(4, 9, (i, j) => at(-(j / 8) * 0.5, top - 0.16 - (i / 3) * 0.2 * (1 - (j / 8) * 0.55) - (j / 8) * 0.05), { surf: S.tintCloth, weights: only(W), from: at(0, top, -1), wave: (_i, j) => (j / 8) * 0.05 });
-      }
-      return;
-    }
-    case 'axe_1h': case 'axe_2h': case 'throwing_axe': {
-      const len = kind === 'axe_2h' ? 1.32 : kind === 'axe_1h' ? 0.72 : 0.42;
-      b.rod(at(0, -len * 0.24), at(0, len * 0.76), 0.0165, 0.014, q(8, 5), S.wood, W);
-      axeHead(len * 0.68, kind === 'axe_2h' ? 1.5 : 1.08);
-      return;
-    }
-    case 'mace_1h': case 'mace_2h': {
-      if (club) {
-        b.rod(at(0, -0.13), at(0, 0.3), 0.0165, 0.024, q(9, 6), S.wood, W);
-        b.rod(at(0, 0.3), at(0.008, 0.56), 0.024, 0.037, q(9, 6), S.wood, W);
-        b.ball(at(0.008, 0.56), [0.037, 0.026, 0.037], q(8, 5), q(10, 6), S.wood, W);
-        b.rod(at(0, -0.12), at(0, 0.06), 0.02, 0.02, q(8, 5), S.darkLeather, W);
-        return;
-      }
-      const len = kind === 'mace_2h' ? 1.1 : 0.66;
-      b.rod(at(0, -len * 0.22), at(0, len * 0.76), 0.0155, 0.0135, q(8, 5), kind === 'mace_2h' ? S.wood : S.darkSteel, W);
-      const y = len * 0.78;
-      b.ball(at(0, y), [0.03, 0.05, 0.03], 6, 8, S.steel, W);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        b.box(at(Math.cos(a) * 0.036, y, Math.sin(a) * 0.036), [0.042, 0.086, 0.007], S.steel, W, new THREE.Euler(0, -a, 0));
-      }
-      return;
-    }
-    case 'sling': case 'stones':
-      b.ball(at(0, 0, 0.01), [0.036, 0.03, 0.034], 6, 8, { ...S.wood, color: 0x8a8478, layer: LAYER.plain }, W);
-      return;
-    case 'shield':
-      return;
-    default: {
-      const len = kind === 'sword_2h' ? 1.12 : kind === 'sword_bastard' ? 0.98 : kind === 'dagger' || kind === 'throwing_knife' ? 0.28 : 0.8;
-      const grip = kind === 'sword_2h' ? 0.3 : kind === 'sword_bastard' ? 0.22 : 0.13;
-      b.rod(at(0, 0.055 - grip), at(0, 0.055), 0.0145, 0.016, q(8, 5), S.darkLeather, W);
-      b.ball(at(0, 0.04 - grip), [0.025, 0.021, 0.016], q(7, 5), q(10, 6), S.brass, W);
-      b.box(at(0, 0.064), [kind === 'dagger' ? 0.09 : 0.19, 0.02, 0.024], S.brass, W);
-      blade(0.07, 0.07 + len, kind === 'sword_2h' ? 0.03 : 0.0255, 0.0062);
-    }
-  }
-}
-
-/** Faction-coloured face on oak planks, brass boss and rim. Local +Z faces outward. */
-const SHIELD_OF: Record<CultureId, ShieldShape> = { aurelia: 'tower', brevand: 'heater', qazari: 'round', gaeloc: 'round', volgrad: 'kite', khorgan: 'round', skarheim: 'broad' };
-
-function buildShield(b: Builder, shape: ShieldShape, hi: boolean): void {
-  const q = (h: number, l: number): number => (hi ? h : l);
-  const B = HB.shield;
-  const c: V3 = [0.26, 0.98, 0.1]; // held clear of the fist on its straps
-  const round = shape === 'round' || shape === 'broad' || shape === 'plank';
-  const worn = shape === 'plank';
-  const R = round ? (shape === 'broad' ? 0.42 : worn ? 0.29 : 0.33) : 0;
-  const rows = q(9, 5);
-  const cols = q(25, 13);
-  const outline = (a: number): [number, number] => {
-    if (round) return [Math.sin(a) * R, Math.cos(a) * R];
-    const s = Math.sin(a);
-    const k = Math.cos(a);
-    if (shape === 'heater') return k > 0 ? [Math.sign(s) * Math.min(0.27, Math.abs(s) * 0.36), Math.min(0.2, k * 0.36) + 0.06] : [s * 0.27 * Math.pow(1 - Math.abs(k), 0.2), k * 0.42 + 0.06];
-    if (shape === 'tower' || shape === 'pavise') {
-      // Tall imperial oval-rectangle
-      const p = 4.5;
-      const r = Math.pow(Math.pow(Math.abs(s) / 0.29, p) + Math.pow(Math.abs(k) / 0.46, p), -1 / p);
-      return [s * r, k * r];
-    }
-    // Kite: round shoulders, long point
-    return k > 0 ? [s * 0.27, k * 0.27 + 0.1] : [s * 0.27 * Math.pow(1 - Math.abs(k), 0.12), k * 0.62 + 0.1];
-  };
-  const dome = (x: number, y: number): number => (round ? 0.055 * (1 - (x * x + y * y) / (R * R)) : 0.075 * (1 - Math.pow(x / 0.29, 2)));
-  const face = (z: number, surf: Surface, towards: number): void =>
-    b.grid(rows, cols, (i, j) => {
-      const [ox, oy] = outline((j / (cols - 1)) * Math.PI * 2);
-      const t = i / (rows - 1);
-      const x = ox * t;
-      const y = oy * t;
-      return [c[0] + x, c[1] + y, c[2] + dome(x, y) + z];
-    }, {
-      surf, wrap: true, weights: only(B), from: [c[0], c[1], c[2] - towards],
-      // Quartered field: alternate sectors go to the trim colour through a darker paint
-      paint: (_p, i, j, col) => {
-        if (surf.tint && !round && Math.abs(j / (cols - 1) - 0.5) < 0.02) col.multiplyScalar(0.8);
-        if (surf.tint && round && Math.floor((j / (cols - 1)) * 8) % 2 === 0 && i > rows * 0.32) col.multiplyScalar(0.55);
-      },
-    });
-  face(0, worn ? { ...S.wood, color: 0x7a5c3c } : { slot: 1, color: 0xffffff, rough: 0.8, metal: 0, layer: LAYER.wood, tint: 1, density: 1.6 }, 1);
-  face(-0.014, S.wood, -1);
-  // Rim
-  b.grid(q(6, 4), cols, (i, j) => {
-    const [ox, oy] = outline((j / (cols - 1)) * Math.PI * 2);
-    const t = (i / (q(6, 4) - 1)) * Math.PI * 2;
-    const l = Math.hypot(ox, oy) || 1;
-    return [c[0] + ox * (1 + (Math.cos(t) * 0.012) / l), c[1] + oy * (1 + (Math.cos(t) * 0.012) / l), c[2] + dome(ox, oy) - 0.007 + Math.sin(t) * 0.014];
-  }, { surf: worn ? S.darkLeather : shape === 'broad' ? S.leather : S.brass, wrap: true, weights: only(B), from: [c[0], c[1], c[2] - 0.007] });
-  const bossY = round || shape === 'tower' || shape === 'pavise' ? 0 : 0.1;
-  b.ball([c[0], c[1] + bossY, c[2] + (round ? 0.05 : 0.07)], [0.068, 0.068, 0.045], q(8, 5), q(14, 8), worn ? S.darkSteel : S.steel, B);
-  if (!round && hi) {
-    // Raised emblem cross-straps in the trim colour
-    b.box([c[0], c[1] + bossY - 0.02, c[2] + 0.078], [0.022, 0.6, 0.008], S.tintTrim, B);
-    b.box([c[0], c[1] + bossY, c[2] + 0.062], [0.4, 0.022, 0.03], S.tintTrim, B);
   }
 }
 

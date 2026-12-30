@@ -9,7 +9,7 @@ import type { TroopDef } from '../data/types';
 import { motionOf, type ClipId, type Grip } from './CharacterClips';
 import { buildHorseGeometry, buildHumanGeometry, holdClassOf } from './CharacterGeometry';
 import { createCharacterMaterial } from './CharacterMaterial';
-import { BONES, RIDER_ROOT, boneInverses, type RigKind } from './CharacterSkeleton';
+import { HB, BONES, RIDER_ROOT, boneInverses, type RigKind } from './CharacterSkeleton';
 import { patchMaterial } from './materials';
 
 export type CrowdLoco = 'Idle' | 'Walk' | 'Run' | 'Trot' | 'Gallop';
@@ -64,13 +64,19 @@ export function thin(src: THREE.BufferGeometry, cell: number, fine: number, fine
   const map = new Map<string, number>();
   const to: number[] = [];
   const sum: number[][] = [];
+  const out: number[] = [];
   for (let i = 0; i < a.position.count; i++) {
     const heavy = a.skinWeight.getX(i) >= a.skinWeight.getY(i) ? a.skinIndex.getX(i) : a.skinIndex.getY(i);
     const c = fineBones.has(heavy) ? fine : cell;
     const key = `${heavy}|${Math.round(a.aSurf.getZ(i) * 2)}|${Math.round(a.position.getX(i) / c)}|${Math.round(a.position.getY(i) / (c * 1.5))}|${Math.round(a.position.getZ(i) / c)}`;
     let v = map.get(key);
-    if (v === undefined) { v = map.size; map.set(key, v); sum.push([i, 0, 0, 0, 0, 0, 0, 0]); }
+    if (v === undefined) { v = map.size; map.set(key, v); sum.push([i, 0, 0, 0, 0, 0, 0, 0]); out.push(0); }
     const s = sum[v];
+    // On the head the outermost surface gives the cell its colour, or skulls would show through helmets
+    if (heavy === HB.head && fineBones.size) {
+      const r = Math.hypot(a.position.getX(i), a.position.getY(i) - 1.62, a.position.getZ(i));
+      if (r > out[v]) { out[v] = r; s[0] = i; }
+    }
     s[1] += a.position.getX(i); s[2] += a.position.getY(i); s[3] += a.position.getZ(i);
     s[4] += a.normal.getX(i); s[5] += a.normal.getY(i); s[6] += a.normal.getZ(i); s[7]++;
     to.push(v);
@@ -133,7 +139,7 @@ class Batch {
 
   constructor(private readonly parent: THREE.Object3D, private readonly geo: THREE.BufferGeometry, private readonly mat: THREE.Material, private readonly depth: THREE.Material, private readonly shadow: boolean) {
     this.mesh = null as unknown as THREE.InstancedMesh;
-    this.grow(32);
+    this.grow(64);
   }
 
   private grow(cap: number): void {
@@ -192,6 +198,7 @@ export interface CrowdMan {
   x: number; y: number; z: number;
   yaw: number;
   pitch: number;
+  roll?: number;
   scale: number;
   loco: CrowdLoco;
   phase: number;
@@ -238,7 +245,11 @@ export class CrowdRenderer {
         s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 iCloth, iTrim;\nvarying vec3 vCloth, vTrim;\nvarying float vWear;').replace('#include <begin_vertex>', 'vWear = iPose.w;\nvCloth = iCloth;\nvTrim = iTrim;\n#include <begin_vertex>');
         s.fragmentShader = s.fragmentShader.replace('uniform vec3 uCloth, uTrim;', 'varying vec3 vCloth, vTrim;\nvarying float vWear;').replace('#define FX_WEAR 1.0', '#define FX_WEAR vWear').replace('mix(vec3(1.0), uTrim, mTrim), uCloth', 'mix(vec3(1.0), vTrim, mTrim), vCloth');
       });
-      const depth = patchMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'crowd-depth', (s) => pose(s, b.tex));
+      const depth = patchMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'crowd-depth', (s) => {
+        pose(s, b.tex);
+        // Men who are down throw no shadow: their triangles fold into a point
+        s.vertexShader = s.vertexShader.replace('#include <project_vertex>', 'if (iPose.z < 0.0) transformed = vec3(0.0);\n#include <project_vertex>');
+      });
       m = { lit, depth };
       this.mats.set(b, m);
     }
@@ -285,7 +296,7 @@ export class CrowdRenderer {
     const wear = 0.3 + ((u.seed * 37) % 17) / 11;
     const c = this.tint(cloth);
     const trim = this.tint(CULTURES[def.culture].palette.secondary);
-    _m.compose(_p.set(u.x, u.y, u.z), _q.setFromEuler(_e.set(u.pitch, u.yaw, 0)), _s.setScalar(u.scale));
+    _m.compose(_p.set(u.x, u.y, u.z), _q.setFromEuler(_e.set(u.pitch, u.yaw, u.roll ?? 0)), _s.setScalar(u.scale));
     const frame = (t: number, loop: boolean): number => (loop ? Math.floor((((t % 1) + 1) % 1) * FRAMES) : Math.min(FRAMES - 1, Math.floor(t * FRAMES)));
     let loco: string = u.loco;
     if (u.mounted && !u.fall) {
@@ -300,13 +311,19 @@ export class CrowdRenderer {
     }
     const north = def.culture === 'volgrad' || def.culture === 'skarheim';
     const skin = def.id.length % 3;
-    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: def.helmetStyle, weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin, beard: north ? 2 : skin % 2, lod: 1 } as Parameters<typeof buildHumanGeometry>[0]));
+    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: def.helmetStyle, weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin, beard: north ? 2 : skin % 2, lod: 1, grips: 'both' } as Parameters<typeof buildHumanGeometry>[0]));
     const low = u.fall ? human.row.get(u.fall.back ? 'FallBack' : 'FallFront')! + frame(u.fall.at, false) : human.row.get(loco)! + frame(u.phase, true);
     const up = u.act && !u.fall ? human.row.get(u.act)! + frame(u.at, u.act === 'Cheer') : 0;
-    b.push(_m, low, up, u.act && !u.fall ? u.weight : 0, c, trim, wear);
+    b.push(_m, low, up, u.fall ? -1 : u.act ? u.weight : 0, c, trim, wear);
     this.drawn++;
   }
 
+  /** Builds a troop's ranks before they are needed. */
+  public warm(def: TroopDef, mounted: boolean): void {
+    const man: CrowdMan = { def, mounted, seed: 0, x: 0, y: -50, z: 0, yaw: 0, pitch: 0, scale: 1, loco: 'Idle', phase: 0, act: null, at: 0, weight: 0 };
+    for (man.seed = 0; man.seed < (mounted ? 3 : 1); man.seed++) { this.add(man, '#fff', 0); this.add(man, '#fff', 1e6); }
+    this.batches.forEach((b) => { b.n = 0; });
+  }
   public commit(): void { this.batches.forEach((b) => b.commit()); }
   public begin(): void { this.drawn = 0; }
   public get triangles(): number { let n = 0; this.batches.forEach((b) => { n += (b.mesh.geometry.index!.count / 3) * b.mesh.count; }); return n; }

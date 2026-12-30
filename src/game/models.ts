@@ -2,7 +2,7 @@ import { weathered } from './SurfaceFx';
 import * as THREE from 'three';
 import type { BannerConfig, CultureDef, SettlementDef, SiegeEngineKind } from '../data/types';
 import { mergeStatic, type Placement } from './Foliage';
-import { createClothMaterial, createStructureMaterials, type StructureMaterials } from './materials';
+import { createClothMaterial, createPavingMaterial, createStructureMaterials, type StructureMaterials } from './materials';
 import { mulberry32 } from './noise';
 import { createBannerTexture, type ProceduralTextureSet } from './textures';
 
@@ -19,6 +19,11 @@ export class PropKit {
   public readonly ashlar: THREE.MeshStandardMaterial;
   public readonly dryAshlar: THREE.MeshStandardMaterial;
   public readonly plaster: THREE.MeshStandardMaterial;
+  /** Street materials that take a tint per vertex, so a row of unlike houses is still one draw call. */
+  public readonly tile: THREE.MeshStandardMaterial;
+  public readonly daub: THREE.MeshStandardMaterial;
+  public readonly straw: THREE.MeshStandardMaterial;
+  public readonly paving: THREE.MeshStandardMaterial;
 
   constructor(public readonly tex: ProceduralTextureSet, public readonly physical: boolean) {
     this.mats = createStructureMaterials(tex);
@@ -36,6 +41,18 @@ export class PropKit {
     this.plaster = new THREE.MeshStandardMaterial({ color: 0xcdbb98, normalMap: tex.leatherNormal, normalScale: new THREE.Vector2(0.35, 0.35), roughnessMap: tex.stoneRough, roughness: 1 });
     this.plaster.userData.worldUV = 0.3;
     weathered(this.plaster, 'plaster');
+    const roofing = this.mats.roof(0xffffff);
+    delete roofing.userData.worldUV;
+    roofing.vertexColors = true;
+    this.tile = weathered(roofing, 'roof');
+    this.daub = this.plaster.clone();
+    this.daub.color.setHex(0xffffff);
+    this.daub.vertexColors = true;
+    this.daub.userData = { worldUV: 0.3 };
+    weathered(this.daub, 'plaster');
+    this.straw = new THREE.MeshStandardMaterial({ map: tex.strawMap, roughness: 1, vertexColors: true });
+    this.paving = createPavingMaterial(tex);
+    this.shared.add(this.tile).add(this.daub).add(this.straw).add(this.paving);
     this.shared.add(this.glow).add(this.ember).add(this.ashlar).add(this.dryAshlar).add(this.plaster);
   }
 
@@ -49,7 +66,7 @@ export class PropKit {
     this.shared.forEach((m) => this.relief(m as THREE.MeshStandardMaterial));
   }
   private relief(m: THREE.MeshStandardMaterial): void {
-    if (!this.bumps.size) ([[this.tex.stoneNormal, this.tex.stoneBump], [this.tex.oakNormal, this.tex.oakBump], [this.tex.leatherNormal, this.tex.leatherBump], [this.tex.roofNormal, this.tex.roofRough]] as const).forEach(([n, b]) => this.bumps.set(n, b));
+    if (!this.bumps.size) ([[this.tex.stoneNormal, this.tex.stoneBump], [this.tex.oakNormal, this.tex.oakBump], [this.tex.leatherNormal, this.tex.leatherBump], [this.tex.roofNormal, this.tex.roofRough], [this.tex.paveNormal, this.tex.paveMask]] as const).forEach(([n, b]) => this.bumps.set(n, b));
     const n = this.normals.get(m) ?? m.normalMap;
     const b = n && this.bumps.get(n);
     if (!n || !b) return;
