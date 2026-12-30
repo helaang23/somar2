@@ -21,26 +21,42 @@ export const HUMAN: BoneDef[] = build([
   ['chest', 'spine', 0, 1.25, 0],
   ['neck', 'chest', 0, 1.5, -0.01],
   ['head', 'neck', 0, 1.6, 0.005],
-  ['upperArmL', 'chest', 0.195, 1.42, 0],
-  ['foreArmL', 'upperArmL', 0.215, 1.145, 0],
+  ['upperArmL', 'chest', 0.175, 1.43, 0],
+  ['foreArmL', 'upperArmL', 0.205, 1.127, 0],
   ['handL', 'foreArmL', 0.22, 0.89, 0],
   ['shield', 'foreArmL', 0.2185, 0.98, 0],
   ['bow', 'handL', 0.22, 0.81, 0],
   ['nock', 'bow', 0.22, 0.81, -0.17],
   ['arrow', 'nock', 0.22, 0.81, -0.17],
-  ['upperArmR', 'chest', -0.195, 1.42, 0],
-  ['foreArmR', 'upperArmR', -0.215, 1.145, 0],
+  ['upperArmR', 'chest', -0.175, 1.43, 0],
+  ['foreArmR', 'upperArmR', -0.205, 1.127, 0],
   ['handR', 'foreArmR', -0.22, 0.89, 0],
   ['weapon', 'handR', -0.22, 0.81, 0],
   ['thighL', 'hips', 0.095, 0.92, 0],
-  ['shinL', 'thighL', 0.098, 0.5, 0],
+  ['shinL', 'thighL', 0.099, 0.48, 0],
   ['footL', 'shinL', 0.1, 0.08, 0],
   ['thighR', 'hips', -0.095, 0.92, 0],
-  ['shinR', 'thighR', -0.098, 0.5, 0],
+  ['shinR', 'thighR', -0.099, 0.48, 0],
   ['footR', 'shinR', -0.1, 0.08, 0],
   ['cape1', 'chest', 0, 1.46, -0.125],
   ['cape2', 'cape1', 0, 1.02, -0.17],
 ]);
+
+/**
+ * How far the shoulders of each build sit inside the wrist line, and how the leg runs from hip to
+ * ankle. Hands, gear and spine are the same on both, so every weapon fits either hand.
+ */
+export const FRAME = {
+  male: { shoulder: 0.02, hip: 0, knee: 0, ankle: 0 },
+  female: { shoulder: 0.048, hip: 0.006, knee: -0.013, ankle: -0.011 },
+} as const;
+
+/** The slighter frame: narrower shoulders, wider-set hips, thighs that slant in to the knee. */
+const SLIM: BoneDef[] = HUMAN.map((d) => {
+  const f = FRAME.female;
+  const by: Record<string, number> = { upperArm: FRAME.male.shoulder - f.shoulder, foreArm: (FRAME.male.shoulder - f.shoulder) * 0.44, thigh: f.hip, shin: f.knee, foot: f.ankle };
+  return { ...d, at: [d.at[0] + Math.sign(d.at[0]) * (by[d.name.slice(0, -1)] ?? 0), d.at[1], d.at[2]] };
+});
 
 export const HORSE: BoneDef[] = build([
   ['body', null, 0, 1.14, 0],
@@ -64,6 +80,7 @@ export const HORSE: BoneDef[] = build([
 ]);
 
 export const BONES: Record<RigKind, BoneDef[]> = { human: HUMAN, horse: HORSE };
+const defsOf = (kind: RigKind, slim: boolean): BoneDef[] => (slim && kind === 'human' ? SLIM : BONES[kind]);
 
 const indexOf = (defs: BoneDef[]): Record<string, number> => Object.fromEntries(defs.map((d, i) => [d.name, i]));
 export const HB = indexOf(HUMAN);
@@ -83,8 +100,8 @@ export interface BoneSet {
   byName: Record<string, THREE.Object3D>;
 }
 
-export function createBones(kind: RigKind): BoneSet {
-  const defs = BONES[kind];
+export function createBones(kind: RigKind, slim = false): BoneSet {
+  const defs = defsOf(kind, slim);
   const sockets: Record<string, THREE.Object3D> = {};
   const bones = defs.map((d) => {
     const b = new THREE.Bone();
@@ -108,13 +125,14 @@ export function createBones(kind: RigKind): BoneSet {
   return { bones, byName: { ...Object.fromEntries(bones.map((b) => [b.name, b])), ...sockets } };
 }
 
-const inverseCache = new Map<RigKind, THREE.Matrix4[]>();
+const inverseCache = new Map<string, THREE.Matrix4[]>();
 /** Bind rotations are identity, so inverse binds are plain translations shared by every rig. */
-export function boneInverses(kind: RigKind): THREE.Matrix4[] {
-  let inv = inverseCache.get(kind);
+export function boneInverses(kind: RigKind, slim = false): THREE.Matrix4[] {
+  const key = `${kind}${slim}`;
+  let inv = inverseCache.get(key);
   if (!inv) {
-    inv = BONES[kind].map((d) => new THREE.Matrix4().makeTranslation(-d.at[0], -d.at[1], -d.at[2]));
-    inverseCache.set(kind, inv);
+    inv = defsOf(kind, slim).map((d) => new THREE.Matrix4().makeTranslation(-d.at[0], -d.at[1], -d.at[2]));
+    inverseCache.set(key, inv);
   }
   return inv;
 }
@@ -152,8 +170,8 @@ export class Poser {
   public readonly set: BoneSet;
   private readonly rest: THREE.Vector3[];
 
-  constructor(public readonly kind: RigKind) {
-    this.set = createBones(kind);
+  constructor(public readonly kind: RigKind, public readonly slim = false) {
+    this.set = createBones(kind, slim);
     this.root.add(this.set.bones[0]);
     this.rest = this.set.bones.map((b) => b.position.clone());
   }

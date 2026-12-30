@@ -5,13 +5,14 @@ import { buildNeck } from '../game/BodyForm';
 import { Builder, S, hairOf, headLocal, headScale, only, skinOf, type Surface, type V3 } from '../game/MeshBuilder';
 import { valueNoise } from '../game/noise';
 import { LAYER } from '../game/SurfaceArrays';
-import { agedHair, braid, buildKnots, growHair, hairHex, hairline, hasHair } from './hairBuilder';
-import { BEARD_STYLES, HAIR_PALETTE, IRIS_PALETTE, MARKINGS, SKIN_PALETTE } from './faceDna';
+import { beardCover, beardPlait, buildSolidBeard, growBeard, hasBeard } from './beardBuilder';
+import { agedHair, buildKnots, growHair, hairHex, hairline, hasHair } from './hairBuilder';
+import { BEARD_STYLES, HAIR_PALETTE, IRIS_PALETTE, MARKINGS, SKIN_PALETTE, safeFace } from './faceDna';
 
 /** Facial poses blended on top of the sculpted face, in morph target order. */
 export const EXPRESSIONS = ['jaw', 'smile', 'frown', 'blink', 'brow'] as const;
 export type Expression = (typeof EXPRESSIONS)[number];
-type Pose = Record<Expression, number>;
+export type Pose = Record<Expression, number>;
 const NEUTRAL: Pose = { jaw: 0, smile: 0, frown: 0, blink: 0, brow: 0 };
 
 const CY = 1.7;
@@ -29,21 +30,40 @@ export class FaceShape {
   public readonly old: number;
   private readonly k: Record<string, number>;
 
-  constructor(public readonly d: FaceDNA, public readonly lite = false, public readonly tones?: { skin: number; hair: number }) {
+  /** Eye opening, half width against half height of the ball. */
+  public readonly eyeWide: number;
+  /** 1 on a man's skull, 0 on a woman's. */
+  private readonly man: number;
+  public readonly d: FaceDNA;
+
+  /**
+   * Resting layout, measured on a skull running from +0.118 (crown) to -0.102 (point of the chin):
+   * eyes halfway, brow, base of the nose and chin a third of the face apart, lips parting a third
+   * of the way down from nose to chin, eyes one eye apart in a head five eyes wide, nostrils under
+   * the inner corners and the mouth's corners under the pupils. Sliders move features a limited way
+   * from there, and the last lines keep any mix of them from colliding.
+   */
+  constructor(dna: FaceDNA, public readonly lite = false, public readonly tones?: { skin: number; hair: number }) {
+    const d = safeFace(dna);
+    this.d = d;
     const k = (key: keyof FaceDNA): number => (d[key] as number) - 0.5;
     this.k = Object.fromEntries(Object.entries(d).filter(([, v]) => typeof v === 'number').map(([n]) => [n, k(n as keyof FaceDNA)]));
+    const man = d.gender === 'male' ? 1 : 0;
+    this.man = man;
     this.old = smoothstep(d.age, 34, 74);
     const child = smoothstep(16 - d.age, 0, 12);
-    this.up = 1 + this.k.foreheadHeight * 0.26 + child * 0.06;
-    this.down = 1 + this.k.chinLength * 0.38 - child * 0.16;
-    this.eyeX = 0.0315 + this.k.eyeSpacing * 0.013;
-    this.eyeY = 0.0095 + this.k.eyeHeight * 0.016 - child * 0.006;
-    this.eyeR = 0.0126 * (1 + this.k.eyeSize * 0.42 + child * 0.12);
-    this.browY = this.eyeY + 0.0205 + this.k.browHeight * 0.011;
-    this.noseY = -0.0215 - this.k.noseLength * 0.017;
-    this.mouthY = Math.min(this.noseY - 0.021, -0.0535 - this.k.mouthHeight * 0.013);
-    this.mouthW = 0.0225 + this.k.mouthWidth * 0.015;
+    this.up = 1 + this.k.foreheadHeight * 0.18 + child * 0.06;
+    this.down = 1 + this.k.chinLength * 0.26 - child * 0.16;
+    this.eyeX = lerp(0.0303, 0.0308, man) + this.k.eyeSpacing * 0.0085;
+    this.eyeY = 0.0085 + this.k.eyeHeight * 0.01 - child * 0.006;
+    this.eyeWide = 1.2 + (d.eyeWidth - 0.5) * 0.26;
+    // The openings never touch over the nose nor run round the temple
+    this.eyeR = Math.min(0.0125 * (1 + this.k.eyeSize * 0.3 + child * 0.12), (this.eyeX - 0.0105) / this.eyeWide);
+    this.browY = this.eyeY + lerp(0.0186, 0.0158, man) + this.k.browHeight * 0.009;
+    this.noseY = lerp(-0.0238, -0.0255, man) - this.k.noseLength * 0.013;
     this.chinY = this.fromBase(-0.093);
+    this.mouthY = clamp(-0.0608 - this.k.mouthHeight * 0.01 - this.k.noseLength * 0.005, this.chinY + 0.026, this.noseY - 0.031);
+    this.mouthW = Math.min(lerp(0.0278, 0.0295, man) + this.k.mouthWidth * 0.011, this.section(this.mouthY)[0] * 0.62);
   }
 
   /** Stretches forehead and chin; everything between brow and mouth keeps its height. */
@@ -59,24 +79,25 @@ export class FaceShape {
     // Rounder below than an ellipse: a full jaw running into a blunt chin
     const s = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(b) / 0.118, b < 0 ? 2.35 : 2)), b < 0 ? 0.4 : 0.44);
     const k = this.k;
-    let rx = 0.0765 * (1 + k.faceWidth * 0.17);
+    let rx = 0.0765 * (1 + k.faceWidth * 0.13);
     let rz = 0.094;
     if (b < 0) {
       const t = Math.pow(-b / 0.118, 1.5);
-      rx *= 1 - (0.265 - k.jawWidth * 0.2) * t;
+      rx *= 1 - (0.285 - this.man * 0.035 - k.jawWidth * 0.15) * t;
       rz *= 1 - 0.07 * t;
     }
     // Jaw corners sit higher or lower with the jaw angle; the chin has its own width
-    rx *= 1 + bump(0, b + 0.062 - k.jawAngle * 0.03, 1, 0.024) * (0.035 + k.jawWidth * 0.22);
-    rx *= 1 + bump(0, b + 0.104, 1, 0.016) * (0.06 + k.chinWidth * 0.46);
-    rx *= 1 + bump(0, b + 0.012 - k.cheekHeight * 0.02, 1, 0.022) * 0.02;
+    // On a man they are square and nearly as wide as the cheekbones; on a woman the line runs in a soft V
+    rx *= 1 + bump(0, b + 0.064 - k.jawAngle * 0.022, 1, 0.022) * (0.02 + this.man * 0.055 + k.jawWidth * 0.16);
+    rx *= 1 + bump(0, b + 0.104, 1, 0.016) * (0.03 + this.man * 0.05 + k.chinWidth * 0.34);
+    rx *= 1 + bump(0, b + 0.012 - k.cheekHeight * 0.016, 1, 0.034) * 0.022;
     return [rx * s, rz * s];
   }
   /** Forward relief of the face at a point, before expressions. */
   private relief(x: number, y: number, e: Pose): number {
     const k = this.k;
     const ax = Math.abs(x);
-    const nw = 1 + k.noseWidth * 0.75;
+    const nw = 1 + k.noseWidth * 0.5;
     const bridgeTop = this.eyeY + 0.006;
     let d = 0;
     // Nose: bridge from brow to tip, tip, wings
@@ -87,38 +108,55 @@ export class FaceShape {
     const hump = Math.sin(run * Math.PI) * k.noseBridge * 0.009;
     d += Math.exp(-Math.pow(x / ((0.0072 + run * 0.0048) * nw), 2)) * onNose * (0.0068 + run * (0.0098 + k.noseTip * 0.011) + hump);
     d += bump(x, y - this.noseY - k.noseAngle * 0.008, 0.0098 * nw, 0.0092) * (0.0052 + k.noseTip * 0.008);
-    d += bump(ax - 0.0102 * nw, y - this.noseY - 0.0002, 0.0056 * (1 + k.nostril * 0.6), 0.0066) * (0.0078 + k.nostril * 0.008);
+    // The wings end under the inner corners of the eyes
+    const wing = this.wing;
+    d += bump(ax - wing + 0.0042, y - this.noseY - 0.0002, 0.0054 * (1 + k.nostril * 0.35), 0.0068) * (0.0088 + k.nostril * 0.006);
     // Eye sockets, brow ridge, temples
-    d -= bump(ax - this.eyeX, y - this.eyeY, 0.0192, 0.0128) * (0.0132 + k.eyeDepth * 0.009);
+    d -= bump(ax - this.eyeX, y - this.eyeY, 0.0192, 0.0128) * (0.0138 + k.eyeDepth * 0.006);
     d -= bump(ax - 0.0125, y - this.eyeY - 0.004, 0.0065, 0.011) * 0.0042;
-    d += bump(ax - this.eyeX * 0.95, y - this.browY - 0.001, 0.024, 0.0112) * (0.0056 + (this.d.gender === 'male' ? 0.0022 : 0));
+    d += bump(ax - this.eyeX * 0.95, y - this.browY - 0.001, 0.024, 0.0112) * (0.0048 + this.man * 0.0036);
+    // A man's glabella joins the ridges and his forehead leans back above them; a woman's rounds out in two low swells
+    d += bump(x, y - this.browY + 0.001, 0.012, 0.009) * 0.0022 * this.man;
+    d -= smoothstep(y, this.browY + 0.012, this.browY + 0.06) * 0.0035 * this.man;
+    d += bump(ax - 0.021, y - this.browY - 0.031, 0.023, 0.021) * 0.0034 * (1 - this.man);
     // Cheekbones above, hollows below
-    d += bump(ax - 0.046, y + 0.011 - k.cheekHeight * 0.018, 0.021, 0.0155) * (0.0046 + k.faceWidth * 0.004 + e.smile * 0.0045);
-    d -= bump(ax - 0.046, y + 0.043, 0.018, 0.02) * (0.0015 + k.cheekDepth * 0.013 + this.old * 0.003);
+    d += bump(ax - 0.047, y + 0.0125 - (1 - this.man) * 0.0025 - k.cheekHeight * 0.014, 0.021, 0.0155) * (0.0052 + (1 - this.man) * 0.0012 + k.faceWidth * 0.004 + e.smile * 0.0045);
+    d -= bump(ax - 0.046, y + 0.043, 0.018, 0.02) * (0.0012 + this.man * 0.0012 + k.cheekDepth * 0.008 + this.old * 0.003);
+    // The mouth lies on the round of the teeth: full in the middle, falling back to its corners
+    d += Math.exp(-Math.pow(x / 0.022, 2)) * bump(0, y - this.mouthY + 0.001, 1, 0.016) * 0.0012;
     // Lips
     const c = this.mouthLift(x, e);
     const mw = this.mouthW * (1 + e.smile * 0.16);
     const span = 1 - smoothstep(ax, mw * 0.55, mw * 1.06);
     const { uh, lh } = this.lips(ax / mw);
-    d += span * Math.exp(-Math.pow((y - c - uh * 0.95) / uh, 2)) * (0.0034 + k.upperLip * 0.0052);
+    d += span * Math.exp(-Math.pow((y - c - uh * 0.95) / uh, 2)) * (0.0032 + k.upperLip * 0.0042);
     d += span * Math.exp(-Math.pow((y - c + lh) / lh, 2)) * (0.0042 + k.lowerLip * 0.0056);
     d -= span * Math.exp(-Math.pow((y - c) / 0.0015, 2)) * (0.004 + e.jaw * 0.012);
-    d -= bump(ax - mw, y - c, 0.006, 0.006) * 0.0022;
+    d -= bump(ax - mw, y - c, 0.0065, 0.006) * 0.0032;
     d -= bump(x, y - (this.mouthY + this.noseY) / 2, 0.0036, 0.007) * 0.0016;
     // Chin and the crease above it
-    d += bump(x, y - this.chinY, 0.025 * (1 + k.chinWidth * 0.8), 0.0185) * (0.0082 + k.chinProtrusion * 0.02);
+    d += bump(x, y - this.chinY, 0.025 * (1 + k.chinWidth * 0.8), 0.0185) * (0.0092 + this.man * 0.0008 + k.chinProtrusion * 0.012);
     d -= bump(x, y - (this.mouthY + this.chinY) / 2 - 0.002, 0.02, 0.008) * 0.0026;
     // Age: folds from nose to mouth, bags under the eyes
-    const fold = Math.abs(ax - lerp(0.017, 0.029, clamp((this.noseY - y) / 0.03, 0, 1)));
+    const fold = Math.abs(ax - lerp(this.wing + 0.003, this.mouthW + 0.006, clamp((this.noseY - y) / 0.03, 0, 1)));
     d -= Math.exp(-Math.pow(fold / 0.0028, 2)) * bump(0, y - this.noseY + 0.014, 1, 0.014) * (0.0005 + this.old * 0.0023 + e.smile * 0.003);
     d += bump(ax - this.eyeX, y - this.eyeY + 0.0145, 0.012, 0.004) * this.old * 0.003;
     return d;
+  }
+  /** Middle, size and half height of the ear: its top level with the brow, its lobe with the base of the nose. */
+  public get ear(): { y: number; s: number; h: number } {
+    const s = 0.84 + this.d.earSize * 0.32;
+    return { y: -0.0115 + (this.d.earHeight - 0.5) * 0.014, s, h: 0.0285 * s };
+  }
+  /** Outer edge of the nostrils. */
+  public get wing(): number {
+    return Math.max(0.0115, (0.0166 - (1 - this.man) * 0.0002) * (1 + this.k.noseWidth * 0.42 + this.k.nostril * 0.12));
   }
   /** Half heights of the lips at a share of the mouth's width: a bow above, fullest in the middle below. */
   public lips(u: number): { uh: number; lh: number } {
     const a = Math.min(1, Math.abs(u));
     const bow = 0.86 + 0.2 * Math.exp(-Math.pow((a - 0.24) / 0.17, 2)) - 0.5 * a * a;
-    return { uh: (0.0046 + this.k.upperLip * 0.0048) * bow, lh: (0.0056 + this.k.lowerLip * 0.0056) * (1.04 - 0.62 * a * a) };
+    return { uh: (0.0054 + this.k.upperLip * 0.0048) * bow, lh: (0.0062 + this.k.lowerLip * 0.0056) * (1.04 - 0.62 * a * a) };
   }
   public mouthLift(x: number, e: Pose): number {
     const u = Math.min(1.4, Math.abs(x) / this.mouthW);
@@ -169,14 +207,14 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
   const beard = hairOf(beardTone);
   const browTone = new THREE.Color(aged(d.browColor));
   const style = BEARD_STYLES[d.beardStyle % BEARD_STYLES.length];
-  const neck = 0.9 + d.build * 0.16 + d.muscle * 0.1 - (d.gender === 'female' ? 0.09 : 0);
+  const neck = 0.915 + d.build * 0.16 + d.muscle * 0.1 - (d.gender === 'female' ? 0.09 : 0);
 
   const lite = f.lite;
   const q = (h: number, l: number): number => (lite ? l : h);
   // The neck belongs to the body's proportions, not to the head's
   const fit = b.warp;
   b.warp = null;
-  buildNeck(b, skin, neck, q(18, 10));
+  buildNeck(b, skin, neck, q(20, 10), d.gender === 'female' ? 1 : 0);
   b.warp = fit;
   const edge = hairline(f);
 
@@ -194,6 +232,8 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
     return Math.PI * Math.sign(u) * Math.pow(Math.abs(u), 1.62);
   };
   const white = new THREE.Color();
+  // Skin under a grown beard is dark with roots
+  const rooted = !f.tones && hasBeard(d) ? beardCover(f) : null;
   const stubble = style === 'stubble' ? 0.5 : style === 'none' || d.gender === 'female' ? (d.gender === 'male' && d.age > 18 ? 0.17 : 0) : 0.34;
   const paintFace = (at: THREE.Vector3, c: THREE.Color): void => {
     const p = headLocal(at, _l);
@@ -215,11 +255,11 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
     c.multiplyScalar(1 - socket);
     c.r *= 1 - socket * 0.2 - under * 0.05; c.b *= 1 + socket * 0.14 + under * 0.05;
     // Soft shade beside the nose, under the lip, the cheekbone and the jaw
-    c.multiplyScalar(1 - (bump(ax - 0.0185, y - f.noseY - 0.003, 0.0062, 0.012) * 0.09 + bump(x, y - f.mouthY + 0.0125, 0.016, 0.005) * 0.2 + bump(ax - 0.05, y + 0.044, 0.018, 0.02) * 0.1) * face);
+    c.multiplyScalar(1 - (bump(ax - f.wing - 0.004, y - f.noseY - 0.003, 0.0062, 0.012) * 0.09 + bump(x, y - f.mouthY + 0.0125, 0.016, 0.005) * 0.2 + bump(ax - 0.05, y + 0.044, 0.018, 0.02) * 0.1) * face);
     c.multiplyScalar(1 - smoothstep(-y, 0.085, 0.112) * 0.38);
     c.r *= 1 + lip * (d.gender === 'female' ? 0.1 : 0.02); c.g *= 1 - lip * (d.gender === 'female' ? 0.36 : 0.22); c.b *= 1 - lip * (d.gender === 'female' ? 0.28 : 0.18);
     c.multiplyScalar(1 - line * q(0.62, 0.78));
-    c.multiplyScalar(1 - bump(ax - 0.0085, y - f.noseY + 0.0075, 0.0034, 0.0022) * 0.6 * face);
+    c.multiplyScalar(1 - bump(ax - f.wing * 0.6, y - f.noseY + 0.0075, 0.0034, 0.0022) * 0.6 * face);
     // Weathered skin: faint blotches and warmth, never one flat tone
     const mottle = valueNoise(p.x * 95 + 9, y * 95 + p.z * 60, 41) - 0.5;
     c.multiplyScalar(1 + mottle * 0.13);
@@ -232,7 +272,8 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
     }
     const jawline = smoothstep(-y, 0.03, 0.062) * smoothstep(p.z, -0.012, 0.03);
     const lipArea = Math.max(jawline, bump(x, y - (mouth + f.noseY) / 2 - 0.001, f.mouthW, 0.0055) * face);
-    if (stubble) c.lerp(white.set(beardTone), stubble * lipArea * (1 - lip));
+    if (rooted) c.lerp(white.set(beardTone).multiplyScalar(0.62), rooted(Math.atan2(p.x, p.z - 0.008), y) * 0.86 * (1 - lip));
+    else if (stubble) c.lerp(white.set(beardTone), stubble * lipArea * (1 - lip));
     // Roots show through the skin along the hairline, so hair never starts as a hard rim
     if (edge) {
       const root = edge(Math.atan2(p.x, p.z - 0.008)) + (valueNoise(p.x * 420, p.y * 260 + p.z * 420, 9) - 0.5) * 0.012;
@@ -248,7 +289,7 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
     const at = f.front(sd * f.eyeX, f.eyeY, NEUTRAL);
     const R = f.eyeR;
     const c: V3 = [at[0], at[1], at[2] - R * q(0.66, 0.44)];
-    const wide = 1.17 + (d.eyeWidth - 0.5) * 0.34;
+    const wide = f.eyeWide;
     const iris = IRIS_PALETTE[d.irisColor % IRIS_PALETTE.length];
     const whiteOfEye = new THREE.Color(0xd3c8ba).multiplyScalar(0.6 + d.sclera * 0.36);
     // At rest the lid covers about a sixth of the iris; the slider opens or narrows it from there
@@ -363,9 +404,10 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
     }
 
     // Ears: rolled rim, inner ridge, the hollow with its small flap in front, and a soft lobe
-    const es = 0.72 + d.earSize * 0.4;
-    const earAt = f.at((d.earHeight - 0.5) * 0.022 - 0.004, sd * 1.72, NEUTRAL, -0.002);
-    const flare = 0.12 + d.earAngle * 0.62;
+    const ear = f.ear;
+    const es = ear.s;
+    const earAt = f.at(ear.y, sd * 1.72, NEUTRAL, -0.002);
+    const flare = 0.12 + d.earAngle * 0.5;
     const AR = q(12, 6);
     const AC = q(25, 13);
     b.grid(AR, AC, (i, j) => {
@@ -396,76 +438,15 @@ function sculpt(b: Builder, f: FaceShape, e: Pose, covered: boolean): void {
     });
   });
 
-  buildBeard(b, f, e, style, beard);
+  // As with hair: solid on a soldier's own mesh, grown strand by strand for a named face
+  if (f.tones) buildSolidBeard(b, f, e, beard);
+  else beardPlait(b, f, e, beard);
   if (!covered) {
     buildKnots(b, f, hair);
     // Soldiers carry their hair on their own mesh; a named face wears it as a mesh of its own
     if (f.tones) growHair(b, f, hair, true);
   }
   buildMarking(b, f, e, skinHex);
-}
-
-function buildBeard(b: Builder, f: FaceShape, e: Pose, style: (typeof BEARD_STYLES)[number], hair: Surface): void {
-  if (f.d.gender === 'female' || f.d.age < 16 || style === 'none' || style === 'stubble') return;
-  const lite = f.lite;
-  const fade = (R: number) => (_p: THREE.Vector3, i: number, j: number, c: THREE.Color): void => { c.multiplyScalar(lerp(0.62, 1.22, i / (R - 1)) * (0.8 + 0.4 * valueNoise(j * 1.9, i * 0.5, 21))); };
-  const whisker = (i: number, j: number): number => (valueNoise(j * 1.7, i * 0.6, 11) - 0.5) * 0.003;
-  const shell = (half: number, inner: number, depth: number, hang: number, fork = 0): void => {
-    const R = lite ? 7 : 13;
-    const C = lite ? 15 : 31;
-    b.grid(R, C, (i, j) => {
-      const u = (j / (C - 1)) * 2 - 1;
-      const a = u * half;
-      const t = i / (R - 1);
-      // Upper edge: under the lip in front, climbing the cheek to the ear
-      const side = smoothstep(Math.abs(a), 0.3, 1.25);
-      const top = lerp(f.mouthY - 0.0135, 0.002, Math.pow(side, 1.35));
-      const low = f.chinY - 0.012;
-      const y = lerp(top, low, Math.min(1, t * 1.5));
-      const edge = Math.min(1, t * 5) * Math.min(1, (1 - Math.abs(u)) * 5 + (inner ? 0 : 0.3));
-      const p = f.at(y, a, e, (0.0008 + depth * edge * (0.86 + 0.14 * Math.sin(j * 2.1 + i * 0.35))) + whisker(i, j) * edge);
-      const drop = Math.max(0, t - 0.62) / 0.38;
-      const front = Math.pow(Math.max(0, Math.cos(a * 0.92)), 1.15);
-      const split = fork ? 1 - fork * Math.exp(-Math.pow(p[0] / 0.007, 2)) * 0.75 : 1;
-      // Uneven locks along the lower edge
-      p[1] -= drop * (hang * front * split + 0.006 * (0.5 + 0.5 * Math.sin(j * 2.1)));
-      const pinch = 1 - drop * drop * (0.18 + hang * (half < 1 ? 14 : 5));
-      p[0] = p[0] * Math.max(0.24, pinch) + (fork ? Math.sign(p[0]) * drop * 0.006 : 0);
-      p[2] -= drop * (0.012 - hang * 0.06) * (1 - front * 0.4);
-      return p;
-    }, { surf: hair, weights: only(H), from: [0, CY - 0.05, 0.01], paint: fade(R) });
-  };
-  const moustache = (droop: number, size: number): void =>
-    [1, -1].forEach((sd) =>
-      b.grid(6, 11, (i, j) => {
-        const t = j / 10;
-        const v = (i / 5) * 2 - 1;
-        const x = 0.0012 + t * f.mouthW * 1.18;
-        const w = 0.0048 * size * (1 - t * 0.55);
-        const y = lerp(f.noseY - 0.0085, f.mouthLift(x, e) + 0.0055, 0.42) - t * t * (0.007 + droop) + v * w;
-        return f.front(sd * x, y, { ...e, jaw: 0 }, 0.0034 + (1 - v * v) * 0.0046 * size + whisker(i, j) * 0.5);
-      }, { surf: hair, weights: only(H), from: [0, CY - 0.04, 0] }));
-  switch (style) {
-    case 'short': shell(1.5, 0, 0.0048, 0.004); moustache(0, 0.85); return;
-    case 'goatee': shell(0.36, 1, 0.0062, 0.024); moustache(0.004, 0.8); return;
-    case 'moustache': moustache(0.013, 1.25); return;
-    case 'full': shell(1.5, 0, 0.0095, 0.058); moustache(0.004, 1.15); return;
-    case 'forked': shell(1.5, 0, 0.0092, 0.082, 1); moustache(0.009, 1.15); return;
-    case 'braided': {
-      shell(1.5, 0, 0.009, 0.045); moustache(0.007, 1.1);
-      const y = CY + f.chinY - 0.055 - e.jaw * 0.011;
-      braid(b, [0, y, 0.082], [0, y - 0.085, 0.092], 0.0115, hair, H, 7);
-      return;
-    }
-    case 'sideburns':
-      [1, -1].forEach((sd) => b.grid(10, 7, (i, j) => {
-        const t = i / 9;
-        const span = (0.12 + t * 0.4) * Math.min(1, 0.35 + (1 - t) * 2.6);
-        const a = sd * (1.4 - t * 0.05 - (j / 6) * span);
-        const w = Math.sin((j / 6) * Math.PI);
-        return f.at(lerp(0.02, f.mouthY - 0.012, t), a, e, 0.0008 + 0.0062 * w * Math.min(1, (1 - t) * 6) + whisker(i, j) * 0.6);
-      }, { surf: hair, weights: only(H), from: [0, CY - 0.02, 0] }));
-  }
 }
 
 function buildMarking(b: Builder, f: FaceShape, e: Pose, skinHex: number): void {
@@ -530,13 +511,39 @@ export function buildFaceGeometry(dna: FaceDNA, covered: boolean, animated = tru
   return g;
 }
 
-/** Hair for a face: its own mesh, for the one see-through material. `bulk` clears a cloak or mantle on the shoulders. */
-export function buildHairGeometry(dna: FaceDNA, lite: boolean, bulk: boolean): THREE.BufferGeometry | null {
-  if (!hasHair(dna)) return null;
+/** Poses that move a beard. */
+export const BEARD_POSES = ['jaw', 'smile', 'frown'] as const;
+
+/**
+ * Hair and beard for a face: their own mesh, for the one see-through material. `bulk` clears a cloak
+ * or mantle on the shoulders; under a helmet only the beard is left. On an animated face the beard
+ * follows the jaw through morph targets in the order of BEARD_POSES.
+ */
+export function buildHairGeometry(dna: FaceDNA, lite: boolean, bulk: boolean, covered = false, animated = false): THREE.BufferGeometry | null {
+  const crown = !covered && hasHair(dna);
+  const beard = hasBeard(dna);
+  if (!crown && !beard) return null;
+  const f = new FaceShape(dna, lite);
   const b = new Builder();
-  growHair(b, new FaceShape(dna, lite), hairOf(hairHex(dna)), false, bulk ? 1 : 0);
+  if (crown) growHair(b, f, hairOf(hairHex(dna)), false, bulk ? 1 : 0);
+  const tone = hairOf(agedHair(dna, HAIR_PALETTE[dna.beardColor % HAIR_PALETTE.length]));
+  if (beard) growBeard(b, f, NEUTRAL, tone, bulk ? 1 : 0);
   const g = b.build();
   g.clearGroups();
+  if (beard && animated) {
+    const base = g.attributes.position.array as Float32Array;
+    g.morphTargetsRelative = true;
+    g.morphAttributes.position = BEARD_POSES.map((name) => {
+      const q = new Builder();
+      q.quick = true;
+      growBeard(q, f, { ...NEUTRAL, [name]: 1 }, tone, bulk ? 1 : 0);
+      const p = q.positions();
+      const full = new Float32Array(base.length);
+      const start = base.length - p.length;
+      for (let i = 0; i < p.length; i++) full[start + i] = p[i] - base[start + i];
+      return new THREE.BufferAttribute(full, 3);
+    });
+  }
   // Only the character shader reads these
   g.deleteAttribute('aSurf');
   g.deleteAttribute('aWave');

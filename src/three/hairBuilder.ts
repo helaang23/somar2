@@ -31,17 +31,17 @@ interface HairCut {
 
 const CUTS: Record<StyleId, HairCut | null> = {
   bald: null,
-  short: { front: 0.07, burn: -0.014, back: -0.05, to: 'down', n: 160, len: [0.034, 0.07], w: 0.0105, lift: 0.005, fringe: 0.02 },
-  slicked: { front: 0.073, burn: -0.008, back: -0.062, to: 'back', n: 120, len: [0.07, 0.12], w: 0.0105, lift: 0.0062 },
-  wavy: { front: 0.069, burn: -0.012, back: -0.06, to: 'down', n: 70, len: [0.06, 0.1], w: 0.0125, lift: 0.0115, curl: 0.35, fringe: 0.012, fall: { n: 64, low: [1.5, 1.575], from: 0.55, wave: 1.5 } },
-  long: { front: 0.071, burn: -0.012, back: -0.06, to: 'down', n: 56, len: [0.07, 0.12], w: 0.0115, lift: 0.0085, curl: 0.1, fringe: 0.004, fall: { n: 84, low: [1.33, 1.46], from: 0.5, wave: 0.8 } },
-  bun: { front: 0.072, burn: -0.006, back: -0.055, to: 'back', n: 130, len: [0.09, 0.15], w: 0.0105, lift: 0.0046 },
-  warrior_braids: { front: 0.072, burn: -0.01, back: -0.06, to: 'back', n: 84, len: [0.08, 0.13], w: 0.011, lift: 0.0062, fall: { n: 40, low: [1.36, 1.46], from: -0.35, wave: 0.6 } },
-  braided: { front: 0.072, burn: -0.008, back: -0.058, to: 'back', n: 125, len: [0.09, 0.15], w: 0.0105, lift: 0.005 },
-  bowl: { front: 0.062, burn: -0.01, back: -0.045, to: 'down', n: 135, len: [0.07, 0.11], w: 0.0115, lift: 0.0098, fringe: 0.017 },
-  topknot: { front: 0.076, burn: 0.004, back: -0.03, to: 'up', n: 90, len: [0.07, 0.12], w: 0.0095, lift: 0.0036 },
-  shaved_sides: { front: 0.071, burn: 0.002, back: -0.048, to: 'back', n: 74, len: [0.06, 0.1], w: 0.0115, lift: 0.0125, crest: true },
-  curly: { front: 0.066, burn: -0.012, back: -0.058, to: 'down', n: 170, len: [0.03, 0.052], w: 0.0115, lift: 0.0155, curl: 1, fringe: 0.012 },
+  short: { front: 0.087, burn: -0.014, back: -0.05, to: 'down', n: 160, len: [0.034, 0.07], w: 0.0105, lift: 0.005, fringe: 0.02 },
+  slicked: { front: 0.089, burn: -0.008, back: -0.062, to: 'back', n: 120, len: [0.07, 0.12], w: 0.0105, lift: 0.0062 },
+  wavy: { front: 0.086, burn: -0.012, back: -0.06, to: 'down', n: 70, len: [0.06, 0.1], w: 0.0125, lift: 0.0115, curl: 0.35, fringe: 0.012, fall: { n: 64, low: [1.5, 1.575], from: 0.55, wave: 1.5 } },
+  long: { front: 0.087, burn: -0.012, back: -0.06, to: 'down', n: 56, len: [0.07, 0.12], w: 0.0115, lift: 0.0085, curl: 0.1, fringe: 0.004, fall: { n: 84, low: [1.33, 1.46], from: 0.5, wave: 0.8 } },
+  bun: { front: 0.088, burn: -0.006, back: -0.055, to: 'back', n: 130, len: [0.09, 0.15], w: 0.0105, lift: 0.0046 },
+  warrior_braids: { front: 0.088, burn: -0.01, back: -0.06, to: 'back', n: 84, len: [0.08, 0.13], w: 0.011, lift: 0.0062, fall: { n: 40, low: [1.36, 1.46], from: -0.35, wave: 0.6 } },
+  braided: { front: 0.088, burn: -0.008, back: -0.058, to: 'back', n: 125, len: [0.09, 0.15], w: 0.0105, lift: 0.005 },
+  bowl: { front: 0.079, burn: -0.01, back: -0.045, to: 'down', n: 135, len: [0.07, 0.11], w: 0.0115, lift: 0.0098, fringe: 0.017 },
+  topknot: { front: 0.092, burn: 0.004, back: -0.03, to: 'up', n: 90, len: [0.07, 0.12], w: 0.0095, lift: 0.0036 },
+  shaved_sides: { front: 0.087, burn: 0.002, back: -0.048, to: 'back', n: 74, len: [0.06, 0.1], w: 0.0115, lift: 0.0125, crest: true },
+  curly: { front: 0.083, burn: -0.012, back: -0.058, to: 'down', n: 170, len: [0.03, 0.052], w: 0.0115, lift: 0.0155, curl: 1, fringe: 0.012 },
 };
 const styleOf = (d: FaceDNA): StyleId => HAIR_STYLES[d.hairStyle % HAIR_STYLES.length];
 export const hasHair = (d: FaceDNA): boolean => CUTS[styleOf(d)] !== null;
@@ -51,9 +51,9 @@ export const agedHair = (d: FaceDNA, hex: number): number =>
   new THREE.Color(hex).lerp(new THREE.Color(0xb9b4ac), smoothstep(d.age, 44, 76) * 0.85).getHex();
 
 /** Room the ear takes on the side of the head: centre angle and height, half width and half height. */
-const earOf = (d: FaceDNA): { a: number; y: number; w: number; h: number } => {
-  const s = 0.72 + d.earSize * 0.4;
-  return { a: 1.78, y: (d.earHeight - 0.5) * 0.022 - 0.004, w: 0.2 * s, h: 0.029 * s };
+const earOf = (f: FaceShape): { a: number; y: number; w: number; h: number } => {
+  const { y, s, h } = f.ear;
+  return { a: 1.78, y, w: 0.2 * s, h: h + 0.0005 };
 };
 
 /**
@@ -65,13 +65,13 @@ export function hairline(f: FaceShape): ((a: number) => number) | null {
   const cut = CUTS[id];
   if (!cut) return null;
   const front = f.fromBase(cut.front);
-  const ear = earOf(f.d);
+  const ear = earOf(f);
   const over = ear.y + ear.h + 0.0055;
   return (a) => {
     const A = Math.abs(a);
     const ragged = (valueNoise(a * 9 + 40, 3, 5) - 0.5) * 0.006 + (valueNoise(a * 31 + 9, 7, 5) - 0.5) * 0.003;
     // Temples recede a little; the brow line dips in the middle
-    const corner = Math.exp(-Math.pow((A - 0.66) / 0.24, 2)) * (id === 'bowl' ? 0 : 0.008) - Math.exp(-Math.pow(A / 0.22, 2)) * 0.003;
+    const corner = Math.exp(-Math.pow((A - 0.66) / 0.24, 2)) * (id === 'bowl' ? 0 : 0.0055) - Math.exp(-Math.pow(A / 0.22, 2)) * 0.003;
     let y = lerp(front + corner, cut.burn, smoothstep(A, 0.86, 1.36));
     y = lerp(y, over, smoothstep(A, ear.a - ear.w - 0.14, ear.a - ear.w + 0.02));
     y = lerp(y, lerp(cut.back * 0.55, cut.back, smoothstep(A, 2.2, 2.75)), smoothstep(A, ear.a + ear.w, ear.a + ear.w + 0.26));
@@ -86,11 +86,11 @@ const TORSO: [number, number, number, number][] = [
 ];
 const at = new THREE.Vector3();
 /** Pushes a point in body space out of the skull, the ears, the neck and the shoulders. */
-function settle(p: THREE.Vector3, f: FaceShape, off: number, bulk: number): void {
+export function settle(p: THREE.Vector3, f: FaceShape, off: number, bulk: number): void {
   headLocal(p, at);
   const y = at.y - CY;
   if (y > -0.108 && y < 0.1) {
-    const ear = earOf(f.d);
+    const ear = earOf(f);
     const a = Math.atan2(at.x, at.z - 0.008);
     const bulge = 0.0145 * Math.exp(-Math.pow((Math.abs(a) - ear.a - 0.03) / 0.36, 4)) * Math.exp(-Math.pow((y - ear.y) / 0.044, 4));
     const m = off + bulge;
@@ -108,7 +108,9 @@ function settle(p: THREE.Vector3, f: FaceShape, off: number, bulk: number): void
   const [lo, hi] = [TORSO[i], TORSO[i + 1]];
   const t = clamp((p.y - lo[0]) / (hi[0] - lo[0]), 0, 1);
   const grow = off * 0.7 + bulk * 0.03 * smoothstep(1.55 - p.y, 0, 0.06);
-  const rx = lerp(lo[1], hi[1], t) + grow;
+  // The slighter frame carries its shoulders further in
+  const slim = lerp(f.d.gender === 'female' ? 0.84 : 0.95, 1, smoothstep(p.y, 1.47, 1.53));
+  const rx = lerp(lo[1], hi[1], t) * slim + grow;
   const side = p.z < 0.004 ? -1 : 1;
   const rz = lerp(side > 0 ? lo[2] : lo[3], side > 0 ? hi[2] : hi[3], t) + grow;
   const u = Math.abs(p.x) / rx;
@@ -120,7 +122,7 @@ function settle(p: THREE.Vector3, f: FaceShape, off: number, bulk: number): void
 
 interface Growth { b: Builder; f: FaceShape; cut: HairCut; id: StyleId; hair: Surface; edge: (a: number) => number; lite: boolean; solid: boolean; bulk: number }
 
-const wild = (n: number, k: number): number => { const s = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
+export const wild = (n: number, k: number): number => { const s = Math.sin(n * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
 const heightOf = (g: Growth, v: THREE.Vector3): number => (v.y > 0 ? v.y * g.f.fromBase(0.118) : v.y * 0.118);
 const angleOf = (v: THREE.Vector3): number => Math.atan2(v.x, v.z);
 
@@ -167,7 +169,7 @@ function grow(g: Growth, root: THREE.Vector3, n: number, len: number, lift: numb
       const y = heightOf(g, dir);
       const a = angleOf(dir);
       const body = low === null ? Math.sin(Math.min(1, t * 1.15 + 0.1) * Math.PI) : smoothstep(gone, 0, 0.05);
-      const ear = earOf(f.d);
+      const ear = earOf(f);
       const over = low === null ? 0 : 0.0145 * Math.exp(-Math.pow((Math.abs(a) - ear.a - 0.03) / 0.36, 4)) * smoothstep(0.07 - y, 0, 0.045);
       p.set(...f.at(Math.min(top - 0.0002, y), a, REST, 0.0012 + lift * (0.25 + 0.75 * body) + over));
       headScale(p);
@@ -225,12 +227,12 @@ const heart = (p: THREE.Vector3): V3 => [0, Math.min(1.66, Math.max(p.y - 0.01, 
 /** Hair lying on the shoulders goes with them; the rest turns with the head. */
 const ride = (p: THREE.Vector3): Weights => [HB.head, HB.chest, clamp((1.55 - p.y) * 8.5, 0, 0.88)];
 
-interface Card { strip: Strip; half: number; rows: number; tone: number; tilt: number; flip: boolean; curl?: number; phase?: number; bow?: number; narrow?: number; fade?: THREE.Color; out?: boolean; root?: number }
+interface Card { strip: Strip; half: number; rows: number; tone: number; tilt: number; flip: boolean; curl?: number; phase?: number; bow?: number; narrow?: number; fade?: THREE.Color; out?: boolean; root?: number; weights?: () => Weights }
 const across = new THREE.Vector3();
 const outward = new THREE.Vector3();
 
 /** One curved ribbon of hair, bowed over its width and turned a little on its own axis. */
-function card(g: Growth, path: THREE.Vector3[], c: Card): void {
+export function card(g: Pick<Growth, 'b' | 'hair' | 'solid'>, path: THREE.Vector3[], c: Card): void {
   const pts = resample(path, c.rows);
   const sides: THREE.Vector3[] = [];
   const outs: THREE.Vector3[] = [];
@@ -257,7 +259,7 @@ function card(g: Growth, path: THREE.Vector3[], c: Card): void {
     const o = (1 - s * s) * c.half * (c.bow ?? 0.26) + (curl ? curl * 0.003 * (1 + Math.cos(t * 8.5 + c.phase!)) : 0);
     return [p.x + sides[i].x * k + outs[i].x * o, p.y + sides[i].y * k + outs[i].y * o, p.z + sides[i].z * k + outs[i].z * o];
   }, {
-    surf: g.hair, weights: ride, from: heart(pts[c.rows >> 1]), soft: heart, softness: 0.72,
+    surf: g.hair, weights: c.weights ?? ride, from: heart(pts[c.rows >> 1]), soft: heart, softness: 0.72,
     uvAt: (i, j) => { const s = j / (cols - 1); return [lerp(u0, u1, c.flip ? 1 - s : s), i / (c.rows - 1)]; },
     along: (i) => ways[i],
     paint: (_p, i, j, col) => {
@@ -391,7 +393,7 @@ export function growHair(b: Builder, f: FaceShape, hair: Surface, solid: boolean
 
   // ---- Baby hair along the whole hairline, thinning out into the colour of the skin
   const skin = new THREE.Color(SKIN_PALETTE[f.d.skinTone % SKIN_PALETTE.length]).multiplyScalar(0.8);
-  const ear = earOf(f.d);
+  const ear = earOf(f);
   const count = lite ? 36 : 132;
   for (let i = 0; i < count; i++) {
     // Two thirds sit along the brow and temples

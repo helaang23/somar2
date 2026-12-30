@@ -23,6 +23,18 @@ export const FACE_SLIDERS = {
 type SliderKey = (typeof FACE_SLIDERS)[keyof typeof FACE_SLIDERS][number];
 export const ALL_SLIDERS = Object.values(FACE_SLIDERS).flat() as SliderKey[];
 
+/** A face no save, seed or slider can push past what the sculpt was made for. */
+export function safeFace(d: FaceDNA): FaceDNA {
+  let out: FaceDNA | null = null;
+  for (const k of ALL_SLIDERS) {
+    const v = d[k];
+    const [lo, hi] = k === 'age' ? [4, 80] : [0, 1];
+    const w = Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : k === 'age' ? 30 : 0.5;
+    if (w !== v) (out ??= { ...d })[k] = w;
+  }
+  return out ?? d;
+}
+
 export function defaultFace(gender: FaceDNA['gender'] = 'male'): FaceDNA {
   const mid = Object.fromEntries(ALL_SLIDERS.map((k) => [k, 0.5])) as Record<SliderKey, number>;
   const f = gender === 'female';
@@ -87,4 +99,9 @@ export function appearanceOf(dna: FaceDNA): CharacterAppearance {
   return { gender: dna.gender, skinTone: dna.skinTone, build: 0.85 + dna.build * 0.33, hairStyle: dna.hairStyle, beardStyle: dna.beardStyle, hairColor: `#${HAIR_PALETTE[dna.hairColor].toString(16).padStart(6, '0')}`, age: dna.age, dna };
 }
 /** Overall body scale used by the rig. */
-export const bodyScale = (dna: FaceDNA): number => (dna.age < 16 ? 0.55 + dna.age * 0.026 : 0.94 + dna.height * 0.12);
+export const bodyScale = (dna: FaceDNA): number => {
+  const { age, height, gender } = safeFace(dna);
+  // The whole woman is slighter, head included, so her figure keeps the same number of heads
+  return (age < 16 ? 0.55 + age * 0.026 : 0.945 + height * 0.11) * (gender === 'female' ? lerpAge(age) : 1);
+};
+const lerpAge = (age: number): number => 1 - 0.05 * Math.min(1, Math.max(0, (age - 10) / 6));

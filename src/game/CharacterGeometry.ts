@@ -91,7 +91,7 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
     if (hi) sculptInto(b, plainFace(spec), wearsOver(spec.helmet), { skin: skin.color, hair: hairHex });
     else {
       b.warp = null;
-      buildNeck(b, skin, spec.female ? 0.9 : 1, 7);
+      buildNeck(b, skin, spec.female ? 0.9 : 1, 7, spec.female ? 1 : 0);
       b.warp = headScale;
       buildHead(b, spec, skin, hair);
     }
@@ -188,13 +188,13 @@ function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface): v
       if (z > 0) {
         const w = THREE.MathUtils.smoothstep(z, 0.02, 0.06);
         let d = 0;
-        d += gauss(x, y + 0.022, 0.0125, 0.02) * 0.026; // nose tip
+        d += gauss(x, y + 0.02, 0.0145, 0.02) * 0.026; // nose tip
         d += gauss(x, y - 0.004, 0.0085, 0.024) * 0.013; // bridge
-        d -= (gauss(x - 0.032, y - 0.012, 0.016, 0.0115) + gauss(x + 0.032, y - 0.012, 0.016, 0.0115)) * 0.013; // sockets
-        d += (gauss(x - 0.03, y - 0.032, 0.022, 0.008) + gauss(x + 0.03, y - 0.032, 0.022, 0.008)) * 0.0065; // brow
+        d -= (gauss(x - 0.0308, y - 0.0085, 0.016, 0.0115) + gauss(x + 0.0308, y - 0.0085, 0.016, 0.0115)) * 0.013; // sockets
+        d += (gauss(x - 0.03, y - 0.026, 0.022, 0.008) + gauss(x + 0.03, y - 0.026, 0.022, 0.008)) * 0.0065; // brow
         d += (gauss(x - 0.045, y + 0.014, 0.016, 0.015) + gauss(x + 0.045, y + 0.014, 0.016, 0.015)) * 0.006; // cheekbones
-        d += gauss(x, y + 0.049, 0.021, 0.006) * 0.007 + gauss(x, y + 0.061, 0.018, 0.006) * 0.007; // lips
-        d -= gauss(x, y + 0.055, 0.024, 0.0028) * 0.005; // mouth line
+        d += gauss(x, y + 0.054, 0.025, 0.006) * 0.007 + gauss(x, y + 0.066, 0.021, 0.006) * 0.007; // lips
+        d -= gauss(x, y + 0.06, 0.028, 0.0028) * 0.005; // mouth line
         d += gauss(x, y + 0.088, 0.024, 0.016) * 0.013; // chin
         z += d * w;
         // Jaw corners
@@ -208,15 +208,15 @@ function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface): v
         const p = headLocal(at, _l);
         const y = p.y - cy;
         const f = THREE.MathUtils.smoothstep(p.z, 0.03, 0.07);
-        const shade = 1 - (gauss(p.x - 0.032, y - 0.013, 0.02, 0.014) + gauss(p.x + 0.032, y - 0.013, 0.02, 0.014)) * 0.3 * f;
-        const lip = (gauss(p.x, y + 0.05, 0.02, 0.006) + gauss(p.x, y + 0.061, 0.018, 0.006)) * f;
-        const line = gauss(p.x, y + 0.0555, 0.022, 0.0026) * f;
+        const shade = 1 - (gauss(p.x - 0.031, y - 0.0095, 0.02, 0.014) + gauss(p.x + 0.031, y - 0.0095, 0.02, 0.014)) * 0.3 * f;
+        const lip = (gauss(p.x, y + 0.055, 0.025, 0.006) + gauss(p.x, y + 0.066, 0.021, 0.006)) * f;
+        const line = gauss(p.x, y + 0.0605, 0.027, 0.0026) * f;
         c.multiplyScalar(shade * (1 - line * 0.55));
         c.r *= 1 + lip * 0.08; c.g *= 1 - lip * 0.24; c.b *= 1 - lip * 0.2;
         const flush = (gauss(p.x - 0.045, y + 0.02, 0.02, 0.018) + gauss(p.x + 0.045, y + 0.02, 0.02, 0.018) + gauss(p.x, y + 0.024, 0.012, 0.012)) * f;
         c.g *= 1 - flush * 0.09; c.b *= 1 - flush * 0.09;
         // Eyebrows and stubble are painted, not tinted
-        const brow = (gauss(p.x - 0.032, y - 0.031, 0.019, 0.0045) + gauss(p.x + 0.032, y - 0.031, 0.019, 0.0045)) * f;
+        const brow = (gauss(p.x - 0.031, y - 0.0255, 0.019, 0.0045) + gauss(p.x + 0.031, y - 0.0255, 0.019, 0.0045)) * f;
         const stub = THREE.MathUtils.smoothstep(-y, 0.034, 0.07) * THREE.MathUtils.smoothstep(p.z, -0.01, 0.03) * 0.3 * (1 - lip);
         c.lerp(new THREE.Color(beardHex), Math.min(0.85, brow * 0.85 + stub));
       },

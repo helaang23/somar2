@@ -16,8 +16,10 @@ export interface Grip {
   shield: boolean;
   /** Empty hands reach over the shoulder instead of to the hip when they draw. */
   over?: boolean;
+  /** Women's frame: its own shoulder and hip joints, so the hands still meet on the haft. */
+  slim?: boolean;
 }
-export const gripKey = (g: Grip): string => `${g.hold}${g.shield ? '+s' : ''}${g.over ? '+o' : ''}`;
+export const gripKey = (g: Grip): string => `${g.hold}${g.shield ? '+s' : ''}${g.over ? '+o' : ''}${g.slim ? '+f' : ''}`;
 /** Long weapons ride on the back, the rest at the belt. */
 export const drawsOver = (h: HoldClass): boolean => h !== 'one' && h !== 'throw' && h !== 'none';
 
@@ -115,7 +117,7 @@ interface HandPose {
 function restHands(g: Grip): HandPose {
   const o: HandPose = { r: V(-0.31, 1.1, 0.2), dir: V(-0.1, 0.74, 0.66), edge: V(0, -0.66, 0.74), l: V(0.28, 1.0, 0.16), shieldN: V(0.46, 0.03, 0.88) };
   switch (g.hold) {
-    case 'none': o.r = V(-0.262, 0.905, 0.07); o.l = V(0.262, 0.905, 0.07); break;
+    case 'none': { const x = g.slim ? 0.212 : 0.245; o.r = V(-x, 0.9, 0.06); o.l = V(x, 0.9, 0.06); break; }
     case 'two': o.r = V(-0.15, 1.08, 0.27); o.dir = V(-0.26, 0.82, 0.48); break;
     case 'pole': o.r = V(-0.31, 1.13, 0.2); o.dir = V(-0.02, 1, 0.1); break;
     case 'lance': o.r = V(-0.31, 1.06, 0.14); o.dir = V(-0.03, 0.95, 0.3); break;
@@ -246,7 +248,7 @@ function footPath(g: Gait, phase: number): { along: number; up: number; pitch: n
 
 function placeLeg(p: Poser, side: 'L' | 'R', x: number, y: number, z: number, pitch: number, yaw = 0, poleX = 0.1): void {
   const s = side === 'L' ? 1 : -1;
-  p.limb(`thigh${side}`, `shin${side}`, `foot${side}`, V(x, y + 0.08, z), V(s * poleX, 0.05, 1), 1);
+  p.limb(`thigh${side}`, `shin${side}`, `foot${side}`, V(p.slim ? x * 0.88 : x, y + 0.08, z), V(s * poleX, 0.05, 1), 1);
   p.setWorldQuat(`foot${side}`, new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw + s * 0.12, 0, 'YXZ')));
 }
 
@@ -710,7 +712,7 @@ export interface BakedMotion {
   world: THREE.Quaternion[][];
 }
 
-const posers: Partial<Record<RigKind, Poser>> = {};
+const posers: Partial<Record<string, Poser>> = {};
 const motions = new Map<string, BakedMotion>();
 
 export function motionOf(id: ClipId, grip: Grip): BakedMotion {
@@ -724,7 +726,8 @@ export function motionOf(id: ClipId, grip: Grip): BakedMotion {
   const duration = isFall ? 0.95 : isAction ? ACTION_TIMING[name as UpperAction].length : kind === 'horse' ? HORSE_LOCO[name as HorseLoco].period : HUMAN_LOCO[name as HumanLoco].period;
   const loop = !isFall && name !== 'Jump' && (!isAction || LOOPING_ACTIONS.has(name));
   const n = isAction || isFall ? Math.ceil(duration * 40) : 24;
-  const p = (posers[kind] ??= new Poser(kind));
+  const slim = kind === 'human' && !!grip.slim;
+  const p = (posers[`${kind}${slim}`] ??= new Poser(kind, slim));
   const m: BakedMotion = { duration, loop, times: [], local: [], world: [] };
   for (let i = 0; i <= n; i++) {
     evaluate(p, id, loop && i === n ? 0 : i / n, grip);

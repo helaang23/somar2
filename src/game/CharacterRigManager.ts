@@ -4,7 +4,8 @@ import modelFiles from 'virtual:solmar-models';
 import { CULTURES } from '../data/cultures';
 import type { AttackDir, CultureId, FaceDNA, TroopDef, WeaponKind } from '../data/types';
 import { FALL } from './Fallen';
-import { EXPRESSIONS, buildFaceGeometry, buildHairGeometry, faceKey, type Expression } from '../three/characterMeshBuilder';
+import { BEARD_POSES, EXPRESSIONS, buildFaceGeometry, buildHairGeometry, faceKey, type Expression } from '../three/characterMeshBuilder';
+import { hasBeard } from '../three/beardBuilder';
 import { hairKey, hasHair } from '../three/hairBuilder';
 import { createHairMaterial } from '../three/hairMaterial';
 import { SKIN_PALETTE, bodyScale } from '../three/faceDna';
@@ -130,10 +131,10 @@ class AnimatedBody {
       });
       this.mixer = new THREE.AnimationMixer(scene);
     } else {
-      const set = createBones(kind);
+      const set = createBones(kind, grip.slim);
       this.root.add(set.bones[0]);
       Object.assign(this.nodes, set.byName);
-      const skeleton = new THREE.Skeleton(set.bones, boneInverses(kind));
+      const skeleton = new THREE.Skeleton(set.bones, boneInverses(kind, grip.slim));
       this.skeletons.push(skeleton);
       this.mixer = new THREE.AnimationMixer(this.root);
       // Names repeat between horse and rider, so bind tracks through this skeleton only
@@ -490,6 +491,7 @@ export class CharacterRig {
     const shield = !o.unarmed && o.hasShield !== false && !['bow', 'crossbow', 'sword_2h', 'axe_2h', 'mace_2h', 'polearm_2h'].includes(kind);
     const held = holdClassOf(kind);
     const grip: Grip = o.unarmed ? { hold: 'none', shield: false, over: drawsOver(held) } : { hold: held, shield };
+    if (o.face?.gender === 'female') grip.slim = true;
     const tint = this.tint();
     this.body = this.manager.buildBody(this.spec(kind, shield), grip, tint, !!o.detailedPortrait);
     this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, wearsOver(o.helmetStyle ?? 'none'), tint, !!o.detailedPortrait, !!o.look && o.look.cape !== 'none') : null;
@@ -781,6 +783,8 @@ export class CharacterRig {
       this.moodNow[k] = damp(this.moodNow[k], this.mood[k], k === 'jaw' ? 26 : 6, dt);
       mesh.morphTargetInfluences![i] = k === 'blink' ? Math.max(this.moodNow.blink, lid) : this.moodNow[k];
     });
+    const hair = this.body.near[HAIR] as THREE.SkinnedMesh | undefined;
+    if (hair?.morphTargetInfluences && hair.geometry.morphAttributes.position) BEARD_POSES.forEach((k, i) => { hair.morphTargetInfluences![i] = this.moodNow[k]; });
   }
 
   /** Binds the clips a fight will ask for, so the first blow costs nothing extra. */
@@ -909,7 +913,7 @@ export class CharacterRigManager {
   public readonly tally = { built: 0, reused: 0 };
 
   private take(kind: RigKind, grip: Grip): AnimatedBody {
-    const key = kind === 'horse' ? 'horse' : `${grip.hold}|${grip.shield}|${grip.over ?? ''}`;
+    const key = kind === 'horse' ? 'horse' : `${grip.hold}|${grip.shield}|${grip.over ?? ''}|${grip.slim ?? ''}`;
     const body = this.idle.get(key)?.pop();
     if (body) { this.tally.reused++; return body; }
     this.tally.built++;
@@ -962,15 +966,19 @@ export class CharacterRigManager {
       return buildFaceGeometry(dna, covered, portrait, !portrait);
     });
     body.dressAs('near', 1, g, this.materials(tint, false, false));
-    if (!covered && hasHair(dna)) {
-      const hair = this.geometry(`r|${bulk}|${portrait}|${hairKey(dna)}`, () => {
+    const beard = hasBeard(dna);
+    if (beard || (!covered && hasHair(dna))) {
+      // A beard follows every slider of the face; hair alone only a few of them
+      const hair = this.geometry(`r|${bulk}|${portrait}|${covered}|${beard ? faceKey(dna) : hairKey(dna)}`, () => {
         const old = [...this.geometries.keys()].filter((k) => k.startsWith('r|'));
         if (old.length > 40) this.faceTrash.push(...old.slice(0, old.length - 40));
-        return buildHairGeometry(dna, !portrait, bulk)!;
+        return buildHairGeometry(dna, !portrait, bulk, covered, portrait)!;
       });
       const mat = (this.hairMat ??= createHairMaterial());
       body.dressAs('near', HAIR, hair, mat);
-      (body.near[HAIR] as THREE.SkinnedMesh).castShadow = false;
+      const mesh = body.near[HAIR] as THREE.SkinnedMesh;
+      mesh.castShadow = false;
+      mesh.updateMorphTargets();
     }
     return body.near[1] as THREE.SkinnedMesh;
   }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { BodyLook, HumanSpec } from './CharacterGeometry';
-import { HB } from './CharacterSkeleton';
+import { FRAME, HB } from './CharacterSkeleton';
 import { S, joint, only, type Builder, type GridOpts, type Ring, type Surface, type V3, type Weights } from './MeshBuilder';
 import { valueNoise } from './noise';
 
@@ -17,28 +17,40 @@ const worn = (p: THREE.Vector3): number => 0.86 + 0.2 * valueNoise(p.x * 9 + 31,
 const crease = (p: THREE.Vector3, at: number, spread: number, k: number): number =>
   1 - k * bell(p.y - at, spread) * Math.pow(0.5 + 0.5 * Math.sin(p.y * 120 + p.x * 46 + valueNoise(p.x * 16, p.z * 16, 5) * 7), 2);
 
-/** Torso section heights from hip to collar, for one build. */
+/** Middle ground between the two frames: `m` on a man, `f` on a woman. */
+const either = (fem: number) => (m: number, f: number): number => lerp(m, f, fem);
+
+/** Shoulders lie inside the wrist line; the arm slants out to meet it. */
+export const armIn = (fem: number, y: number): number => either(fem)(FRAME.male.shoulder, FRAME.female.shoulder) * clamp((y - 0.89) / 0.54, 0, 1);
+/** Sideways run of the leg from hip to ankle. */
+const legIn = (fem: number, y: number): number => fem * (y > 0.48 ? lerp(FRAME.female.knee, FRAME.female.hip, clamp((y - 0.48) / 0.44, 0, 1)) : lerp(FRAME.female.ankle, FRAME.female.knee, clamp((y - 0.08) / 0.4, 0, 1)));
+
+/**
+ * Torso sections from hip to collar, for one build, in a figure 7.5 heads tall. A man tapers from
+ * the ribs to narrow hips; a woman's ribs are smaller, her waist higher and her pelvis wider. The
+ * centres trace the spine: hollow at the waist, forward at the ribs, back again under the neck.
+ */
 function torsoRings(girth: number, brawn: number, fem: number, grow: number): Ring[] {
-  const chest = (0.5 + girth * 0.5) * (1 - fem * 0.07);
-  const waist = girth * (1 - fem * 0.08);
-  const hip = girth * (1 + fem * 0.04);
-  const sh = (1 - fem * 0.07) * (0.72 + brawn * 0.28);
+  const e = either(fem);
+  const ribs = 0.5 + girth * 0.5;
+  const hip = 0.35 + girth * 0.65;
+  const sh = 0.72 + brawn * 0.28;
   const r = (y: number, z: number, rx: number, rz: number, back: number, n: number, g = 1): Ring => ({ c: [0, y, z], rx: rx + grow * g, rz: rz + grow * g, back: back + grow * g, n });
   return [
-    r(0.86, 0, 0.163 * hip, 0.112 * girth, 0.126 * girth, 2.3),
-    r(0.95, 0, 0.158 * hip, 0.11 * girth, 0.124 * girth, 2.3),
-    r(1.03, 0.004, 0.147 * waist, 0.108 * girth, 0.102 * girth, 2.3),
-    r(1.09, 0.006, 0.145 * waist, 0.111 * girth, 0.098 * girth, 2.3),
-    r(1.17, 0.006, 0.157 * waist, 0.117 * girth, 0.106 * girth, 2.35),
-    r(1.25, 0.004, 0.172 * chest, 0.124 * chest + fem * 0.008, 0.119, 2.4),
-    r(1.32, 0.002, 0.186 * chest * brawn, 0.13 * chest * (0.6 + brawn * 0.4) + fem * 0.014, 0.127, 2.45),
-    r(1.375, -0.004, 0.2 * sh * brawn, 0.122 * chest + fem * 0.004, 0.127, 2.35),
-    r(1.412, -0.008, 0.214 * sh, 0.104, 0.118, 2.2),
-    r(1.438, -0.011, 0.2 * sh, 0.088, 0.106, 2.1, 0.9),
-    r(1.459, -0.013, 0.163 * sh, 0.075, 0.094, 2, 0.8),
-    r(1.476, -0.014, 0.122 * sh, 0.066, 0.082, 2, 0.7),
-    r(1.492, -0.013, 0.086, 0.06, 0.071, 2, 0.6),
-    r(1.504, -0.012, 0.066, 0.057, 0.063, 2, 0.5),
+    r(0.86, 0, e(0.157, 0.171) * hip, 0.11 * girth, e(0.122, 0.132) * girth, 2.2),
+    r(0.95, 0, e(0.153, 0.168) * hip, 0.109 * girth, e(0.122, 0.133) * girth, 2.25),
+    r(1.03, e(0.004, 0.008), e(0.143, 0.142) * girth, 0.108 * girth, e(0.103, 0.107) * girth, 2.3),
+    r(1.09, e(0.006, 0.011), e(0.14, 0.122) * girth, e(0.111, 0.104) * girth, e(0.099, 0.095) * girth, 2.3),
+    r(1.17, e(0.006, 0.009), e(0.15, 0.129) * girth, e(0.116, 0.106) * girth, e(0.107, 0.1) * girth, 2.35),
+    r(1.25, 0.004, e(0.163, 0.139) * ribs, e(0.124, 0.12) * ribs, e(0.12, 0.112), 2.4),
+    r(1.32, e(0.002, 0), e(0.173, 0.145) * ribs * brawn, e(0.13, 0.133) * ribs * (0.6 + brawn * 0.4), e(0.128, 0.117), 2.45),
+    r(1.375, -0.005, e(0.179, 0.144) * sh * brawn, e(0.121, 0.113) * ribs, e(0.128, 0.115), 2.35),
+    r(1.412, -0.01, e(0.182, 0.142) * sh, e(0.103, 0.094), e(0.119, 0.107), 2.2),
+    r(1.44, -0.0125, e(0.166, 0.127) * sh, e(0.087, 0.079), e(0.107, 0.096), 2.1, 0.9),
+    r(1.463, -0.0145, e(0.138, 0.104) * sh, e(0.074, 0.067), e(0.095, 0.084), 2, 0.8),
+    r(1.482, -0.0145, e(0.106, 0.081), e(0.066, 0.059), e(0.082, 0.072), 2, 0.7),
+    r(1.496, -0.013, e(0.082, 0.067), e(0.06, 0.054), e(0.071, 0.063), 2, 0.6),
+    r(1.506, -0.012, e(0.066, 0.059), e(0.057, 0.052), e(0.063, 0.057), 2, 0.5),
   ];
 }
 
@@ -46,15 +58,26 @@ const armOf = (x: number): number => (x > 0 ? HB.upperArmL : HB.upperArmR);
 const thighOf = (x: number): number => (x > 0 ? HB.thighL : HB.thighR);
 /** Bends over hips, spine and chest; the shoulder caps follow the arms halfway. */
 const torsoW = (p: THREE.Vector3): Weights => {
-  if (p.y > 1.345) return [HB.chest, armOf(p.x), smoothstep(Math.abs(p.x), 0.12, 0.215) * smoothstep(p.y, 1.345, 1.4) * 0.5];
+  if (p.y > 1.345) return [HB.chest, armOf(p.x), smoothstep(Math.abs(p.x), 0.1, 0.18) * smoothstep(p.y, 1.345, 1.405) * 0.5];
   return p.y < 1.14 ? joint(1.04, 0.09, HB.spine, HB.hips)(p) : joint(1.24, 0.1, HB.chest, HB.spine)(p);
 };
 const skirtW = (p: THREE.Vector3): Weights => [HB.hips, thighOf(p.x), clamp((0.965 - p.y) * 4.6, 0, 0.8) * smoothstep(Math.abs(p.x), 0, 0.09)];
 
 /** Neck and the slope of the trapezius, skin only; shared by every head. */
-export function buildNeck(b: Builder, skin: Surface, k: number, seg: number): void {
+export function buildNeck(b: Builder, skin: Surface, k: number, seg: number, fem = 0): void {
+  // A man's nape runs wide into the shoulders; a woman's neck is a slimmer column with a gentler foot
+  const foot = k * lerp(1, 0.86, fem);
+  // Two cords run from behind the ear to the collarbone; a man's throat has its small knob
+  const was = b.warp;
+  b.warp = (v) => {
+    if (v.z > 0) {
+      const up = clamp((v.y - 1.48) / 0.09, 0, 1);
+      v.z += (0.0028 * bell(Math.abs(v.x) - lerp(0.012, 0.045, up), 0.012) * (1 - fem * 0.4) + 0.005 * (1 - fem) * bell(v.x, 0.013) * bell(v.y - 1.529, 0.012)) * smoothstep(v.z, 0.01, 0.04);
+    }
+    return v;
+  };
   b.loft([
-    { c: [0, 1.462, -0.016], rx: 0.104 * k, rz: 0.062 * k, back: 0.078 * k }, { c: [0, 1.487, -0.015], rx: 0.079 * k, rz: 0.058 * k, back: 0.068 * k },
+    { c: [0, 1.462, -0.016], rx: 0.108 * foot, rz: 0.062 * k, back: 0.08 * k }, { c: [0, 1.487, -0.015], rx: 0.083 * foot, rz: 0.058 * k, back: 0.07 * k },
     { c: [0, 1.51, -0.012], rx: 0.063 * k, rz: 0.056 * k, back: 0.062 * k }, { c: [0, 1.535, -0.008], rx: 0.0565 * k, rz: 0.054 * k, back: 0.06 * k },
     { c: [0, 1.565, -0.004], rx: 0.055 * k, rz: 0.054 * k, back: 0.062 * k }, { c: [0, 1.61, 0], rx: 0.054 * k, rz: 0.05 * k, back: 0.066 * k },
   ], seg, {
@@ -71,6 +94,7 @@ export function buildNeck(b: Builder, skin: Surface, k: number, seg: number): vo
       c.multiplyScalar(1 - front * 0.12 * bell(Math.abs(p.x) - lerp(0.012, 0.045, clamp((p.y - 1.48) / 0.09, 0, 1)) - 0.011, 0.006));
     },
   }, 'none');
+  b.warp = was;
 }
 
 /** A fist closed round the palm axis, or an open hand at rest. The thumb side is local +Z. */
@@ -95,7 +119,7 @@ function buildHand(b: Builder, sd: number, bone: number, surf: Surface, grip: bo
         rings.push({ c: at(Math.cos(a) * R, y - 0.004 - Math.sin(a) * R, z), rx: r * (1 - t * 0.22), rz: r * (1 - t * 0.22), u: [sd * Math.cos(a), -Math.sin(a), 0], v: [0, 0, 1] });
       } else {
         const a = lerp(0, 1.15, t * t);
-        rings.push({ c: at(0.013 - Math.sin(a) * 0.036, 0.785 - t * 0.07 * len + (1 - Math.cos(a)) * 0.02, z * (1 - t * 0.12)), rx: r * (0.95 - t * 0.3), rz: r * (0.95 - t * 0.25) });
+        rings.push({ c: at(0.013 - Math.sin(a) * 0.036, 0.785 - t * 0.088 * len + (1 - Math.cos(a)) * 0.02, z * (1 - t * 0.12)), rx: r * (0.95 - t * 0.3), rz: r * (0.95 - t * 0.25) });
       }
     }
     b.loft(rings, fine ? 6 : 4, { surf, weights: only(bone), paint: (_p, i, _j, c) => { c.multiplyScalar(0.9 - 0.12 * (i / n)); } });
@@ -245,6 +269,7 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
   }
 
   // Skirt of the tunic, mail or leather coat: pleats open towards the hem
+  const hips = profile(0);
   const sr = q(8, 4);
   const sc = q(33, 13);
   const hemY = tier < 2 ? 0.585 : 0.62;
@@ -254,9 +279,9 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
     const a = (j / (sc - 1)) * Math.PI * 2;
     const open = Math.pow(t, 0.85);
     const wave = 1 + pleat(a) * (soft ? 0.052 : 0.028) * t + (hi && i === sr - 1 ? 0.018 : 0);
-    const back = Math.cos(a) < 0 ? 1.1 : 1;
+    const yy = 0.99 - t * (0.99 - hemY);
     const sq = (v: number): number => Math.sign(v) * Math.pow(Math.abs(v), 0.88);
-    return [sq(Math.sin(a)) * (0.156 * girth + 0.004 + open * 0.056) * wave, 0.99 - t * (0.99 - hemY) + (soft ? Math.sin(a * 3 + 1) * 0.008 * t : 0), sq(Math.cos(a)) * (0.114 * girth + 0.005 + open * 0.07) * wave * back];
+    return [sq(Math.sin(a)) * (hips(Math.max(yy, 0.86), 'rx') + 0.009 + open * 0.06) * wave, 0.99 - t * (0.99 - hemY) + (soft ? Math.sin(a * 3 + 1) * 0.008 * t : 0), sq(Math.cos(a)) * (hips(Math.max(yy, 0.86), Math.cos(a) < 0 ? 'back' : 'rz') + 0.008 + open * 0.072) * wave];
   }, {
     surf: tier >= 3 ? S.mail : tier === 2 ? S.darkCloth : tier === 1.5 ? S.quilt : S.linen, wrap: true, weights: skirtW, wave: (i) => (i / sr) * 0.006,
     paint: (p, i, j, c) => {
@@ -266,15 +291,16 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
   });
 
   // Belt with a framed buckle, a hanging tail and a pouch
-  const bw = (y: number, m: number): Ring => ({ c: [0, y, 0.001], rx: 0.156 * girth + m, rz: 0.113 * girth + m, back: 0.123 * girth + m, n: 2.3 });
+  const bw = (y: number, m: number): Ring => ({ c: [0, y, 0.001], rx: hips(0.985, 'rx') + 0.006 + m, rz: hips(0.985, 'rz') + 0.004 + m, back: hips(0.985, 'back') + 0.006 + m, n: 2.3 });
   b.loft([bw(0.976, 0.011), bw(0.98, 0.0165), bw(1.014, 0.0165), bw(1.018, 0.01)], q(24, 10), { surf: S.darkLeather, weights: joint(1.03, 0.06, HB.spine, HB.hips), paint: (p, i, _j, c) => { c.multiplyScalar(worn(p) * (i === 0 || i === 3 ? 0.6 : 1.05)); } }, 'none');
   if (hi) {
-    const z = 0.113 * girth + 0.021;
+    const z = hips(0.985, 'rz') + 0.025;
+    const side = hips(0.985, 'rx') / 0.156;
     [[0, 0.0215, 0.052, 0.006], [0, -0.0215, 0.052, 0.006], [-0.024, 0, 0.006, 0.043], [0.024, 0, 0.006, 0.043], [0.004, 0, 0.04, 0.0045]].slice(0, fine ? 5 : 4).forEach(([x, y, w, h]) => b.box([x, 0.997 + y, z], [w, h, 0.007], S.brass, HB.hips));
     if (fine) b.box([0.058, 0.997, z - 0.007], [0.012, 0.044, 0.012], S.leather, HB.hips);
     b.grid(5, 3, (i, j) => [0.05 + i * 0.004 + (j - 1) * (i === 4 ? 0.003 : 0.0125), 0.985 - i * 0.036, z - 0.002 + Math.sin(i * 0.9) * 0.008 + i * 0.006], { surf: S.darkLeather, weights: skirtW, from: [0, 0.9, 0] });
-    b.box([-0.135 * girth, 0.945, 0.083 * girth], [0.075, 0.085, 0.04], S.leather, HB.hips, new THREE.Euler(0.05, -0.85, 0));
-    b.box([-0.142 * girth, 0.967, 0.093 * girth], [0.08, 0.046, 0.044], S.darkLeather, HB.hips, new THREE.Euler(0.05, -0.85, 0));
+    b.box([-0.137 * side, 0.945, 0.083 * girth], [0.075, 0.085, 0.04], S.leather, HB.hips, new THREE.Euler(0.05, -0.85, 0));
+    b.box([-0.144 * side, 0.967, 0.093 * girth], [0.08, 0.046, 0.044], S.darkLeather, HB.hips, new THREE.Euler(0.05, -0.85, 0));
   }
   const blade = spec.weapon.startsWith('sword') && !spec.bareWeapon;
   const sheathed = look?.slung.find((k) => k.startsWith('sword_1h'));
@@ -288,24 +314,27 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
     const L = sd > 0;
     const [T, K, F, U, A, H] = L ? [HB.thighL, HB.shinL, HB.footL, HB.upperArmL, HB.foreArmL, HB.handL] : [HB.thighR, HB.shinR, HB.footR, HB.upperArmR, HB.foreArmR, HB.handR];
     const legTier = look ? { bare: 0, shoes: 1, boots: 2, greaves: 4 }[look.legs] : tier;
+    // Knees, calves and ankles are finer on the slighter frame, thighs are not
+    const calf = (y: number): number => 0.09 * smoothstep(0.66 - y, 0, 0.2);
+    const legX = 0.1 + legIn(fem, 0.1);
     const legSurf: Surface = legTier >= 3 ? S.mail : look?.legs === 'bare' ? skin : { ...S.darkCloth, color: 0x4a4034 };
     const g = (legTier >= 3 ? 0.005 : 0.002) + (girth - 1) * 0.06 + (brawn - 1) * 0.05;
-    const leg = (x: number, y: number, z: number, rx: number, rz: number, back: number, m = 1): Ring => ({ c: [sd * x, y, z], rx: rx + g * m, rz: rz + g * m, back: back + g * m });
+    const leg = (x: number, y: number, z: number, rx: number, rz: number, back: number, m = 1): Ring => ({ c: [sd * (x + legIn(fem, y)), y, z], rx: (rx + g * m) * (1 - fem * calf(y)), rz: (rz + g * m) * (1 - fem * calf(y)), back: (back + g * m) * (1 - fem * calf(y)) });
     const legs = [
-      leg(0.085, 0.93, 0, 0.066, 0.066, 0.084), leg(0.092, 0.84, 0.002, 0.08, 0.084, 0.092), leg(0.098, 0.74, 0.006, 0.077, 0.087, 0.083), leg(0.099, 0.635, 0.006, 0.064, 0.071, 0.067),
-      leg(0.099, 0.56, 0.005, 0.054, 0.06, 0.056, 0.8), leg(0.099, 0.515, 0.006, 0.0515, 0.06, 0.05, 0.6), leg(0.099, 0.47, 0.002, 0.048, 0.055, 0.052, 0.6), leg(0.1, 0.4, -0.005, 0.051, 0.05, 0.066, 0.7),
-      leg(0.1, 0.33, -0.007, 0.05, 0.046, 0.066, 0.6), leg(0.1, 0.24, -0.006, 0.041, 0.041, 0.05, 0.4), leg(0.1, 0.16, -0.002, 0.033, 0.036, 0.037, 0.3), leg(0.1, 0.09, 0, 0.032, 0.037, 0.036, 0.3),
+      leg(0.085, 0.93, 0, 0.066, 0.066, 0.084), leg(0.092, 0.84, 0.002, 0.08, 0.084, 0.092), leg(0.098, 0.74, 0.006, 0.077, 0.087, 0.083), leg(0.099, 0.625, 0.006, 0.064, 0.071, 0.067),
+      leg(0.099, 0.54, 0.005, 0.054, 0.06, 0.056, 0.8), leg(0.099, 0.495, 0.006, 0.0515, 0.06, 0.05, 0.6), leg(0.099, 0.45, 0.002, 0.048, 0.055, 0.052, 0.6), leg(0.1, 0.385, -0.005, 0.051, 0.05, 0.066, 0.7),
+      leg(0.1, 0.32, -0.007, 0.05, 0.046, 0.066, 0.6), leg(0.1, 0.24, -0.006, 0.041, 0.041, 0.05, 0.4), leg(0.1, 0.16, -0.002, 0.033, 0.036, 0.037, 0.3), leg(0.1, 0.09, 0, 0.032, 0.037, 0.036, 0.3),
     ];
     b.loft(hi ? legs : legs.filter((_, i) => ![2, 5, 8].includes(i)), q(13, 7), {
-      surf: legSurf, weights: joint(0.505, 0.075, T, K),
-      paint: (p, _i, _j, c) => { c.multiplyScalar(worn(p) * (1 - 0.35 * smoothstep(p.y, 0.62, 0.8)) * (legTier < 3 ? crease(p, 0.5, 0.05, 0.4) * crease(p, 0.2, 0.08, 0.25) : 1) * (1 - 0.2 * bell(p.y - 0.5, 0.05) * smoothstep(-p.z, 0, 0.04))); },
+      surf: legSurf, weights: joint(0.485, 0.08, T, K),
+      paint: (p, _i, _j, c) => { c.multiplyScalar(worn(p) * (1 - 0.35 * smoothstep(p.y, 0.62, 0.8)) * (legTier < 3 ? crease(p, 0.48, 0.05, 0.4) * crease(p, 0.2, 0.08, 0.25) : 1) * (1 - 0.2 * bell(p.y - 0.48, 0.05) * smoothstep(-p.z, 0, 0.04))); },
     }, 'none');
 
     // Boot: fitted shaft, folded cuff, sole and heel
     const shoe = legTier <= 1;
     const boot: Surface = look?.legs === 'bare' ? skin : shoe ? S.leather : S.darkLeather;
     const hide: Paint = (p, _i, _j, c) => { c.multiplyScalar(worn(p) * crease(p, 0.115, 0.035, 0.45)); };
-    const sh = (y: number, z: number, rx: number, rz: number, back: number): Ring => ({ c: [sd * 0.1, y, z], rx, rz, back });
+    const sh = (y: number, z: number, rx: number, rz: number, back: number): Ring => ({ c: [sd * legX, y, z], rx, rz, back });
     if (look?.legs !== 'bare') {
       b.loft(shoe ? [sh(0.165, -0.002, 0.041, 0.043, 0.045), sh(0.145, -0.002, 0.043, 0.045, 0.047), sh(0.11, 0.001, 0.039, 0.045, 0.043), sh(0.075, 0.004, 0.039, 0.053, 0.05)]
         : [sh(0.345, -0.007, 0.057, 0.055, 0.073), sh(0.25, -0.006, 0.0485, 0.05, 0.058), sh(0.17, -0.002, 0.041, 0.045, 0.046), sh(0.12, 0.001, 0.039, 0.045, 0.043), sh(0.075, 0.004, 0.04, 0.054, 0.05)],
@@ -313,11 +342,12 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
       if (hi && !shoe) b.loft([sh(0.352, -0.007, 0.054, 0.052, 0.07), sh(0.354, -0.007, 0.064, 0.062, 0.079), sh(0.322, -0.007, 0.065, 0.062, 0.08), sh(0.3, -0.006, 0.062, 0.06, 0.077), sh(0.302, -0.006, 0.052, 0.05, 0.066)], 14, { surf: S.leather, weights: only(K), paint: (p, i, _j, c) => { c.multiplyScalar(worn(p) * (i > 2 ? 0.55 : 0.95)); } }, 'none');
       if (fine) [shoe ? 0.128 : 0.142].forEach((y) => b.loft([sh(y - 0.007, 0, 0.042, 0.047, 0.047), sh(y, 0, 0.0455, 0.0505, 0.0505), sh(y + 0.007, 0, 0.0425, 0.0475, 0.0475)], 10, { surf: S.darkLeather, weights: only(K) }, 'none'));
     }
-    const foot = (z: number, top: number, rx: number, low = 0.006): Ring => ({ c: [sd * (0.102 + Math.max(0, z) * 0.06), (top + low) / 2, z], rx, rz: (top - low) / 2, u: [1, 0, 0], v: [0, 1, 0], n: 2.3 });
+    const long = 1 - fem * 0.035;
+    const foot = (z: number, top: number, rx: number, low = 0.006): Ring => ({ c: [sd * (legX + 0.002 + Math.max(0, z) * 0.06), (top + low) / 2, z * long], rx: rx * 0.95, rz: (top - low) / 2, u: [1, 0, 0], v: [0, 1, 0], n: 2.3 });
     b.loft(hi ? [foot(-0.066, 0.05, 0.02, 0.014), foot(-0.056, 0.082, 0.033), foot(-0.02, 0.112, 0.038), foot(0.025, 0.106, 0.041), foot(0.065, 0.08, 0.045), foot(0.11, 0.058, 0.048), foot(0.15, 0.045, 0.043), foot(0.178, 0.036, 0.032), foot(0.194, 0.026, 0.014, 0.01)]
       : [foot(-0.062, 0.07, 0.026), foot(0.0, 0.112, 0.04), foot(0.11, 0.058, 0.048), foot(0.185, 0.034, 0.024)], q(11, 6), { surf: boot, weights: only(F), paint: (p, _i, _j, c) => { c.multiplyScalar(worn(p) * (0.6 + 0.4 * smoothstep(p.y, 0.004, 0.03)) * (1 - 0.3 * bell(p.z - 0.085, 0.012) * smoothstep(p.y, 0.03, 0.06))); } });
     if (fine && look?.legs !== 'bare') {
-      const sole = (z: number, r: number): Ring => ({ c: [sd * (0.102 + Math.max(0, z) * 0.06), 0.0075, z], rx: r, rz: 0.0075, u: [1, 0, 0], v: [0, 1, 0], n: 3.5 });
+      const sole = (z: number, r: number): Ring => ({ c: [sd * (legX + 0.002 + Math.max(0, z) * 0.06), 0.0075, z * long], rx: r * 0.95, rz: 0.0075, u: [1, 0, 0], v: [0, 1, 0], n: 3.5 });
       b.loft([sole(-0.071, 0.024), sole(-0.05, 0.037), sole(0.02, 0.041), sole(0.11, 0.051), sole(0.16, 0.044), sole(0.196, 0.02)], 8, { surf: { ...S.darkLeather, color: 0x241a13 }, weights: only(F) });
     }
     if (legTier >= 4) {
@@ -328,24 +358,24 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
         const y = 0.12 + t * 0.33;
         const a = ((j / (q(9, 5) - 1)) * 2 - 1) * 1.8;
         const r = 0.047 + bell(t - 0.72, 0.4) * 0.014;
-        return [sd * 0.1 + Math.sin(a) * r, y, Math.cos(a) * (r + 0.008) + (Math.abs(a) < 0.1 ? 0.005 : 0) - 0.004];
-      }, { surf: metal, weights: only(K), from: [sd * 0.1, 0.3, -0.02] });
-      b.ball([sd * 0.099, 0.508, 0.034], [0.052, 0.056, 0.04], q(7, 5), q(10, 6), metal === S.brass ? S.steel : S.brass, K);
+        return [sd * (0.1 + legIn(fem, y)) + Math.sin(a) * r, y, Math.cos(a) * (r + 0.008) + (Math.abs(a) < 0.1 ? 0.005 : 0) - 0.004];
+      }, { surf: metal, weights: only(K), from: [sd * legX, 0.3, -0.02] });
+      b.ball([sd * (0.099 + legIn(fem, 0.488)), 0.488, 0.034], [0.052, 0.056, 0.04], q(7, 5), q(10, 6), metal === S.brass ? S.steel : S.brass, K);
     }
 
     // Arm: deltoid, biceps, elbow, forearm, wrist
     const sleeve = tier >= 3 ? S.mail : tier === 2 ? { ...S.darkCloth, color: 0x51463a } : tier === 1.5 ? S.quilt : S.linen;
     const s = (tier >= 3 ? 0.006 : tier === 1.5 ? 0.008 : 0.004) + (brawn - 1) * 0.1 + (girth - 1) * 0.03 - fem * 0.006;
     const hands = look?.hands ?? (tier >= 4 ? 'plate' : tier >= 3 ? 'leather' : 'wraps');
-    const arm = (x: number, y: number, z: number, rx: number, rz: number, m = 1): Ring => ({ c: [sd * (x - fem * 0.012 * smoothstep(y, 1.2, 1.4)), y, z], rx: rx + s * m, rz: rz + s * m });
+    const arm = (x: number, y: number, z: number, rx: number, rz: number, m = 1): Ring => ({ c: [sd * (x - armIn(fem, y)), y, z], rx: rx + s * m - fem * 0.007 * smoothstep(y, 1.13, 1.36), rz: rz + s * m - fem * 0.007 * smoothstep(y, 1.13, 1.36) });
     const arms = [
-      arm(0.165, 1.44, -0.01, 0.03, 0.036, 0.5), arm(0.182, 1.43, -0.009, 0.048, 0.055), arm(0.194, 1.405, -0.007, 0.0565, 0.064), arm(0.202, 1.37, -0.005, 0.0565, 0.064), arm(0.205, 1.32, -0.003, 0.05, 0.057),
-      arm(0.208, 1.255, 0, 0.0445, 0.053), arm(0.212, 1.195, -0.001, 0.039, 0.045, 0.9), arm(0.2145, 1.15, -0.005, 0.0365, 0.041, 0.8), arm(0.216, 1.105, -0.002, 0.0405, 0.043, 0.6), arm(0.2175, 1.045, 0.002, 0.0395, 0.04, 0.4),
-      arm(0.2195, 0.965, 0.001, 0.031, 0.033, 0.3), arm(0.22, 0.9, 0, 0.0245, 0.0285, 0.2),
+      arm(0.146, 1.45, -0.0115, 0.024, 0.03, 0.5), arm(0.168, 1.4395, -0.0095, 0.0395, 0.046), arm(0.188, 1.413, -0.007, 0.0525, 0.0595), arm(0.2, 1.375, -0.005, 0.057, 0.0635), arm(0.2045, 1.32, -0.003, 0.0505, 0.0575),
+      arm(0.208, 1.245, 0, 0.0445, 0.053), arm(0.2115, 1.18, -0.001, 0.039, 0.045, 0.9), arm(0.214, 1.131, -0.005, 0.0365, 0.041, 0.8), arm(0.216, 1.087, -0.002, 0.0405, 0.043, 0.6), arm(0.2175, 1.032, 0.002, 0.0395, 0.04, 0.4),
+      arm(0.2195, 0.96, 0.001, 0.031, 0.033, 0.3), arm(0.22, 0.9, 0, 0.0245, 0.0285, 0.2),
     ];
     b.loft(hi ? arms : arms.filter((_, i) => ![0, 3, 6, 9].includes(i)), q(13, 7), {
-      surf: sleeve, weights: (p) => (p.y > 1.395 ? [U, HB.chest, clamp((p.y - 1.395) * 7, 0, 0.42)] : joint(1.147, 0.055, U, A)(p)),
-      paint: (p, _i, _j, c) => { c.multiplyScalar(worn(p) * (soft ? crease(p, 1.15, 0.06, 0.45) * crease(p, 1.36, 0.05, 0.18) : 1) * (1 - 0.32 * smoothstep(0.205 - Math.abs(p.x), 0, 0.035) * smoothstep(1.42 - p.y, 0, 0.06) * smoothstep(p.y, 1.15, 1.3))); },
+      surf: sleeve, weights: (p) => (p.y > 1.39 ? [U, HB.chest, clamp((p.y - 1.39) * 7, 0, 0.46)] : joint(1.129, 0.06, U, A)(p)),
+      paint: (p, _i, _j, c) => { c.multiplyScalar(worn(p) * (soft ? crease(p, 1.13, 0.06, 0.45) * crease(p, 1.36, 0.05, 0.18) : 1) * (1 - 0.32 * smoothstep(0.205 - armIn(fem, p.y) - Math.abs(p.x), 0, 0.035) * smoothstep(1.42 - p.y, 0, 0.06) * smoothstep(p.y, 1.15, 1.3))); },
     }, 'start');
     const glove = look ? (hands === 'plate' ? S.steel : hands === 'leather' ? S.darkLeather : hands === 'wraps' ? S.linen : skin) : tier >= 3 ? S.darkLeather : skin;
     if (hands === 'bare') {
@@ -366,27 +396,27 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
     if (tier >= 4 || look?.cape === 'pauldrons') {
       for (let p = 0; p < 3; p++) {
         const y = 1.472 - p * 0.046;
-        const out = 0.2 + p * 0.013;
+        const out = 0.2 - armIn(fem, 1.43) + p * 0.013;
         b.grid(q(5, 3), q(9, 5), (i, j) => {
           const t = i / (q(5, 3) - 1);
           const a = ((j / (q(9, 5) - 1)) * 2 - 1) * 1.45;
           const r = 0.058 + t * 0.022 + p * 0.003;
           return [sd * (out - 0.03 + Math.cos(a) * r * 0.9), y - t * 0.062, Math.sin(a) * (r + 0.022) - 0.007];
-        }, { surf: look?.cape === 'pauldrons' ? S.brass : p === 0 || tier < 5 ? S.steel : S.brass, weights: () => [U, HB.chest, 0.45 - p * 0.18], from: [sd * 0.17, y - 0.08, 0], paint: (_p, i, _j, c) => { c.multiplyScalar(i === 0 ? 0.55 : 1); } });
+        }, { surf: look?.cape === 'pauldrons' ? S.brass : p === 0 || tier < 5 ? S.steel : S.brass, weights: () => [U, HB.chest, 0.45 - p * 0.18], from: [sd * (out - 0.03), y - 0.08, 0], paint: (_p, i, _j, c) => { c.multiplyScalar(i === 0 ? 0.55 : 1); } });
       }
     } else if (look ? look.cape === 'mail' : tier >= 2) {
       b.grid(q(6, 4), q(12, 6), (i, j) => {
         const t = (i / (q(6, 4) - 1)) * 1.4;
         const a = (j / (q(12, 6) - 1)) * Math.PI * 2;
-        return [sd * (0.186 + Math.sin(t) * Math.cos(a) * 0.082), 1.405 + Math.cos(t) * 0.064, Math.sin(t) * Math.sin(a) * 0.085 - 0.007];
-      }, { surf: look ? S.mail : tier === 3 ? S.steel : S.leather, weights: () => [U, HB.chest, 0.4], from: [sd * 0.18, 1.36, 0], wrap: true, paint: (_p, i, _j, c) => { c.multiplyScalar(i === q(6, 4) - 1 ? 0.6 : 1); } });
+        return [sd * (0.186 - armIn(fem, 1.43) + Math.sin(t) * Math.cos(a) * 0.082), 1.405 + Math.cos(t) * 0.064, Math.sin(t) * Math.sin(a) * 0.085 - 0.007];
+      }, { surf: look ? S.mail : tier === 3 ? S.steel : S.leather, weights: () => [U, HB.chest, 0.4], from: [sd * (0.18 - armIn(fem, 1.43)), 1.36, 0], wrap: true, paint: (_p, i, _j, c) => { c.multiplyScalar(i === q(6, 4) - 1 ? 0.6 : 1); } });
     }
   });
 
   const { culture } = spec;
   if (look ? look.cape === 'fur' || look.cape === 'mail' : culture === 'volgrad' || culture === 'skarheim' || spec.helmet === 'hood') {
     // Northern fur mantle
-    const m = (y: number, rx: number, rz: number, back: number): Ring => ({ c: [0, y, -0.01], rx, rz, back, n: 2.2 });
+    const m = (y: number, rx: number, rz: number, back: number): Ring => ({ c: [0, y, -0.01], rx: rx - armIn(fem, 1.43) * smoothstep(rx, 0.08, 0.2), rz, back, n: 2.2 });
     b.loft([m(1.35, 0.262, 0.146, 0.156), m(1.395, 0.268, 0.142, 0.156), m(1.435, 0.25, 0.126, 0.146), m(1.468, 0.196, 0.106, 0.126), m(1.495, 0.13, 0.092, 0.106), m(1.52, 0.088, 0.082, 0.088), m(1.512, 0.058, 0.055, 0.06)], q(24, 10), {
       surf: look?.cape === 'mail' ? S.mail : { ...S.fur, color: culture === 'skarheim' ? 0x6e6254 : 0x4e3a2a }, weights: (p) => [HB.chest, armOf(p.x), clamp((Math.abs(p.x) - 0.12) * 4, 0, 0.42)],
       paint: (p, i, _j, c) => { c.multiplyScalar((0.72 + 0.4 * valueNoise(p.x * 40, p.y * 40 + p.z * 40, 3)) * (i === 0 ? 0.6 : 1)); },
@@ -404,7 +434,7 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
       const t = i / (rows - 1);
       const u = (j / (cols - 1)) * 2 - 1;
       const top = 1 - smoothstep(t, 0, 0.16);
-      return [u * (0.205 + t * 0.1), 1.468 - t * hang - top * Math.pow(Math.abs(u), 2.2) * 0.035, -0.136 - t * 0.075 + (1 - Math.cos(u * 1.25)) * 0.11 * (1 - t * 0.6) + top * Math.pow(Math.abs(u), 3) * 0.05 + fold(u) * 0.013 * (0.25 + t)];
+      return [u * (0.205 - armIn(fem, 1.43) * 0.8 + t * 0.1), 1.468 - t * hang - top * Math.pow(Math.abs(u), 2.2) * 0.035, -0.136 - t * 0.075 + (1 - Math.cos(u * 1.25)) * 0.11 * (1 - t * 0.6) + top * Math.pow(Math.abs(u), 3) * 0.05 + fold(u) * 0.013 * (0.25 + t)];
     }, {
       surf: look?.cape === 'wool' ? { ...S.darkCloth, color: 0x5c5240 } : S.tintCloth, from: [0, 1.1, 0.2],
       weights: (p) => (p.y > 1.38 ? [HB.cape1, HB.chest, clamp((p.y - 1.36) * 12, 0, 0.85)] : joint(1.02, 0.16, HB.cape1, HB.cape2)(p)),
