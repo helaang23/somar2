@@ -63,6 +63,9 @@ const torsoW = (p: THREE.Vector3): Weights => {
 };
 const skirtW = (p: THREE.Vector3): Weights => [HB.hips, thighOf(p.x), clamp((0.965 - p.y) * 4.6, 0, 0.8) * smoothstep(Math.abs(p.x), 0, 0.09)];
 
+/** A long hem follows both knees a little instead of splitting between the legs. */
+const robeW = (p: THREE.Vector3): Weights => (p.y > 0.55 ? [HB.hips, thighOf(p.x), clamp((0.965 - p.y) * 1.9, 0, 0.72) * smoothstep(Math.abs(p.x), 0, 0.12)] : [thighOf(p.x), HB.hips, 1 - 0.72 * smoothstep(Math.abs(p.x), 0, 0.12)]);
+
 /** Neck and the slope of the trapezius, skin only; shared by every head. */
 export function buildNeck(b: Builder, skin: Surface, k: number, seg: number, fem = 0): void {
   // A man's nape runs wide into the shoulders; a woman's neck is a slimmer column with a gentler foot
@@ -150,12 +153,12 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
   const q = (h: number, l: number): number => (fine ? h : hi ? Math.max(l, Math.round(h * 0.7)) : l);
   const look = spec.look;
   // Outfit pieces map onto the tier ladder the soldiers use, piece by piece
-  const LADDER: Record<BodyLook, number> = { tunic: 1, gambeson: 1.5, leather: 2, mail: 3, lamellar: 3.5, plate: 4, gilded: 5 };
+  const LADDER: Record<BodyLook, number> = { tunic: 1, robe: 1, gambeson: 1.5, leather: 2, mail: 3, lamellar: 3.5, plate: 4, gilded: 5 };
   const tier = look ? LADDER[look.body] : spec.tier;
   const girth = spec.girth ?? 1;
   const brawn = 1 + (spec.muscle ?? 0) * 0.075;
   const fem = spec.female ? 1 : 0;
-  const body: Surface = tier >= 5 ? S.lamellarBrass : tier >= 3.5 ? S.lamellar : tier === 3 ? S.mail : tier === 2 ? S.leather : tier === 1.5 ? S.quilt : S.linen;
+  const body: Surface = tier >= 5 ? S.lamellarBrass : tier >= 3.5 ? S.lamellar : tier === 3 ? S.mail : tier === 2 ? S.leather : tier === 1.5 ? S.quilt : look?.body === 'robe' ? S.tintCloth : S.linen;
   const plate = tier >= 5 ? S.brass : S.steel;
   const soft = tier < 3;
 
@@ -270,9 +273,11 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
 
   // Skirt of the tunic, mail or leather coat: pleats open towards the hem
   const hips = profile(0);
-  const sr = q(8, 4);
+  const sr = q(look?.body === 'robe' ? 12 : 8, 4);
   const sc = q(33, 13);
-  const hemY = tier < 2 ? 0.585 : 0.62;
+  // A caftan falls loose to the shins and swings with the stride
+  const robe = look?.body === 'robe';
+  const hemY = robe ? 0.21 : tier < 2 ? 0.585 : 0.62;
   const pleat = (a: number): number => Math.sin(a * 9 + Math.sin(a * 2) * 1.2);
   b.grid(sr, sc, (i, j) => {
     const t = i / (sr - 1);
@@ -281,9 +286,9 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
     const wave = 1 + pleat(a) * (soft ? 0.052 : 0.028) * t + (hi && i === sr - 1 ? 0.018 : 0);
     const yy = 0.99 - t * (0.99 - hemY);
     const sq = (v: number): number => Math.sign(v) * Math.pow(Math.abs(v), 0.88);
-    return [sq(Math.sin(a)) * (hips(Math.max(yy, 0.86), 'rx') + 0.009 + open * 0.06) * wave, 0.99 - t * (0.99 - hemY) + (soft ? Math.sin(a * 3 + 1) * 0.008 * t : 0), sq(Math.cos(a)) * (hips(Math.max(yy, 0.86), Math.cos(a) < 0 ? 'back' : 'rz') + 0.008 + open * 0.072) * wave];
+    return [sq(Math.sin(a)) * (hips(Math.max(yy, 0.86), 'rx') + 0.009 + open * (robe ? 0.085 : 0.06)) * wave, 0.99 - t * (0.99 - hemY) + (soft ? Math.sin(a * 3 + 1) * 0.008 * t : 0), sq(Math.cos(a)) * (hips(Math.max(yy, 0.86), Math.cos(a) < 0 ? 'back' : 'rz') + 0.008 + open * (robe ? 0.13 : 0.072)) * wave];
   }, {
-    surf: tier >= 3 ? S.mail : tier === 2 ? S.darkCloth : tier === 1.5 ? S.quilt : S.linen, wrap: true, weights: skirtW, wave: (i) => (i / sr) * 0.006,
+    surf: robe ? S.tintCloth : tier >= 3 ? S.mail : tier === 2 ? S.darkCloth : tier === 1.5 ? S.quilt : S.linen, wrap: true, weights: robe ? robeW : skirtW, wave: (i) => (i / sr) * (robe ? 0.022 : 0.006),
     paint: (p, i, j, c) => {
       const t = i / (sr - 1);
       c.multiplyScalar(worn(p) * (0.62 + 0.38 * smoothstep(t, 0, 0.16)) * (1 - 0.36 * t * (0.5 - 0.5 * pleat((j / (sc - 1)) * Math.PI * 2))) * (i === sr - 1 ? 0.55 : 1 - 0.16 * smoothstep(t, 0.55, 1)));

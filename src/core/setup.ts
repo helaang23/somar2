@@ -1,3 +1,4 @@
+import { CULTURE_PROFILES } from '../data/cultureProfiles';
 import { BANDIT_FACTIONS, CULTURES, INITIAL_KINGDOMS, MINOR_CLANS } from '../data/cultures';
 import { seedRelics } from './quests';
 import { INITIAL_SMITHING_ORDERS, SMITHING_PARTS } from '../data/items';
@@ -51,12 +52,12 @@ export function createInitialHero(name: string, culture: CultureId, bg: string[]
   const c = CULTURES[culture];
   const surname = familyName(culture, 'male', r);
   const kin = (relation: FamilyMember['relation'], gender: 'male' | 'female', age: number, alive: boolean): FamilyMember => ({
-    id: `fam_${relation}_${Math.floor(r() * 1e6)}`, name: `${pickFrom(gender === 'male' ? c.maleNames : c.femaleNames, r)} ${surname}`, relation, gender, culture, age,
+    id: `fam_${relation}_${Math.floor(r() * 1e6)}`, name: `${pickFrom(CULTURE_PROFILES[culture].namingPool[gender], r)} ${surname}`, relation, gender, culture, age,
     seed: Math.floor(r() * 1e9), alive, education: 'none', role: 'none', bond: 40 + Math.floor(r() * 30), traits: { ...NO_TRAITS(), honor: Math.round(r() * 2 - 1), mercy: Math.round(r() * 2 - 1) },
   });
   const age = appearance.age;
   return {
-    id: 'hero_player', name: name.trim() || `${pickFrom(appearance.gender === 'male' ? c.maleNames : c.femaleNames, r)} ${surname}`, title: 'epithet.none', culture, kingdom: 'player_kingdom', appearance, banner,
+    id: 'hero_player', name: name.trim() || `${pickFrom(CULTURE_PROFILES[culture].namingPool[appearance.gender], r)} ${surname}`, title: 'epithet.none', culture, kingdom: 'player_kingdom', appearance, banner,
     level: 1, xp: 0, hp: 100, maxHp: 100, stamina: 100, maxStamina: 100, attributePoints: 1, focusPoints: 2, attributes, background: bg, skills, traits,
     loadouts: { battle: kit.battle, civilian: {}, stealth: {} }, activeLoadout: 'battle', renown: 0, influence: 0, gold,
     family: [

@@ -424,13 +424,13 @@ export class CharacterRig {
     this.root.rotation.set(0, 0, 0, 'XYZ');
     this.root.position.set(0, 0, 0);
     this.root.visible = true;
-    this.options = { ...options, skinToneIdx: options.skinToneIdx ?? Math.floor(Math.random() * 3) };
+    this.options = { ...options, skinToneIdx: options.skinToneIdx ?? 1 };
     this.applyScale();
     this.mount();
   }
 
   constructor(private readonly manager: CharacterRigManager, options: SoldierOptions) {
-    this.options = { ...options, skinToneIdx: options.skinToneIdx ?? Math.floor(Math.random() * 3) };
+    this.options = { ...options, skinToneIdx: options.skinToneIdx ?? 1 };
     this.applyScale();
     this.root.name = 'soldier';
     this.mount();
@@ -546,12 +546,11 @@ export class CharacterRig {
   private spec(weapon: WeaponKind, shield: boolean): HumanSpec {
     const o = this.options;
     const f = o.face;
-    const north = o.culture === 'volgrad' || o.culture === 'skarheim';
     return {
       culture: o.culture, helmet: o.helmetStyle ?? 'nasal', weapon, shield,
       tier: o.armorTier ?? 3, skin: f ? SKIN_PALETTE[f.skinTone] : o.skinToneIdx ?? 0, look: o.look, bareWeapon: o.unarmed, bareHead: !!f, grips: o.unarmed ? 'none' : TWO_HANDS.has(holdClassOf(weapon)) ? 'both' : 'right',
       female: f?.gender === 'female', girth: f ? 0.86 + f.build * 0.3 : undefined, muscle: f ? (f.muscle - 0.5) * 2 : undefined,
-      beard: o.beardStyle ?? (north ? 2 : (o.skinToneIdx ?? 0) % 2), hair: o.hairColor, lod: 0, fine: !!o.detailedPortrait,
+      beard: o.beardStyle, hair: o.hairColor, lod: 0, fine: !!o.detailedPortrait,
     };
   }
 

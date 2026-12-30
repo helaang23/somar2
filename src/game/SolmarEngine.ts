@@ -51,6 +51,7 @@ import {
   FORMATION_RULES, ROUT_AT, SQUADS, captainDrill, commanderPlan, hostMorale, slotAt, slotOffset, type Squad, type SquadState,
 } from './battleTactics';
 import { heroLook, npcLook } from './characterEquipmentSync';
+import { HEADS, hashSeed, soldierScale } from '../three/faceDna';
 import { BACKSTAB,
   ACTIVE_WINDOW, AI_SKILL, BACK_SHIELD_ARMOR, PARRY_WINDOW, aiPause, applyDifficulty, blockChance, calculateUnitPower, guardStops, heroProfile, missileSpread, profilePower, reloadTime, resolveBlow, rollZone, speedFactor, sweepHits, swingTime, troopProfile, zoneAt, zoneHeight,
   type BlowResult, type FighterProfile, type WeaponProfile,
@@ -1931,6 +1932,7 @@ export class SolmarEngine {
     const size = Math.max(2, setup.type === 'naval' ? 36 : setup.stage === 'keep' ? 60 : wanted);
     const hosts = hostsOf(setup);
     const captains = (start.captains ?? []).slice(0, Math.max(0, size - 2));
+    this.roll.clear();
     this.waves = new WaveEngine(muster(hosts.ally), muster(hosts.enemy), size, this.settings.waveRule, this.settings.spawnPriority, 1 + captains.length);
     const { ally, enemy } = this.waves.sides;
     this.startCount = { ally: ally.total + 1 + captains.length, enemy: enemy.total };
@@ -2134,7 +2136,7 @@ export class SolmarEngine {
   private lookFor(def: TroopDef, side: Side): SoldierOptions {
     return {
       culture: def.culture, clothColor: side === 'ally' ? this.allyCloth : this.enemyCloth, helmetStyle: def.helmetStyle, weaponKind: def.weaponKind, hasShield: def.hasShield,
-      mounted: def.mounted && this.battleSetup?.type === 'field', armorTier: Math.min(6, Math.max(1, def.tier)), scale: 0.97 + Math.random() * 0.06,
+      mounted: def.mounted && this.battleSetup?.type === 'field', armorTier: Math.min(6, Math.max(1, def.tier)),
     };
   }
   private divisionOf(def: TroopDef, side: Side): Squad { return (side === 'ally' && this.divisions.get(def.id)) || squadOf(def); }
@@ -2199,9 +2201,15 @@ export class SolmarEngine {
     return c ? captainDrill(p, c.skill, this.divisionOf(r.def, side)) : p;
   }
 
+  private readonly roll = new Map<string, number>();
   private spawnUnit(o: { name: string; side: Side; isPlayer: boolean; isHero: boolean; def: TroopDef | null; own: boolean; host: string; profile: FighterProfile; look: SoldierOptions; x: number; z: number; weapon: number }): BattleUnit {
     const id = this.nextEventId++;
-    const look = { skinToneIdx: id % 3, ...o.look };
+    // Head and height come from the man's place in the roll, so the same army looks the same every time
+    const roll = `${o.def?.id ?? o.name}|${o.side}`;
+    const nth = this.roll.get(roll) ?? 0;
+    this.roll.set(roll, nth + 1);
+    const seed = hashSeed(`${roll}|${nth}`);
+    const look = { skinToneIdx: seed % HEADS, ...(o.def ? { scale: soldierScale(o.look.culture, seed) } : {}), ...o.look };
     const y = this.sampleBattleY(o.x, o.z);
     const yaw = this.home[o.side] > 0 ? Math.PI : 0;
     const p = o.profile;
@@ -2209,7 +2217,7 @@ export class SolmarEngine {
     const fresh: BattleUnit = {
       captain: undefined, mode: undefined, alt: null, bait: undefined,
       id, name: o.name, side: o.side, isPlayer: o.isPlayer, isHero: o.isHero, own: o.own, host: o.host, act: null, lift: 0, seat: -1, rally: null, def: o.def, profile: p, look, squad: o.def ? this.divisionOf(o.def, o.side) : 'infantry', rig: null,
-      man: { def: (o.def ?? TROOPS[`${look.culture}_t3_shield`] ?? Object.values(TROOPS)[0]), mounted, seed: id, x: o.x, y, z: o.z, yaw, pitch: 0, scale: look.scale ?? 1, loco: 'Idle', phase: Math.random(), act: null, at: 0, weight: 0, fall: undefined, roll: 0 }, motion: { ...AT_REST },
+      man: { def: (o.def ?? TROOPS[`${look.culture}_t3_shield`] ?? Object.values(TROOPS)[0]), mounted, seed: id, x: o.x, y, z: o.z, yaw, pitch: 0, scale: look.scale ?? 1, loco: 'Idle', phase: Math.random(), act: null, at: 0, weight: 0, fall: undefined, roll: 0, head: look.skinToneIdx }, motion: { ...AT_REST },
       x: o.x, y, z: o.z, vx: 0, vz: 0, yaw, lastYaw: yaw, hp: p.hp, maxHp: o.isHero ? this.battleStart?.hero.maxHp ?? 100 : p.hp, mounted, mountHp: mounted ? p.mountHp : 0, mountMaxHp: p.mountHp, shieldHp: p.shieldHp, shieldMaxHp: p.shieldHp,
       weapon: o.weapon, ammo: p.weapons.map((w) => w.ammo), alive: true, fled: false, fleeing: false, stunTimer: 0, attackCooldown: 0.4 + Math.random() * 0.9, pending: null, guardTimer: 0, guard: null, guardAt: 0, telegraph: null,
       pushX: 0, pushZ: 0, gaitPhase: 0, target: null, thinkAt: 0, pass: null, chargeAt: 0, sweep: null, rear: 0, power: o.def ? calculateUnitPower(o.def) : profilePower(p), crowd: 0, slotX: o.x, slotZ: o.z, slotYaw: yaw, rank: 0,
@@ -2246,8 +2254,8 @@ export class SolmarEngine {
     (['ally', 'enemy'] as const).forEach((side) => this.waves.sides[side].queue.forEach((m) => kinds.set(`${m.def.id}|${side}`, { def: m.def, side })));
     kinds.forEach(({ def, side }) => {
       this.crowd?.warm(def, def.mounted && mounted);
-      for (let skin = 0; skin < 3; skin++) need(def, side, skin);
-      troopProfile(def).weapons.forEach((w) => { for (let skin = 0; skin < 3; skin++) { need(def, side, skin, w.kind, def.hasShield && !w.twoHanded); if (def.hasShield) need(def, side, skin, w.kind, false); } });
+      for (let skin = 0; skin < HEADS; skin++) need(def, side, skin);
+      troopProfile(def).weapons.forEach((w) => { for (let skin = 0; skin < HEADS; skin++) { need(def, side, skin, w.kind, def.hasShield && !w.twoHanded); if (def.hasShield) need(def, side, skin, w.kind, false); } });
     });
     this.warmQueue.splice(0, first).forEach((run) => run());
   }

@@ -1,7 +1,7 @@
 import HOUSES from './db/houses.json';
 import STOCK from './db/names.json';
 import TITLE_DB from './db/titles.json';
-import { CULTURES } from './cultures';
+import { CULTURE_PROFILES } from './cultureProfiles';
 import type { CampaignState, CultureId, HeroCharacter, KingdomId, Msg, NpcHero, SettlementDef, TraitId } from './types';
 
 interface Sounds { syllables_prefix: string[]; syllables_mid?: string[]; syllables_suffix: string[] }
@@ -33,7 +33,7 @@ const seeded = (seed: number) => (): number => { seed = (seed * 1103515245 + 123
 
 /** A given name: the known names of the people half the time, a new one of the same sound otherwise. */
 export function firstName(culture: CultureId, gender: Gender, r: () => number): string {
-  const known = gender === 'male' ? CULTURES[culture].maleNames : CULTURES[culture].femaleNames;
+  const known = CULTURE_PROFILES[culture].namingPool[gender];
   return r() < 0.5 ? at(known, r) : sound(SYLLABLES[culture][gender], r);
 }
 /** Commoners' family names, spelled the way each people spells kinship. */

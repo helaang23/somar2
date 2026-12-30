@@ -6,14 +6,12 @@ import { HB, HUMAN, QB } from './CharacterSkeleton';
 import { Builder, S, hairOf, headLocal, headScale, joint, only, skinOf, type Ring, type Surface, type V3, type Weights } from './MeshBuilder';
 import { LAYER } from './SurfaceArrays';
 import { sculptInto } from '../three/characterMeshBuilder';
-import { BEARD_STYLES, faceFromSeed } from '../three/faceDna';
+import { BEARD_STYLES, HAIR_PALETTE, HEADS, SKIN_PALETTE, soldierFace } from '../three/faceDna';
 import { valueNoise } from './noise';
 
-export const SKIN_TONES = [0xd9b091, 0xc49a78, 0xab7a58, 0x8a5e40, 0x6e4730];
-const HAIR_TONES = [0x261b14, 0x3a2618, 0x5a3c22, 0x7a5a36, 0x1a1614];
 export const HORSE_COATS = [0x5a3a24, 0x2a2420, 0x7a5232, 0x9a9084, 0x43291a];
 
-export type BodyLook = 'tunic' | 'gambeson' | 'leather' | 'mail' | 'lamellar' | 'plate' | 'gilded';
+export type BodyLook = 'tunic' | 'robe' | 'gambeson' | 'leather' | 'mail' | 'lamellar' | 'plate' | 'gilded';
 export type ShieldShape = 'round' | 'broad' | 'heater' | 'kite' | 'tower' | 'plank' | 'pavise';
 /** What each worn piece looks like, independent of any soldier tier. */
 export interface GearLook {
@@ -44,8 +42,10 @@ export interface HumanSpec {
   weapon: WeaponKind;
   shield: boolean;
   tier: number;
+  /** Which of the kind's heads (0..2), or a colour for named people. */
   skin: number;
-  beard: number;
+  /** 0 stubble, 1 short, 2 full; left out, the people's own habits decide. */
+  beard?: number;
   hair?: string;
   /** Which fists close: `both` for two-handed arms and bows. */
   grips?: 'none' | 'right' | 'both';
@@ -80,20 +80,22 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
   const { culture } = spec;
   const look = spec.look;
   // Outfit pieces map onto the tier ladder the soldiers use, piece by piece
-  const skin = skinOf(spec.skin >= SKIN_TONES.length ? spec.skin : SKIN_TONES[spec.skin]);
-  const hairHex = spec.hair ? new THREE.Color(spec.hair).getHex() : HAIR_TONES[(spec.skin * 2 + spec.tier) % HAIR_TONES.length];
+  // Named people bring their own complexion; soldiers take one of the few heads their kind shares
+  const face = spec.skin < HEADS ? plainFace(spec) : null;
+  const skin = skinOf(face ? SKIN_PALETTE[face.skinTone] : spec.skin);
+  const hairHex = spec.hair ? new THREE.Color(spec.hair).getHex() : HAIR_PALETTE[face?.hairColor ?? 1];
   const hair = hairOf(hairHex);
 
   buildBody(b, spec, skin);
 
   if (!spec.bareHead) {
     b.warp = headScale;
-    if (hi) sculptInto(b, plainFace(spec), wearsOver(spec.helmet), { skin: skin.color, hair: hairHex });
+    if (hi) sculptInto(b, face ?? plainFace(spec), wearsOver(spec.helmet), { skin: skin.color, hair: hairHex });
     else {
       b.warp = null;
       buildNeck(b, skin, spec.female ? 0.9 : 1, 7, spec.female ? 1 : 0);
       b.warp = headScale;
-      buildHead(b, spec, skin, hair);
+      buildHead(b, face, spec, skin, hair);
     }
   }
   // Helmets sit above the brow; loose hair on a plain head is built with them
@@ -145,19 +147,20 @@ export function buildGearGeometry(part: 'weapon' | 'bow' | 'shield', spec: Human
 /** Helmets that hide the hair; a hood only frames it. */
 export const wearsOver = (h: HumanSpec['helmet']): boolean => h !== 'none' && h !== 'hood';
 
-/** One face per kind of soldier: same trade, people and build, same man. */
-function plainFace(spec: HumanSpec): FaceDNA {
-  const seed = spec.culture.length * 7919 + spec.culture.charCodeAt(1) * 131 + spec.tier * 977 + spec.skin * 389 + spec.beard * 71 + spec.weapon.length * 53;
-  const d = faceFromSeed(seed, spec.culture, spec.female ? 'female' : 'male', 24 + (seed % 23));
-  return { ...d, beardStyle: BEARD_STYLES.indexOf((['stubble', 'short', 'full'] as const)[Math.min(2, Math.max(0, spec.beard))]), marking: 0 };
+/** One of the few heads a kind of soldier shares: same trade, people and number, same man. */
+export function plainFace(spec: Pick<HumanSpec, 'culture' | 'tier' | 'weapon' | 'skin' | 'beard' | 'female'>): FaceDNA {
+  const d = soldierFace(spec.culture, `${spec.culture}${spec.tier}${spec.weapon}`, spec.skin, spec.female ? 'female' : 'male');
+  return spec.beard === undefined ? d : { ...d, beardStyle: BEARD_STYLES.indexOf((['stubble', 'short', 'full'] as const)[Math.min(2, Math.max(0, spec.beard))]) };
 }
+/** Beards seen from the ranks: none, short, long. */
+const beardBulk = (d: FaceDNA): number => ({ none: 0, stubble: 0, short: 1, goatee: 1, moustache: 0, sideburns: 0, full: 2, forked: 2, braided: 2 })[BEARD_STYLES[d.beardStyle]];
 
 const _l = new THREE.Vector3();
 const _v = new THREE.Vector3();
 export const gauss = (x: number, y: number, sx: number, sy: number): number => Math.exp(-((x * x) / (sx * sx) + (y * y) / (sy * sy)));
 
 /** Head for battlefield distance. */
-function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface): void {
+function buildHead(b: Builder, face: FaceDNA | null, spec: HumanSpec, skin: Surface, hair: Surface): void {
   const q = (_h: number, l: number): number => l;
   const cy = 1.7;
   const H = HB.head;
@@ -222,7 +225,7 @@ function buildHead(b: Builder, spec: HumanSpec, skin: Surface, hair: Surface): v
       },
     }
   );
-  const beard = spec.beard;
+  const beard = face ? beardBulk(face) : spec.beard ?? 0;
   if (beard >= 1) {
     const len = beard >= 2 ? 0.085 : 0.034;
     const R = q(9, 5);
@@ -283,6 +286,42 @@ function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): v
       return;
     case 'none':
       longHair();
+      return;
+    case 'wrap': {
+      // Civilian turban: one long cloth wound slantwise over a soft crown, the end left hanging
+      const R = q(15, 6);
+      const C = q(29, 11);
+      const fold = (t: number, a: number): number => Math.abs(Math.sin(t * 8.2 + Math.sin(a + 0.5) * 1.15));
+      b.grid(R, C, (i, j) => {
+        const t = i / (R - 1);
+        const a = (j / (C - 1)) * Math.PI * 2;
+        const u = t * Math.PI;
+        const r = (0.099 + 0.017 * Math.sin(u)) * Math.min(1, Math.sqrt(Math.max(0, Math.cos(u * 0.5))) * 1.22) + fold(t, a) * 0.0075 * (1 - t * 0.7);
+        return [Math.sin(a) * r, cy + 0.02 + t * 0.135 + Math.sin(t * Math.PI) * Math.sin(a + 0.5) * 0.006, Math.cos(a) * r * 1.12 - 0.004 - t * 0.008];
+      }, { surf: S.linen, wrap: true, weights: only(H), from: [0, cy + 0.05, 0], paint: (_p, i, j, c) => { c.multiplyScalar(0.5 + 0.62 * Math.pow(fold(i / (R - 1), (j / (C - 1)) * Math.PI * 2), 0.6)); } });
+      b.grid(4, C, (i, j) => { const a = (j / (C - 1)) * Math.PI * 2; const r = 0.1175 + Math.sin((i / 3) * Math.PI) * 0.007; return [Math.sin(a) * r, cy + 0.034 + i * 0.0095 + (1 + Math.cos(a - 0.7)) * 0.016, Math.cos(a) * r * 1.12 - 0.006]; }, { surf: S.tintCloth, wrap: true, weights: only(H), from: [0, cy + 0.05, 0], paint: (_p, i, _j, c) => { c.multiplyScalar(i % 3 ? 1 : 0.55); } });
+      b.grid(q(6, 3), 3, (i, j) => { const t = i / (q(6, 3) - 1); return [-0.082 - t * 0.012 + (j - 1) * 0.004, cy + 0.05 - t * 0.2, -0.05 + (j - 1) * 0.024 * (1 + t * 0.4) - t * 0.02]; }, { surf: S.tintCloth, weights: (p) => [H, HB.chest, THREE.MathUtils.clamp((1.56 - p.y) * 5, 0, 0.6)], from: [0, cy, 0], wave: (i) => i * 0.003 });
+      return;
+    }
+    case 'veil': {
+      // Head cloth falling to the shoulders, held by a twisted cord
+      const R = q(13, 7);
+      const C = q(25, 11);
+      b.grid(R, C, (i, j) => {
+        const t = i / (R - 1);
+        const a = Math.PI + ((j / (C - 1)) * 2 - 1) * (Math.PI - 0.7 * THREE.MathUtils.smoothstep(t, 0.33, 0.52));
+        const y = t < 0.45 ? Math.cos((t / 0.45) * Math.PI * 0.5) * 0.135 : -(t - 0.45) * 0.42;
+        const r = t < 0.45 ? 0.103 * Math.sin((t / 0.45) * Math.PI * 0.5) : 0.103 + Math.pow((t - 0.45) / 0.55, 1.5) * 0.068;
+        const fold = 1 + Math.sin(a * 9) * 0.03 * THREE.MathUtils.smoothstep(t, 0.45, 1);
+        return [Math.sin(a) * r * fold, cy + 0.012 + y, Math.cos(a) * r * 1.13 * fold - 0.004];
+      }, { surf: S.linen, weights: (p) => [H, HB.chest, THREE.MathUtils.clamp((1.56 - p.y) * 5, 0, 0.85)], from: [0, cy - 0.04, 0], wave: (i) => Math.max(0, i / (R - 1) - 0.5) * 0.012, paint: (p, i, j, c) => { c.multiplyScalar((0.8 + 0.2 * Math.sin((j / (C - 1)) * 30)) * (i === R - 1 ? 0.7 : 1)); } });
+      [0.044, 0.058].forEach((y) => lathe([[y - 0.007, 0.101], [y, 0.108], [y + 0.007, 0.101]], S.tintCloth, -0.003, 1.13));
+      return;
+    }
+    case 'furhat':
+      // Felt crown in a thick fur brim that turns up over the ears
+      lathe([[0.05, 0.1], [0.09, 0.096], [0.135, 0.07], [0.165, 0.03], [0.17, 0.006]], S.tintCloth, -0.002, 1.12, 'end');
+      lathe([[0.006, 0.1], [0.012, 0.117], [0.04, 0.123], [0.066, 0.116], [0.074, 0.1]], { ...S.fur, color: spec.culture === 'khorgan' ? 0x8a5a2e : spec.culture === 'skarheim' ? 0x6e6254 : 0x4e3a2a }, 0, 1.12);
       return;
     case 'hood': {
       if (!hi) longHair();

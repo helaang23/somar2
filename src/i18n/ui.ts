@@ -5,7 +5,7 @@ export const UI: Table = {
   // Shared
   'ui.loading': ['Loading…', 'Memuat…'], 'ui.sure': ['Really?', 'Yakin?'], 'ui.close': ['Close', 'Tutup'], 'ui.back': ['Back', 'Kembali'], 'ui.help': ['Help', 'Bantuan'],
   'ui.open': ['Open', 'Buka'], 'ui.cancel': ['Cancel', 'Batal'], 'ui.continue': ['Continue', 'Lanjut'], 'ui.next': ['Next', 'Berikutnya'], 'ui.prev': ['Previous', 'Sebelumnya'],
-  'ui.men': ['{n} men', '{n} orang'], 'ui.days': ['{n} days', '{n} hari'], 'ui.years': ['{n} years', '{n} tahun'], 'ui.date': ['Day {d} of {s}, {y}', 'Hari {d} {s}, {y}'],
+  'ui.men': ['{n} men', '{n} orang'], 'ui.days': ['{n} days', '{n} hari'], 'climate.arid': ['Desert', 'Gurun'], 'climate.temperate': ['Temperate', 'Iklim sedang'], 'climate.steppe': ['Steppe', 'Stepa'], 'climate.highland': ['Highland forest', 'Hutan pegunungan'], 'climate.snow': ['Snowy north', 'Utara bersalju'], 'create.stature': ['average men {m} cm, women {w} cm', 'rata-rata pria {m} cm, wanita {w} cm'], 'ui.cm': ['{n} cm', '{n} cm'], 'ui.years': ['{n} years', '{n} tahun'], 'ui.date': ['Day {d} of {s}, {y}', 'Hari {d} {s}, {y}'],
   'ui.tier': ['Tier {n}', 'Tier {n}'], 'ui.max': ['Max', 'Maks'], 'ui.talk': ['Talk', 'Bicara'], 'ui.talkTo': ['Talk to {name}', 'Bicara dengan {name}'], 'ui.roadmap': ['View the road ahead', 'Lihat langkah berikutnya'],
   'ui.balanced': ['Nothing is changing this right now.', 'Saat ini tak ada yang mengubahnya.'], 'ui.traveller': ['Traveller', 'Pengelana'], 'ui.gold': ['Denars', 'Denar'], 'ui.off': ['Off', 'Mati'], 'ui.relation': ['Relation', 'Hubungan'],
 

@@ -46,7 +46,7 @@ export const CharacterScreen: React.FC = () => {
             <aside className="hall pointer-events-auto m-2 flex w-[340px] shrink-0 flex-col p-3 short:m-1 short:w-[270px] short:p-2">
               <div className="mb-1 flex">{FACE_TABS.map((x) => <Tab key={x} on={tab === x} title={t(`facetab.${x}`)} onClick={() => { setTab(x); aim(SHOT_OF[x]); }}>{TAB_ICON[x]}</Tab>)}</div>
               <Head right={<FaceTools dna={edit} culture={h.culture} set={setEdit} />}>{t(`facetab.${tab}`)}</Head>
-              <div className="solmar-scroll min-h-0 flex-1 overflow-y-auto pr-1"><FaceEditor tab={tab} dna={edit} set={setEdit} name={h.name} genderLocked /></div>
+              <div className="solmar-scroll min-h-0 flex-1 overflow-y-auto pr-1"><FaceEditor tab={tab} dna={edit} set={setEdit} name={h.name} culture={h.culture} genderLocked /></div>
             </aside>
             <div className="relative min-w-0 flex-1"><Stage className="absolute inset-0" /><div className="absolute inset-x-1 bottom-2 flex justify-center"><ShotBar shot={shot} set={aim} /></div></div>
           </>

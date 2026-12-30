@@ -6,13 +6,14 @@ import { loadCreatorDraft, saveCreatorDraft } from '../core/saveManager';
 import { createInitialHero } from '../core/setup';
 import { CULTURES } from '../data/cultures';
 import { ITEMS } from '../data/items';
+import { CULTURE_PROFILES } from '../data/cultureProfiles';
 import { generatePersonName } from '../data/nameGenerator';
 import { ATTRIBUTES, BACKGROUND_STAGES, SKILLS } from '../data/skills';
 import type { BannerConfig, CampaignRules, CharacterAppearance, CultureId, FaceDNA, HeroCharacter, SkillId } from '../data/types';
 import { heroLook } from '../game/characterEquipmentSync';
 import type { SolmarEngine, StudioShot } from '../game/SolmarEngine';
 import { signed, t } from '../i18n/translations';
-import { appearanceOf, defaultFace, hashSeed } from '../three/faceDna';
+import { appearanceOf, faceFromSeed, hashSeed, presetFace, rebase } from '../three/faceDna';
 import { FACE_TABS, FaceEditor, FaceTools, SHOT_OF, ShotBar, TAB_ICON, type FaceTab } from './FaceEditor';
 import { ItemTile } from './ItemIcon';
 import { BannerCrest, Btn, Gold, Head, HelpButton, Modal, StageArea, Tip } from './kit';
@@ -26,8 +27,16 @@ const EMBLEMS: BannerConfig['emblem'][] = ['sun', 'crown', 'crescent', 'eagle', 
 const DYES = ['#7A2D3A', '#2F4A7A', '#C08A2E', '#2F6A44', '#5A3B6E', '#2E7078', '#3C4652', '#8E3B22', '#D9CDB0', '#1F1B18'];
 
 export const CharacterCreator: React.FC<{ engine: SolmarEngine | null; onDone: (c: CreatedHero) => void; onBack: () => void }> = ({ engine, onDone, onBack }) => {
-  const [dna, setDna] = useState<FaceDNA>(() => loadCreatorDraft()?.dna ?? defaultFace('male'));
+  const [dna, setDna] = useState<FaceDNA>(() => loadCreatorDraft()?.dna ?? presetFace('aurelia', 'male'));
   const [culture, setCulture] = useState<CultureId>('aurelia');
+  // The face the game last proposed: choosing another homeland changes only what the player has left alone
+  const base = useRef<{ face: FaceDNA | null; rolled: boolean }>({ face: null, rolled: false });
+  const settle = (c: CultureId): void => {
+    const next = base.current.rolled ? faceFromSeed(Math.floor(Math.random() * 1e9), c, dna.gender, dna.age) : presetFace(c, dna.gender);
+    setDna(rebase(dna, base.current.rolled && base.current.face?.gender === dna.gender ? base.current.face : presetFace(culture, dna.gender), next));
+    base.current.face = next;
+    setCulture(c);
+  };
   const [tab, setTab] = useState<FaceTab | 'origin'>('body');
   const [stage, setStage] = useState(-1);
   const [bg, setBg] = useState<string[]>(() => BACKGROUND_STAGES.map((x) => x.choices[2].id));
@@ -74,17 +83,18 @@ export const CharacterCreator: React.FC<{ engine: SolmarEngine | null; onDone: (
             <button data-face-tab="origin" title={t('facetab.origin')} aria-label={t('facetab.origin')} aria-pressed={tab === 'origin'} onClick={() => go('origin')} className={`flex h-11 shrink-0 items-center justify-center short:h-9 ${tab === 'origin' ? 'bg-on/60 text-lit' : 'text-muted hover:text-white'}`}><Landmark size={18} /></button>
           </nav>
           <div className="flex min-w-0 flex-1 flex-col p-3 short:p-2">
-            <Head right={tab !== 'origin' && <FaceTools dna={dna} culture={culture} set={setDna} />}>{t(`facetab.${tab}`)}</Head>
+            <Head right={tab !== 'origin' && <FaceTools dna={dna} culture={culture} set={(d, rolled) => { base.current = { face: d, rolled }; setDna(d); }} />}>{t(`facetab.${tab}`)}</Head>
             <div className="solmar-scroll min-h-0 flex-1 overflow-y-auto pr-1.5">
-              {tab !== 'origin' ? <FaceEditor tab={tab} dna={dna} set={setDna} name={shownName} /> : (
+              {tab !== 'origin' ? <FaceEditor culture={culture} tab={tab} dna={dna} set={setDna} name={shownName} /> : (
                 <>
                   <div className="mb-2 flex items-center gap-1" role="group" aria-label={t('create.chapters')}>{[-1, 0, 1, 2, 3, 4, 5].map((i) => <button key={i} data-stage={i} onClick={() => setStage(i)} aria-label={i < 0 ? t('create.culture') : t(`bg.stage${i}`)} className={`h-6 flex-1 rounded text-[11px] ${stage === i ? 'plate plate-on text-gold' : 'plate'}`}>{i < 0 ? '⚑' : i + 1}</button>)}</div>
                   {stage < 0 ? (
                     <>
                       {CULTURE_IDS.map((c) => (
-                        <button key={c} data-culture={c} aria-pressed={culture === c} onClick={() => { setCulture(c); setBanner((b) => ({ ...b, primaryColor: CULTURES[c].palette.clothTint })); }} className={`plate plate-hover mb-1.5 flex w-full gap-2 rounded p-2 text-left ${culture === c ? 'plate-on' : ''}`}>
+                        <button key={c} data-culture={c} aria-pressed={culture === c} onClick={() => { settle(c); setBanner((b) => ({ ...b, primaryColor: CULTURES[c].palette.clothTint })); }} className={`plate plate-hover mb-1.5 flex w-full gap-2 rounded p-2 text-left ${culture === c ? 'plate-on' : ''}`}>
                           <span className="mt-0.5 h-9 w-2 shrink-0 rounded-sm" style={{ background: CULTURES[c].palette.clothTint }} />
                           <span className="min-w-0"><b className="font-serif-display text-xs text-main">{t(`culture.${c}`)}</b><span className="block text-[11px] leading-snug text-soft">{t(`culture.${c}.d`)}</span>
+                            {culture === c && <span className="block text-[11px] text-gold">{t(`climate.${CULTURE_PROFILES[c].climate}`)} · {t('create.stature', { m: CULTURE_PROFILES[c].heightRangeCm.male.mean, w: CULTURE_PROFILES[c].heightRangeCm.female.mean })}</span>}
                             {culture === c && <span className="mt-1 block">{CULTURES[c].feats.map((f) => <span key={f.key} className={`block text-[11px] ${f.positive ? 'num-up' : 'num-down'}`}>{f.positive ? '＋' : '−'} {t(`feat.${f.key}`)}</span>)}</span>}
                           </span>
                         </button>

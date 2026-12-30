@@ -328,7 +328,7 @@ export interface TroopDef {
   wage: number;
   upgradeCost: number;
   upgradeTo: string[];
-  helmetStyle: 'conical' | 'nasal' | 'great' | 'spangen' | 'turban' | 'hood' | 'winged' | 'cap' | 'coif' | 'none';
+  helmetStyle: 'conical' | 'nasal' | 'great' | 'spangen' | 'turban' | 'hood' | 'winged' | 'cap' | 'coif' | 'wrap' | 'veil' | 'furhat' | 'none';
   skills: {
     riding: number;
     athletics: number;

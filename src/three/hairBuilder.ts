@@ -196,7 +196,9 @@ function grow(g: Growth, root: THREE.Vector3, n: number, len: number, lift: numb
     } else {
       const prev = out[out.length - 1];
       if (prev.y < low!) break;
-      free.lerp(v.set(-prev.x * 3.4, -1, -prev.z * 1.4), 0.3).normalize();
+      // Beside the face it hangs straight and drifts back over the cheek; only behind the ear does it close in
+      const fore = smoothstep(1.62 - Math.abs(Math.atan2(prev.x, prev.z)), 0, 0.3) * smoothstep(prev.y, 1.5, 1.54);
+      free.lerp(v.set(prev.x * lerp(-3.4, 0.6, fore), -1, lerp(-prev.z * 1.4, -1.1, fore)), 0.3).normalize();
       p.copy(prev).addScaledVector(free, STEP * 1.3);
       // Loose bends: away from the cheek, in at the jaw, out again over the collarbone
       const w = cut.fall!.wave;

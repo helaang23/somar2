@@ -7,7 +7,9 @@ import * as THREE from 'three';
 import { CULTURES } from '../data/cultures';
 import type { TroopDef } from '../data/types';
 import { motionOf, type ClipId, type Grip } from './CharacterClips';
-import { buildHorseGeometry, buildHumanGeometry, holdClassOf } from './CharacterGeometry';
+import { buildHorseGeometry, buildHumanGeometry, holdClassOf, plainFace } from './CharacterGeometry';
+import { LAYER } from './SurfaceArrays';
+import { SKIN_PALETTE } from '../three/faceDna';
 import { createCharacterMaterial } from './CharacterMaterial';
 import { HB, BONES, RIDER_ROOT, boneInverses, type RigKind } from './CharacterSkeleton';
 import { patchMaterial } from './materials';
@@ -129,6 +131,7 @@ const pose = (shader: Shader, tex: THREE.Texture): void => {
     .replace('#include <skinning_vertex>', 'transformed = (crowdM * vec4(transformed, 1.0)).xyz;');
 };
 
+const WHITE = new THREE.Color(1, 1, 1);
 class Batch {
   public mesh: THREE.InstancedMesh;
   public n = 0;
@@ -148,7 +151,7 @@ class Batch {
     this.cap = cap;
     this.pose = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
     this.cloth = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-    this.trim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    this.trim = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     // Shared vertex data, own instance data
     const g = new THREE.BufferGeometry();
     Object.entries(this.geo.attributes).forEach(([k, v]) => g.setAttribute(k, v));
@@ -172,12 +175,14 @@ class Batch {
     this.parent.add(this.mesh);
   }
 
-  public push(m: THREE.Matrix4, lower: number, upper: number, weight: number, cloth: THREE.Color, trim: THREE.Color, wear: number): void {
+  public push(m: THREE.Matrix4, lower: number, upper: number, weight: number, cloth: THREE.Color, trim: THREE.Color, wear: number, tone: THREE.Color = WHITE): void {
     if (this.n >= this.cap) this.grow(this.cap * 2);
     this.mesh.setMatrixAt(this.n, m);
     this.pose.setXYZW(this.n, lower, upper, weight, wear);
     this.cloth.setXYZ(this.n, cloth.r, cloth.g, cloth.b);
-    this.trim.setXYZ(this.n, trim.r, trim.g, trim.b);
+    // Complexion travels in the fourth number, three steps of 1/63, so no phone runs out of attributes
+    const step = (v: number): number => Math.min(255, Math.round(v * 63));
+    this.trim.setXYZW(this.n, trim.r, trim.g, trim.b, step(tone.r) * 65536 + step(tone.g) * 256 + step(tone.b));
     this.n++;
   }
 
@@ -200,6 +205,8 @@ export interface CrowdMan {
   pitch: number;
   roll?: number;
   scale: number;
+  /** Which of his kind's heads he wears close up; from afar only its complexion shows. */
+  head?: number;
   loco: CrowdLoco;
   phase: number;
   act: CrowdAct | null;
@@ -242,7 +249,8 @@ export class CrowdRenderer {
     if (!m) {
       const lit = patchMaterial(createCharacterMaterial(this.surfaces, { cloth: '#fff', trim: '#fff' }, 'all'), 'crowd', (s) => {
         pose(s, b.tex);
-        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 iCloth, iTrim;\nvarying vec3 vCloth, vTrim;\nvarying float vWear;').replace('#include <begin_vertex>', 'vWear = iPose.w;\nvCloth = iCloth;\nvTrim = iTrim;\n#include <begin_vertex>');
+        s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 iCloth;\nattribute highp vec4 iTrim;\nvarying vec3 vCloth, vTrim;\nvarying float vWear;').replace('#include <begin_vertex>', 'vWear = iPose.w;\nvCloth = iCloth;\nvTrim = iTrim.xyz;\n#include <begin_vertex>')
+          .replace('#include <color_vertex>', '#include <color_vertex>\nif (abs(aSurf.w - SKIN) < 0.5) vColor.rgb *= vec3(floor(iTrim.w / 65536.0), floor(mod(iTrim.w, 65536.0) / 256.0), mod(iTrim.w, 256.0)) / 63.0;'.replace('SKIN', `${LAYER.skin}.0`));
         s.fragmentShader = s.fragmentShader.replace('uniform vec3 uCloth, uTrim;', 'varying vec3 vCloth, vTrim;\nvarying float vWear;').replace('#define FX_WEAR 1.0', '#define FX_WEAR vWear').replace('mix(vec3(1.0), uTrim, mTrim), uCloth', 'mix(vec3(1.0), vTrim, mTrim), vCloth');
       });
       const depth = patchMaterial(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), 'crowd-depth', (s) => {
@@ -309,13 +317,25 @@ export class CrowdRenderer {
       loco = `Ride${u.loco}`;
       this.drawn++;
     }
-    const north = def.culture === 'volgrad' || def.culture === 'skarheim';
-    const skin = def.id.length % 3;
-    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: def.helmetStyle, weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin, beard: north ? 2 : skin % 2, lod: 1, grips: 'both' } as Parameters<typeof buildHumanGeometry>[0]));
+    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: def.helmetStyle, weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin: 1, lod: 1, grips: 'both' } as Parameters<typeof buildHumanGeometry>[0]));
     const low = u.fall ? human.row.get(u.fall.back ? 'FallBack' : 'FallFront')! + frame(u.fall.at, false) : human.row.get(loco)! + frame(u.phase, true);
     const up = u.act && !u.fall ? human.row.get(u.act)! + frame(u.at, u.act === 'Cheer') : 0;
-    b.push(_m, low, up, u.fall ? -1 : u.act ? u.weight : 0, c, trim, wear);
+    b.push(_m, low, up, u.fall ? -1 : u.act ? u.weight : 0, c, trim, wear, this.tone(def, u.head ?? 1));
     this.drawn++;
+  }
+
+  /** Complexion of one head against the one baked into the rank's mesh. */
+  private tone(def: TroopDef, head: number): THREE.Color {
+    const key = `tone${def.id}${head}`;
+    let t = this.tints.get(key);
+    if (!t) {
+      const at = (skin: number): THREE.Color => new THREE.Color(SKIN_PALETTE[plainFace({ culture: def.culture, tier: Math.min(6, Math.max(1, def.tier)), weapon: def.weaponKind, skin }).skinTone]);
+      const base = at(1);
+      t = at(head);
+      t.setRGB(t.r / base.r, t.g / base.g, t.b / base.b);
+      this.tints.set(key, t);
+    }
+    return t;
   }
 
   /** Builds a troop's ranks before they are needed. */

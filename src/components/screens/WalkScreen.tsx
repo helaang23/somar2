@@ -10,7 +10,7 @@ import { ROUND_COST, alleySetup, buyRound, castOf, districtsOf, gangSize, hireMe
 import { generatePersonName } from '../../data/nameGenerator';
 import { TROOPS } from '../../data/troops';
 import type { CampaignState, Msg, SettlementDef, TimeMood } from '../../data/types';
-import { heroLook, npcLook } from '../../game/characterEquipmentSync';
+import { civilDress, heroLook, npcLook } from '../../game/characterEquipmentSync';
 import type { SoldierOptions } from '../../game/CharacterRigManager';
 import type { WalkFeed } from '../../game/SolmarEngine';
 import { msg, num, t } from '../../i18n/translations';
@@ -38,14 +38,15 @@ function lookOf(s: CampaignState, f: SettlementDef, p: Person): SoldierOptions {
   const realm = kingdomOf(s, f.ownerKingdom)?.banner;
   const face = faceFromSeed(p.seed, p.culture, p.gender, p.age);
   const dyes = ['#7a5a3a', '#5f6b46', '#7d4a38', '#4c5f70', '#8a7448', '#6a4a5c', '#565248'];
-  const base: SoldierOptions = { culture: p.culture, face, unarmed: true, helmetStyle: 'none', armorTier: 1, clothColor: dyes[p.seed % dyes.length], secondaryColor: '#b59a68', look: { body: 'tunic', cape: 'none', hands: 'bare', legs: 'boots', slung: [] } };
+  const dress = civilDress({ ...p, age: face.age });
+  const base: SoldierOptions = { culture: p.culture, face, unarmed: true, helmetStyle: dress.helmetStyle, armorTier: 1, clothColor: dyes[p.seed % dyes.length], secondaryColor: '#b59a68', look: { body: dress.body, cape: 'none', hands: 'bare', legs: 'boots', slung: [] } };
   const arm = (o: Partial<SoldierOptions>): SoldierOptions => ({ ...base, ...o });
   if (p.role === 'guard' || p.role === 'jailer') return arm({ look: undefined, unarmed: false, weaponKind: p.role === 'jailer' ? 'sword_1h' : 'spear', hasShield: p.role === 'guard', armorTier: 3, helmetStyle: 'nasal', clothColor: realm?.primaryColor, secondaryColor: realm?.secondaryColor });
   if (p.role === 'captain' || p.role === 'master') return arm({ armorTier: 4, look: { body: 'mail', cape: 'wool', hands: 'leather', legs: 'boots', slung: ['sword_1h'] } });
   if (p.role === 'fighter') return arm({ look: undefined, unarmed: false, weaponKind: 'sword_1h', hasShield: true, armorTier: 2 });
   if (p.role === 'boss' || p.role === 'thug' || p.role === 'ally') return arm({ helmetStyle: p.seed % 2 ? 'cap' : 'none', clothColor: '#3b3430', look: { body: p.role === 'thug' ? 'gambeson' : 'leather', cape: p.role === 'thug' ? 'none' : 'wool', hands: 'leather', legs: 'boots', slung: ['sword_1h'] } });
   if (p.role === 'smith') return arm({ look: { body: 'leather', cape: 'none', hands: 'leather', legs: 'boots', slung: [] } });
-  if (p.role === 'steward' || p.role === 'broker') return arm({ clothColor: realm?.primaryColor, look: { body: 'tunic', cape: 'wool', hands: 'bare', legs: 'boots', slung: [] } });
+  if (p.role === 'steward' || p.role === 'broker') return arm({ clothColor: realm?.primaryColor, look: { body: dress.body, cape: 'wool', hands: 'bare', legs: 'boots', slung: [] } });
   return base;
 }
 const moodOf = (h: number): TimeMood => (h < 5 || h >= 21 ? 'night' : h < 7.5 ? 'dawn' : h < 16 ? 'daylight' : h < 18.5 ? 'golden' : 'sunset');

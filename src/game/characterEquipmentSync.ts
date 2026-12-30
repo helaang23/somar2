@@ -1,7 +1,8 @@
 import { CULTURES } from '../data/cultures';
 import { ITEMS } from '../data/items';
 import type { EquipSlot, HeroCharacter, ItemDef, LoadoutType, NpcHero, TroopDef, WeaponKind } from '../data/types';
-import { appearanceOf, faceFromSeed } from '../three/faceDna';
+import { CULTURE_PROFILES, weighted } from '../data/cultureProfiles';
+import { appearanceOf, faceFromSeed, rng } from '../three/faceDna';
 import type { BodyLook, GearLook, HorseSpec, ShieldShape } from './CharacterGeometry';
 import type { SoldierOptions } from './CharacterRigManager';
 import { TWO_HANDED_KINDS, type ItemLookup } from './combatMath';
@@ -83,13 +84,23 @@ export function heroLook(hero: HeroCharacter, find: ItemLookup = (id) => ITEMS[i
 /** Changes whenever anything visible changes, so scenes know when to rebuild the rig. */
 export const lookKey = (o: SoldierOptions): string => JSON.stringify(o);
 
+/** What the people of a realm wear on their heads and backs when no one is fighting. */
+export function civilDress(h: Pick<NpcHero, 'seed' | 'culture' | 'gender' | 'age'>): { helmetStyle: NonNullable<TroopDef['helmetStyle']>; body: BodyLook } {
+  const r = rng(h.seed ^ 0x2f6b);
+  const p = CULTURE_PROFILES[h.culture].hairAndBeardStyles;
+  return { helmetStyle: h.age < 13 ? 'none' : weighted(p.headwear[h.gender], r()), body: r() < p.longRobes ? 'robe' : 'tunic' };
+}
+
 /** A noble, companion or merchant, dressed for their rank and culture. */
 export function npcLook(h: Pick<NpcHero, 'seed' | 'culture' | 'gender' | 'age' | 'role'>, colors?: { cloth: string; trim: string }): SoldierOptions {
   const face = faceFromSeed(h.seed, h.culture, h.gender, h.age);
-  const rank = h.role === 'ruler' ? 'gilded' : h.role === 'lord' ? 'lamellar' : h.role === 'companion' ? 'leather' : h.role === 'bandit' ? 'gambeson' : 'tunic';
+  const dress = civilDress(h);
+  // Lords and ladies show their faces at court
+  const plain = !['ruler', 'lord', 'lady'].includes(h.role);
+  const rank = h.role === 'ruler' ? 'gilded' : h.role === 'lord' ? 'lamellar' : h.role === 'companion' ? 'leather' : h.role === 'bandit' ? 'gambeson' : dress.body;
   const pal = CULTURES[h.culture].palette;
   return {
-    culture: h.culture, face, unarmed: true, helmetStyle: h.role === 'bandit' && h.seed % 2 ? 'cap' : 'none', armorTier: 3,
+    culture: h.culture, face, unarmed: true, helmetStyle: h.role === 'bandit' && h.seed % 2 ? 'cap' : plain ? dress.helmetStyle : 'none', armorTier: 3,
     clothColor: colors?.cloth ?? pal.clothTint, secondaryColor: colors?.trim ?? pal.secondary,
     look: { body: rank as BodyLook, cape: h.role === 'ruler' ? 'pauldrons' : h.role === 'lord' ? 'fur' : h.role === 'companion' ? 'wool' : 'none', hands: 'leather', legs: 'boots', slung: h.role === 'companion' || h.role === 'lord' ? ['sword_1h'] : [] },
   };
