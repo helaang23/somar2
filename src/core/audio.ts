@@ -123,6 +123,8 @@ class SolmarAudio {
       const w = new BankWorker();
       w.onmessage = (e: MessageEvent<Sample>): void => { if (handed) return; this.keep(e.data); if (++got === RECIPES.length) w.terminate(); };
       w.onerror = (): void => { w.terminate(); byHand(); };
+      // Some WebViews neither run the worker nor say so
+      window.setTimeout(() => { if (!got) { w.terminate(); byHand(); } }, 6000);
     } catch {
       byHand();
     }
