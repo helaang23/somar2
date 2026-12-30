@@ -278,7 +278,8 @@ export function buildBody(b: Builder, spec: HumanSpec, skin: Surface): void {
     [1, -1].forEach((sd) => strap([[1.03, sd * 0.13], [1.25, sd * 0.13], [1.44, sd * 0.24]], 0.014, 0.004, S.tintTrim, n));
     if (hi) for (let k = 1; k < 6; k++) [1, -1].forEach((sd) => { const a = sd * k * 0.55; b.grid(5, 2, (i, j) => skirtAt(a + (j - 0.5) * 0.09, lerp(0.95, Math.max(under, 0.24) + 0.02, i / 4), base === 'robe' ? 0.006 : 0.0055, pleat(a) * (base === 'robe' ? 0.05 : 0.03) * (i / 4)), { surf: S.tintTrim, weights: hem < 0.5 ? robeW : skirtW, from: [0, 0.6, 0] }); });
   }
-  if (has('overlap') && !has('sash') || has('overlap')) strap([[1.0, -1.15], [1.14, -0.85], [1.3, -0.3], [1.44, 0.24], [1.476, 0.5]], 0.016, 0.0055, d.body.color !== undefined && base === 'leather' ? S.fur : S.tintTrim, q(13, 6));
+  // On mail the fold lies over the shoulder mantle, not under it
+  if (has('overlap')) strap([[1.0, -1.15], [1.14, -0.85], [1.3, -0.3], [1.44, 0.24], [1.476, 0.5]], 0.016, base === 'mail' ? 0.021 : 0.0055, d.body.color !== undefined && base === 'leather' ? S.fur : S.tintTrim, q(13, 6));
   if (has('studs') && fine) for (let r = 0; r < 4; r++) for (let k = 0; k < 11; k++) { const p = onBody(over, 1.13 + r * 0.078, ((k + (r % 2) * 0.5) / 11) * Math.PI * 2, 0.001); b.ball(p, [0.0085, 0.0085, 0.006], 3, 6, trim, p[1] > 1.24 ? HB.chest : HB.spine); }
   if (base === 'leather' && hi && !has('overlap')) {
     // Laced or buckled front
