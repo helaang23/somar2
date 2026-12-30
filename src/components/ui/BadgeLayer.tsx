@@ -5,7 +5,7 @@ import { BannerCrest } from './OrnatePrimitives';
 
 const POOL = 30;
 /** Men without a lord carry an axe on brown wool. */
-export const OUTLAW: BannerConfig = { pattern: 'plain', primaryColor: '#3B2B22', secondaryColor: '#3B2B22', emblem: 'axe', emblemColor: '#C9B08A', motto: '' };
+export const OUTLAW: BannerConfig = { pattern: 'halved', primaryColor: '#4B4136', secondaryColor: '#7D6F56', emblem: 'axe', emblemColor: '#E0D2AE', motto: '' };
 
 /** The pool the engine moves about. Rendered once; React never touches the badges again. */
 const Pool: React.FC<{ ally: BannerConfig; enemy: BannerConfig }> = React.memo(({ ally, enemy }) => (

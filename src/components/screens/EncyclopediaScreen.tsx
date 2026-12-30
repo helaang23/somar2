@@ -1,4 +1,5 @@
 import { BookOpen, Heart, MapPin, Search } from 'lucide-react';
+import { companyBanner } from '../../data/liveries';
 import React, { useMemo, useState } from 'react';
 import { peopleOf, whereIs } from '../../core/dialogue';
 import { RELATION_FOR_COURTSHIP, affinity, canCourt, clanLeaderOf, courtSteps, dowry } from '../../core/dynasty';
@@ -51,7 +52,7 @@ export const EncyclopediaScreen: React.FC = () => {
   const items = Object.values(ITEMS).filter((i) => (culture === 'all' || i.culture === culture) && hit(t(`item.${i.id}`)));
   const swap = (v: View): void => { setTab(v); setPick(null); setQ(''); setShown(PAGE); };
   const clans = [...s.nobleClans.map((c) => ({ id: c.id, name: house(c.name), culture: c.culture, sub: realmName(s, c.kingdom), noble: c })), ...s.minorClans.map((m) => ({ id: m.id, name: m.name, culture: MINOR_CLANS.find((x) => x.id === m.id)!.culture, sub: t(`minor.${m.id}`), noble: undefined }))].filter((c) => byCulture(c.culture) && hit(c.name, c.sub));
-  const flagOf = (c: (typeof clans)[number]): BannerConfig => houseBanner(c.id, c.noble?.color ?? CULTURES[c.culture].palette.clothTint, c.noble && kingdomOf(s, c.noble.kingdom)?.banner);
+  const flagOf = (c: (typeof clans)[number]): BannerConfig => !c.noble ? companyBanner(c.id, c.culture) : houseBanner(c.id, c.noble?.color ?? CULTURES[c.culture].palette.clothTint, c.noble && kingdomOf(s, c.noble.kingdom)?.banner);
   const ships = SHIP_LIST.filter((x) => byCulture(x.culture) && hit(t(`ship.${x.id}`)));
   const cl = tab === 'clans' ? clans.find((x) => x.id === pick) ?? clans[0] : undefined;
   const sh = tab === 'ships' ? ships.find((x) => x.id === pick) ?? ships[0] : undefined;

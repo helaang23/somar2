@@ -518,6 +518,9 @@ export function createBannerTexture(banner: BannerConfig): THREE.CanvasTexture {
   ctx.fillStyle = banner.emblemColor;
   ctx.save();
   ctx.translate(64, 88);
+  // A dark hem lets one charge sit on both halves of a split cloth
+  ctx.shadowColor = 'rgba(20,14,10,.75)';
+  ctx.shadowBlur = 7;
   if (banner.emblem === 'sun') {
     ctx.beginPath();
     ctx.arc(0, 0, 20, 0, Math.PI * 2);

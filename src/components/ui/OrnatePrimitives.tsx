@@ -74,13 +74,13 @@ const BannerField: React.FC<{ banner: BannerConfig }> = ({ banner }) => (
         );
       })}
     {/* Emblem */}
-    <g fill={banner.emblemColor} transform="translate(32 34)">
+    <g fill={banner.emblemColor} stroke="rgba(24,17,12,.62)" strokeWidth="1.3" style={{ paintOrder: 'stroke' }} transform="translate(32 34)">
       {banner.emblem === 'sun' && <circle cx="0" cy="0" r="11" />}
       {banner.emblem === 'crown' && <polygon points="-14,10 -14,-6 -5,1 0,-11 5,1 14,-6 14,10" />}
       {banner.emblem === 'crescent' && (
         <>
           <circle cx="0" cy="0" r="12" />
-          <circle cx="5" cy="-2" r="9" fill={banner.primaryColor} />
+          <circle cx="5" cy="-2" r="9" stroke="none" fill={banner.primaryColor} />
         </>
       )}
       {EMBLEM_ART[banner.emblem] && <path d={EMBLEM_ART[banner.emblem]} />}

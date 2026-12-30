@@ -1,3 +1,4 @@
+import { INITIAL_KINGDOMS } from '../data/cultures';
 import LZ from 'lz-string';
 import { ITEMS } from '../data/items';
 import { LEGACY_TROOPS, TROOPS } from '../data/troops';
@@ -129,12 +130,15 @@ function migrateOld(old: Record<string, any>): CampaignState | null {
   return s;
 }
 
+/** Realms fly the arms this version gives them; a realm founded in play keeps its own. */
+const repaint = (list: CampaignState['kingdoms']): CampaignState['kingdoms'] => list.map((k) => { const now = INITIAL_KINGDOMS.find((x) => x.id === k.id); return now ? { ...k, banner: { ...now.banner } } : k; });
+
 export function parseSave(raw: string | null): CampaignState | null {
   if (!raw) return null;
   try {
     const p = JSON.parse(raw[0] === '{' ? raw : LZ.decompressFromUTF16(raw) || 'null');
     if (!p?.hero) return null;
-    if (p.version === SAVE_VERSION) return { ...WAR_DEFAULTS(), ...p, siegePrep: p.siegePrep?.guns ? p.siegePrep : null } as CampaignState;
+    if (p.version === SAVE_VERSION) return { ...WAR_DEFAULTS(), ...p, kingdoms: repaint(p.kingdoms), siegePrep: p.siegePrep?.guns ? p.siegePrep : null } as CampaignState;
     return p.version === 1 || p.version === 2 ? migrateOld(p) : null;
   } catch {
     return null;
