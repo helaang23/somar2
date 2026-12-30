@@ -93,6 +93,7 @@ import { fbm, smoothstep } from './noise';
 import { CombatParticles, createDustMotes } from './Particles';
 import { PostPipeline } from './PostPipeline';
 import { createCharacterSurfaces, createTerrainArrays, type CharacterSurfaces, type TerrainArrays } from './SurfaceArrays';
+import { buildFooting } from './footing';
 import { buildTerrainGeometry, createTerrainMaterial } from './TerrainMaterial';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { WaterSurface } from './WaterSurface';
@@ -1072,6 +1073,7 @@ export class SolmarEngine {
     const citadel = buildCitadel(this.kit);
     citadel.position.set(0, -0.2, -20);
     this.modeRoot.add(citadel);
+    this.modeRoot.add(buildFooting([{ x: 0, z: -20, w: 30, d: 3.6 }, { x: -13, z: -20, r: 2.9 }, { x: 13, z: -20, r: 2.9 }, { x: 0, z: -19.4, w: 9.2, d: 5.2 }], menuGround, { reach: 1.9 }));
 
     const trees = (seed: number, count: number, lo: number, hi: number): Placement[] =>
       scatter({ half: 105, count: Math.round(count * this.spec.treeCount), seed, clump: 0.03, minScale: lo, maxScale: hi }, (x, z) =>
@@ -1362,6 +1364,7 @@ export class SolmarEngine {
       if (set.water) { this.water = new WaterSurface({ half: 180, segments: 1, level: -1.1, normalMap: this.textures.waterNormal, ripple: 0.16 }); this.water.mesh.position.x = 180 + hx + 0.6; this.water.setReflection(this.spec.reflectionScale, this.spec.reflectionInterval); this.scene.add(this.water.mesh); }
     }
     this.modeRoot.add(set.root);
+    this.modeRoot.add(buildFooting(plan.boxes, () => 0, { reach: plan.indoor ? 0.7 : 1.1, strength: 0.5, lift: 0.012 }));
     this.addFlames(set.torches, plan.indoor ? 15 : 12);
     const from = o.at ?? plan.spawn;
     const hero = this.addActor(o.hero, from.x, 0, from.z, from.yaw);
@@ -1601,6 +1604,7 @@ export class SolmarEngine {
     terrain.name = 'campaignGround';
     this.campaignGroundMesh = terrain;
     this.modeRoot.add(terrain);
+    this.modeRoot.add(buildFooting(state.settlements.map((f) => (f.type === 'village' ? { x: f.x, z: f.z, r: 2.5 } : { x: f.x, z: f.z, w: 6.4 * (f.type === 'castle' ? 0.82 : f.type === 'port' ? 1.2 : 1.1), d: 6.4 * (f.type === 'castle' ? 0.82 : f.type === 'port' ? 1.2 : 1.1) })), (x, z) => Math.max(SEA_LEVEL + 0.12, getCampaignHeight(x, z)), { reach: 1.5, strength: 0.5, lift: 0.05 }));
 
     this.water = new WaterSurface({
       rings: false,
@@ -2100,6 +2104,8 @@ export class SolmarEngine {
     this.siegeRamMesh = castle.ram;
     this.siegeRamLog = castle.log;
     this.modeRoot.add(castle.root);
+    const Z = -14;
+    this.modeRoot.add(buildFooting([...[-19, 19].map((x) => ({ x, z: Z, w: 24, d: 4.6 })), ...[-32, -6.5, 6.5, 32].map((x) => ({ x, z: Z, w: 5.9, d: 6.4 })), ...[-17.3, 17.3].map((x) => ({ x, z: INNER_Z, w: 29.4, d: 1.8 })), { x: 4, z: -44, w: 11, d: 10 }], (x, z) => this.sampleBattleY(x, z), { reach: 1.8 }));
     this.addFlames([...castle.torches, new THREE.Vector3(-9, 2.4, 22), new THREE.Vector3(9, 2.4, 22)], 20);
   }
 

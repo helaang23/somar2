@@ -101,8 +101,8 @@ Keluarga = rancangan berbeda di data. Mesh = bentuk 3D yang benar-benar dibedaka
 | Kategori | Item | Keluarga | Mesh 3D | Ikon |
 |---|---:|---:|---:|---:|
 | weapon | 336 | 101 | 19 | 22 |
-| shield | 82 | 17 | 5 | 5 |
-| head | 256 | 60 | 7 | 7 |
+| shield | 82 | 17 | 7 | 5 |
+| head | 256 | 60 | 12 | 7 |
 | body | 243 | 59 | 7 | 6 |
 | cape | 91 | 19 | 3 | 3 |
 | hands | 35 | 13 | 3 | 3 |

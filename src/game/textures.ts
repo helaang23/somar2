@@ -1,3 +1,4 @@
+import { EMBLEM_ART } from '../data/emblems';
 import * as THREE from 'three';
 import type { BannerConfig } from '../data/types';
 import { clamp01, fbm, smoothstep, valueNoise } from './noise';
@@ -550,26 +551,9 @@ export function createBannerTexture(banner: BannerConfig): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(10, -4, 19, 0, Math.PI * 2);
     ctx.fill();
-  } else if (banner.emblem === 'shield' || banner.emblem === 'tower') {
-    ctx.beginPath();
-    ctx.moveTo(-22, -22);
-    ctx.lineTo(22, -22);
-    ctx.lineTo(22, 6);
-    ctx.lineTo(0, 28);
-    ctx.lineTo(-22, 6);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    // Stylized crest diamond / winged emblem
-    ctx.beginPath();
-    ctx.moveTo(0, -28);
-    ctx.lineTo(24, -4);
-    ctx.lineTo(14, 24);
-    ctx.lineTo(0, 12);
-    ctx.lineTo(-14, 24);
-    ctx.lineTo(-24, -4);
-    ctx.closePath();
-    ctx.fill();
+  } else if (EMBLEM_ART[banner.emblem]) {
+    ctx.scale(2.1, 2.1);
+    ctx.fill(new Path2D(EMBLEM_ART[banner.emblem]));
   }
   ctx.restore();
 
