@@ -1,23 +1,55 @@
 import * as THREE from 'three';
-import type { CultureId, WeaponKind } from '../data/types';
-import type { ShieldShape } from './CharacterGeometry';
+import { SHIELD_FORMS, WEAPON_FORMS, readForm, type ShieldForm, type WeaponForm } from '../data/forms';
+import type { WeaponKind } from '../data/types';
 import { HB, HUMAN } from './CharacterSkeleton';
-import { Builder, S, only, type Ring, type Surface, type V3 } from './MeshBuilder';
+import { Builder, S, metalOf, only, type Ring, type Surface, type V3 } from './MeshBuilder';
 import { LAYER } from './SurfaceArrays';
 import { valueNoise } from './noise';
 
 /** Held gear is modelled around its bone's bind position, pointing +Y with the edge on +X. */
-export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = false, fine = hi): void {
+export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, key?: string, fine = hi): void {
+  const found = readForm(WEAPON_FORMS, key);
+  const f: WeaponForm = found?.form ?? { c: '' };
+  const grade = found?.grade ?? 1;
+  const club = f.head === 'club';
+  // Humble work keeps its iron; the best is mounted in gilt
+  const fit = metalOf(grade === 0 ? (f.fit === 'brass' || f.fit === 'bronze' || f.fit === 'gilt' ? 'bronze' : 'iron') : grade === 2 && f.fit !== 'silver' ? 'gilt' : f.fit ?? 'brass');
+  const edge: Surface = grade === 0 ? { ...S.blade, color: 0xb4b2ac, rough: 0.4 } : S.blade;
+  const wood: Surface = f.color ? { ...S.wood, color: f.color } : S.wood;
   const q = (h: number, l: number): number => (fine ? h : hi ? Math.max(l, Math.round(h * 0.7)) : l);
   const W = HB.weapon;
   const at = (x: number, y: number, z = 0): V3 => [-0.22 + x, 0.81 + y, z];
+  const long = f.len ?? 1;
   const blade = (y0: number, y1: number, w: number, t: number): void => {
-    // Diamond section with a fuller-like taper; four facets give the edge its hard glint
-    const secs = [0, 0.75, 0.93, 1];
-    const half: [number, number][] = [[1, 1], [0.84, 0.8], [0.6, 0.6], [0.02, 0.1]];
+    const L = y1 - y0;
+    const tip = f.tip ?? 'taper';
+    const bend = f.curve ?? 0;
+    // Half width along the blade, by family of point
+    const width = (u: number): number => {
+      const end = (from: number, pow: number): number => (u < from ? 1 : Math.pow(Math.max(0, 1 - Math.pow((u - from) / (1 - from), pow)), 0.62));
+      if (tip === 'leaf') return (0.66 + 0.42 * Math.pow(Math.sin(Math.min(1, u / 0.98) * Math.PI * 0.86 + 0.1), 2)) * end(0.7, 1.6);
+      if (tip === 'broad') return (1 - u * 0.1) * end(0.86, 1.5);
+      if (tip === 'round') return (1 - u * 0.16) * end(0.88, 2.2);
+      if (tip === 'flare') return (0.82 + 0.5 * THREE.MathUtils.smoothstep(u, 0.52, 0.8)) * end(0.8, 1.3);
+      if (tip === 'clip') return (0.92 + 0.12 * u) * end(0.72, 1.4);
+      return (1 - u * 0.34) * end(0.82, 1.2);
+    };
+    const plain = !bend && tip === 'taper';
+    const n = plain ? (hi ? 7 : 4) : q(15, 7);
+    // Two bevels a side: the ridge runs down the middle, or along the back when one edge is ground
+    const off = (u: number): number => -bend * Math.pow(u, 2) + bend * 0.16 * Math.sin(u * Math.PI);
     ([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const).forEach(([sx, sz]) =>
-      b.grid(4, 2, (i, j) => at(j ? 0 : sx * half[i][0] * w, y0 + (y1 - y0) * secs[i], j ? sz * half[i][1] * t : 0), { surf: S.blade, weights: only(W), from: at(0, (y0 + y1) / 2) })
+      b.grid(n, 2, (i, j) => {
+        const u = plain && n === 7 ? [0, 0.4, 0.75, 0.86, 0.94, 0.98, 1][i] : i / (n - 1);
+        const k = Math.max(0.02, width(u));
+        const ridge = f.single ? -0.45 * w * k : 0;
+        // A single edge keeps its back thick
+        const back = f.single && sx < 0;
+        return at(off(u) + (j ? ridge : sx * k * w * (back ? 0.75 : 1)), y0 + L * u, (j ? sz * t : back ? sz * t * 0.7 : 0) * (1 - u * 0.35) * (u > 0.97 ? 0.3 : 1));
+      }, { surf: edge, weights: only(W), from: at(off(0.5), y0 + L / 2, -sz * 0.4), paint: (_p, _i, j, c) => { c.multiplyScalar(j ? (grade === 2 ? 0.86 : 0.8) : 1.06); } })
     );
+    // Gold runs a third of the way up the best blades
+    if (hi && grade === 2 && L > 0.4) [1, -1].forEach((sz) => b.grid(5, 2, (i, j) => { const u = 0.02 + (i / 4) * 0.3; return at(off(u) + (f.single ? -0.3 * w : 0) + (j ? 0.0045 : -0.0045), y0 + L * u, sz * (t * 0.96 + 0.0007)); }, { surf: fit, weights: only(W), from: at(0, y0 + 0.1, -sz) }));
   };
   /** Turned shaft: a slight swell and grain running along it. */
   const haft = (y0: number, y1: number, r: number, surf: Surface): void => {
@@ -36,16 +68,72 @@ export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = fa
     if (!hi) return;
     b.loft([[0.014, 0.6], [0.006, 1], [-0.012, 1], [-0.022, 0.55]].map(([d, k]) => ({ c: at(0, y + d), rx: r * k, rz: r * k })), q(9, 5), { surf, weights: only(W) });
   };
-  const axeHead = (y: number, k: number): void => {
+  /** Metal bands, side straps, a scrap of fur or a tassel where shaft meets head. */
+  const collars = (y: number, r: number, top = y + 0.14): void => {
+    if (!hi || !f.deco) return;
+    const band = (yy: number, rr: number, surf: Surface): void => b.loft([-0.008, -0.006, 0.006, 0.008].map((d, i) => ({ c: at(0, yy + d), rx: rr + (i % 3 ? 0.003 : 0), rz: rr + (i % 3 ? 0.003 : 0) })), q(8, 5), { surf, weights: only(W) }, 'none');
+    if (f.deco === 'bands') [0, 0.045, 0.09].forEach((d) => band(y - d, r, fit));
+    if (f.deco === 'langets') [1, -1].forEach((sd) => b.box(at(0, top - 0.13, sd * (r + 0.001)), [0.011, 0.24, 0.003], fit, W));
+    if (f.deco === 'fur') b.loft([[-0.05, 0.6], [-0.03, 1.5], [0.02, 1.75], [0.045, 0.8]].map(([d, k]) => ({ c: at(0, y + d), rx: r * k + 0.004, rz: r * k + 0.004 })), q(9, 6), { surf: { ...S.fur, color: 0x5a4a3a }, weights: only(W) });
+  };
+  /** Cloth or hair that flies from the shaft. */
+  const flag = (top: number): void => {
+    if (f.deco === 'tuft') {
+      b.loft([[0, 0.7], [-0.03, 1.6], [-0.1, 1.9], [-0.17, 1.1], [-0.2, 0.3]].map(([d, k]) => ({ c: at(0, top + d), rx: 0.017 * k, rz: 0.017 * k })), q(9, 5), { surf: { ...S.fur, color: 0x2a1e18 }, weights: only(W), wave: (i) => i * 0.004 });
+      return;
+    }
+    if (f.deco !== 'pennon' && f.deco !== 'triangle' && f.deco !== 'swallow') return;
+    const L = f.deco === 'triangle' ? 0.36 : 0.52;
+    const H = f.deco === 'triangle' ? 0.17 : 0.21;
+    const rows = f.deco === 'swallow' ? 5 : 4;
+    b.grid(rows, 9, (i, j) => {
+      const t = j / 8;
+      const v = i / (rows - 1);
+      // Swallowtail: the middle of the fly is cut back
+      const reach = f.deco === 'swallow' ? 1 - 0.38 * (1 - Math.abs(v * 2 - 1)) : 1;
+      const slim = f.deco === 'triangle' ? 1 - t * 0.97 : f.deco === 'swallow' ? 1 : 1 - t * 0.55;
+      return at(-t * L * reach, top - 0.01 - (0.5 + (v - 0.5) * slim) * H - t * 0.04);
+    }, { surf: S.tintCloth, weights: only(W), from: at(0, top, -1), wave: (_i, j) => (j / 8) * 0.05 });
+    if (hi) b.grid(2, 5, (i, j) => at(-(j / 4) * L * 0.5, top - 0.01 - H * (0.42 + i * 0.16) - (j / 4) * 0.02, 0.004), { surf: S.tintTrim, weights: only(W), from: at(0, top, -1), wave: (_i, j) => (j / 8) * 0.05 });
+  };
+  const axeHead = (y: number, k: number, shape = f.head ?? 'hatchet'): void => {
+    // Upper and lower corner of the blade, and how far the edge stands out, by family
+    const [up, down, out, thin] = ({ hatchet: [0.105, 0.1, 0.135, 0.035], bearded: [0.085, 0.17, 0.135, 0.032], broad: [0.13, 0.13, 0.12, 0.05], crescent: [0.165, 0.165, 0.14, 0.03], bardiche: [0.3, 0.26, 0.085, 0.03], voulge: [0.21, 0.13, 0.095, 0.075] } as Record<string, number[]>)[shape] ?? [0.105, 0.1, 0.135, 0.035];
+    const rows = q(9, 5);
     [1, -1].forEach((sz) =>
-      b.grid(5, 5, (i, j) => {
+      b.grid(rows, 5, (i, j) => {
         const t = j / 4;
-        const v = (i / 4) * 2 - 1;
-        const spread = 0.035 + Math.pow(t, 1.7) * 0.085;
-        return at((0.012 + t * 0.13 - Math.abs(v) * t * t * 0.03) * k, y + v * spread * k + t * 0.012, sz * (0.017 - t * 0.0165) * k);
-      }, { surf: S.blade, weights: only(W), from: at(0.05, y, -sz) })
+        const v = (i / (rows - 1)) * 2 - 1;
+        const s = v > 0 ? up : down;
+        const fan = shape === 'broad' || shape === 'voulge' ? t : Math.pow(t, 1.7);
+        const lens = thin + fan * (s - thin);
+        const belly = shape === 'crescent' ? 0.055 : shape === 'bardiche' ? 0.03 : 0.03;
+        return at((0.012 + t * out - v * v * t * t * belly) * k, y + v * lens * k, sz * (0.017 - t * 0.0165) * k);
+      }, { surf: edge, weights: only(W), from: at(0.05, y, -sz), paint: (_p, _i, j, c) => { c.multiplyScalar([0.55, 0.62, 0.7, 0.8, 1.1][j]); } })
     );
-    b.rod(at(0, y - 0.035 * k), at(0, y + 0.035 * k), 0.022 * k, 0.022 * k, 8, S.darkSteel, W);
+    b.rod(at(0, y - 0.035 * k), at(0, y + 0.035 * k), 0.022 * k, 0.022 * k, 8, f.fit ? fit : S.darkSteel, W);
+    // Poll at the back; inlaid lines on the best
+    if (hi && shape !== 'bardiche') b.box(at(-0.028 * k, y), [0.026 * k, 0.034 * k, 0.026 * k], S.darkSteel, W);
+    if (hi && grade === 2) [1, -1].forEach((sz) => b.box(at(0.055 * k, y, sz * 0.0125 * k), [0.045 * k, 0.01 * k, 0.003], fit, W));
+  };
+  /** Head of a spear, dart or glaive, on its socket. */
+  const spearHead = (top: number, base: number): void => {
+    const p = f.point ?? 'leaf';
+    const L = base * long;
+    const w0 = f.w ?? 0.027;
+    b.rod(at(0, top - 0.06), at(0, top + 0.05), 0.0195, 0.013, q(8, 5), f.fit ? fit : S.steel, W);
+    if (p === 'needle') b.rod(at(0, top + 0.03), at(0, top + 0.04 + L), 0.0125, 0.0012, 4, edge, W);
+    else if (p === 'glaive') { blade(top + 0.03, top + 0.03 + L, w0, 0.008); if (hi) b.box(at(-0.01, top + 0.05), [0.07, 0.014, 0.014], fit, W); }
+    else {
+      const n = q(9, 5);
+      ([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const).forEach(([sx, sz]) => b.grid(n, 2, (i, j) => {
+        const u = i / (n - 1);
+        const k = p === 'diamond' ? (u < 0.4 ? 0.3 + (u / 0.4) * 0.7 : 1 - (u - 0.4) / 0.6) : p === 'broad' ? (u < 0.22 ? 0.45 + (u / 0.22) * 0.55 : 1 - Math.pow((u - 0.22) / 0.78, 1.5)) : p === 'barbed' ? 1 - Math.pow(u, 1.1) : Math.pow(Math.sin(Math.min(1, u * 0.93 + 0.09) * Math.PI), 0.8) * (1.08 - u * 0.25);
+        // Barbs sweep back past the socket
+        return at(j ? 0 : sx * Math.max(0.0006, k) * w0, top + 0.03 + L * u - (p === 'barbed' && !j && i === 0 ? 0.045 : 0), j ? sz * 0.0085 * (1 - u * 0.8) : 0);
+      }, { surf: edge, weights: only(W), from: at(0, top + L / 2, -sz * 0.4), paint: (_p, _i, j, c) => { c.multiplyScalar(j ? 0.8 : 1.06); } }));
+    }
+    if (p === 'lugs') [1, -1].forEach((sd) => b.rod(at(0, top + 0.015), at(sd * 0.062, top + 0.035), 0.01, 0.004, 5, f.fit ? fit : S.steel, W));
   };
   switch (kind) {
     case 'bow': {
@@ -53,22 +141,23 @@ export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = fa
       const B = HB.bow;
       const c: V3 = [0.22, 0.81, 0];
       const rows = q(23, 11);
+      const [half, set, recurve, stout] = f.bow ?? [0.62, 0.225, 0.07, 1];
       const spine = (t: number): V3 => {
-        const y = t * 0.62;
-        return [c[0], c[1] + y, 0.045 - 0.225 * Math.pow(Math.abs(t), 1.8) + 0.07 * Math.pow(Math.abs(t), 7)];
+        return [c[0], c[1] + t * half, 0.045 - set * Math.pow(Math.abs(t), 1.8) + recurve * Math.pow(Math.abs(t), 7)];
       };
       const rings: Ring[] = [];
       for (let i = 0; i < rows; i++) {
         const t = (i / (rows - 1)) * 2 - 1;
-        const th = 0.017 * (1 - Math.abs(t) * 0.55);
+        const th = 0.017 * stout * (1 - Math.abs(t) * 0.55);
         rings.push({ c: spine(t), rx: th * 1.05, rz: th * 0.75 });
       }
-      b.loft(rings, q(8, 5), { surf: S.wood, weights: only(B) });
+      b.loft(rings, q(8, 5), { surf: wood, weights: only(B) });
+      if (hi && f.lash) [-0.72, -0.5, -0.3, 0.3, 0.5, 0.72].forEach((t) => { const p = spine(t); const r0 = 0.0185 * stout * (1 - Math.abs(t) * 0.55); b.rod([p[0], p[1] - 0.011, p[2]], [p[0], p[1] + 0.011, p[2]], r0, r0, 7, grade === 2 ? fit : { ...S.leather, color: f.lash! }, B); });
       b.rod([c[0], c[1] - 0.06, 0.045], [c[0], c[1] + 0.06, 0.045], 0.021, 0.021, q(8, 5), S.leather, B);
       const tip = spine(1);
       const nock: V3 = [c[0], c[1], -0.17];
       [1, -1].forEach((sd) => {
-        const e: V3 = [c[0], c[1] + sd * 0.61, tip[2]];
+        const e: V3 = [c[0], c[1] + sd * half * 0.985, tip[2]];
         b.grid(2, 5, (i, j) => {
           const a = (j / 4) * Math.PI * 2;
           const p = i ? nock : e;
@@ -82,52 +171,93 @@ export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = fa
       return;
     }
     case 'crossbow': {
-      b.rod(at(0, -0.22), at(0, 0.44), 0.03, 0.02, 6, S.wood, W, 0.8);
+      b.rod(at(0, -0.22), at(0, 0.44), 0.03, 0.02, 6, wood, W, 0.8);
       const R = q(11, 7);
+      const span = 0.34 * (f.prod ?? 1);
+      const heavy = Math.max(1, f.prod ?? 1);
+      collars(0.02, 0.026, 0.36);
+      if (hi && (f.prod ?? 1) > 1) [1, -1].forEach((sd) => b.rod(at(sd * 0.03, 0.44, 0), at(sd * 0.035, 0.53, 0), 0.006, 0.006, 5, fit, W));
+      if (hi && (f.prod ?? 1) > 1) b.rod(at(-0.035, 0.53), at(0.035, 0.53), 0.006, 0.006, 5, fit, W);
       b.loft(Array.from({ length: R }, (_, i) => {
         const t = (i / (R - 1)) * 2 - 1;
-        return { c: at(t * 0.34, 0.4 - t * t * 0.13), rx: 0.016 * (1.2 - Math.abs(t) * 0.6), rz: 0.013, u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 };
+        return { c: at(t * span, 0.4 - t * t * 0.13), rx: 0.016 * heavy * (1.2 - Math.abs(t) * 0.6), rz: 0.013, u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 };
       }), 7, { surf: S.steel, weights: only(W) });
-      [1, -1].forEach((sd) => b.rod(at(sd * 0.33, 0.275, -0.018), at(0, 0.1, -0.026), 0.0032, 0.0032, 4, S.string, W));
+      [1, -1].forEach((sd) => b.rod(at(sd * span * 0.97, 0.275, -0.018), at(0, 0.1, -0.026), 0.0032, 0.0032, 4, S.string, W));
       b.rod(at(0, 0.1, -0.03), at(0, 0.5, -0.03), 0.006, 0.006, 5, S.string, W);
       return;
     }
     case 'spear': case 'lance': case 'polearm_2h': case 'javelin': {
-      const len = kind === 'lance' ? 2.9 : kind === 'polearm_2h' ? 2.2 : kind === 'javelin' ? 1.25 : 2.05;
+      const len = (kind === 'lance' ? 2.9 : kind === 'polearm_2h' ? 2.2 : kind === 'javelin' ? 1.25 : 2.05) * (f.haft ?? 1);
       const lo = kind === 'lance' ? -0.62 : -len * 0.38;
       const top = lo + len;
-      b.rod(at(0, lo), at(0, top), kind === 'lance' ? 0.024 : 0.0155, 0.0135, q(8, 5), S.wood, W);
-      const hd = kind === 'javelin' ? 0.16 : 0.27;
-      b.rod(at(0, top - 0.05), at(0, top + 0.05), 0.019, 0.013, q(8, 5), S.steel, W);
-      blade(top + 0.03, top + 0.03 + hd, 0.027, 0.008);
+      b.rod(at(0, lo), at(0, top), kind === 'lance' ? 0.024 : 0.0155, 0.0135, q(8, 5), wood, W);
+      spearHead(top, kind === 'javelin' ? 0.16 : 0.27);
       if (hi) b.rod(at(0, lo - 0.06), at(0, lo + 0.04), 0.004, 0.0175, 7, S.darkSteel, W);
       if (kind !== 'javelin') wrapGrip(-0.09, 0.09, kind === 'lance' ? 0.0195 : 0.0145);
-      if (kind === 'polearm_2h') {
-        axeHead(top - 0.1, 1.5);
+      collars(top - 0.1, 0.0145, top);
+      if (kind === 'polearm_2h' && (f.head || !f.point)) {
+        axeHead(top - 0.12, 1.4, f.head ?? 'hatchet');
         b.rod(at(-0.13, top - 0.12), at(0, top - 0.08), 0.004, 0.016, 5, S.steel, W);
       }
-      if (kind === 'lance') {
-        // Pennon in the bearer's colours
-        b.grid(4, 9, (i, j) => at(-(j / 8) * 0.5, top - 0.16 - (i / 3) * 0.2 * (1 - (j / 8) * 0.55) - (j / 8) * 0.05), { surf: S.tintCloth, weights: only(W), from: at(0, top, -1), wave: (_i, j) => (j / 8) * 0.05 });
-      }
+      if (kind === 'lance' || f.deco) flag(top - 0.08);
       return;
     }
     case 'axe_1h': case 'axe_2h': case 'throwing_axe': {
-      const len = kind === 'axe_2h' ? 1.32 : kind === 'axe_1h' ? 0.72 : 0.42;
-      haft(-len * 0.24, len * 0.76, 0.0155, S.wood);
+      const len = (kind === 'axe_2h' ? 1.32 : kind === 'axe_1h' ? 0.72 : 0.42) * (f.haft ?? 1);
+      haft(-len * 0.24, len * 0.76, 0.0155, wood);
+      collars(len * 0.4, 0.0165);
       wrapGrip(kind === 'axe_2h' ? -0.17 : -0.07, kind === 'axe_2h' ? 0.17 : 0.075, 0.0155);
       if (hi && kind !== 'throwing_axe') pommel(-len * 0.24, 0.019, S.darkSteel);
-      axeHead(len * 0.68, kind === 'axe_2h' ? 1.5 : 1.08);
+      axeHead(len * 0.68, (kind === 'axe_2h' ? 1.35 : 1) * (f.w ?? 1));
+      if (f.head === 'bardiche' && hi) b.rod(at(0.0, len * 0.68 - 0.24), at(0.06, len * 0.68 - 0.24), 0.011, 0.008, 6, fit, W);
       return;
     }
     case 'mace_1h': case 'mace_2h': {
       const big = kind === 'mace_2h';
-      const len = big ? 1.1 : 0.66;
+      const len = (big ? 1.1 : 0.66) * (f.haft ?? 1);
       const lo = -len * 0.2;
       const y = len * 0.78;
-      haft(lo, y, big ? 0.0165 : 0.0155, club || big ? S.wood : { ...S.wood, color: 0x5f452c });
+      haft(lo, y, big ? 0.0165 : 0.0155, club || big || f.color ? wood : { ...S.wood, color: 0x5f452c });
       wrapGrip(big ? -0.17 : -0.075, big ? 0.17 : 0.085, big ? 0.0165 : 0.0155);
-      pommel(lo, 0.0225, club ? S.darkSteel : S.steel);
+      pommel(lo, 0.0225, club ? S.darkSteel : f.fit ? fit : S.steel);
+      collars(len * 0.42, big ? 0.0175 : 0.0165, y - 0.06);
+      const R = f.w ?? 1;
+      const alloy = f.fit ? fit : S.darkSteel;
+      if (f.deco === 'tuft') b.loft([[0, 0.6], [-0.03, 1.7], [-0.09, 1.7], [-0.13, 0.4]].map(([d, k]) => ({ c: at(0, y - 0.06 + d), rx: 0.016 * k, rz: 0.016 * k })), q(8, 5), { surf: { ...S.fur, color: 0x2a1e18 }, weights: only(W) });
+      if (f.head === 'knob') {
+        b.loft([[-0.12, 0.0165], [-0.05, 0.026], [0.01, 0.041], [0.05, 0.043], [0.08, 0.028], [0.09, 0.008]].map(([dy, r]) => ({ c: at(0, y + dy), rx: r, rz: r * 0.92 })), q(10, 6), { surf: wood, weights: only(W), paint: (p, _i, _j, c) => { c.multiplyScalar(0.75 + 0.35 * valueNoise(p.x * 70, p.y * 30 + p.z * 60, 4)); } });
+        return;
+      }
+      if (f.head === 'ball' || f.head === 'star') {
+        b.ball(at(0, y), [0.043 * R, 0.046 * R, 0.043 * R], q(8, 5), q(12, 7), f.head === 'ball' ? S.darkSteel : alloy, W);
+        b.loft([-0.07, -0.05, -0.04].map((d, i) => ({ c: at(0, y + d * R), rx: [0.019, 0.026, 0.02][i] * R, rz: [0.019, 0.026, 0.02][i] * R })), q(9, 5), { surf: fit, weights: only(W) }, 'none');
+        const n = f.head === 'star' ? q(8, 5) : 0;
+        for (let row = -1; row <= 1; row++) for (let i = 0; i < n; i++) {
+          if (row && i % 2) continue;
+          const a = ((i + (row ? 0.5 : 0)) / n) * Math.PI * 2;
+          const [cx, cy] = [Math.cos(row * 0.8), Math.sin(row * 0.8)];
+          b.rod(at(Math.cos(a) * cx * 0.036 * R, y + cy * 0.036 * R, Math.sin(a) * cx * 0.036 * R), at(Math.cos(a) * cx * 0.076 * R, y + cy * 0.076 * R, Math.sin(a) * cx * 0.076 * R), 0.0125 * R, 0.0015, 4, S.steel, W);
+        }
+        if (f.head === 'star') b.rod(at(0, y + 0.036 * R), at(0, y + 0.086 * R), 0.013 * R, 0.0015, 4, S.steel, W);
+        else if (hi) for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; b.ball(at(Math.cos(a) * 0.04, y, Math.sin(a) * 0.04), [0.01, 0.01, 0.01], 4, 6, fit, W); }
+        return;
+      }
+      if (f.head === 'hammer' || f.head === 'maul') {
+        const m = f.head === 'maul';
+        const w = m ? 0.105 : 0.06;
+        const r0 = m ? 0.046 : 0.032;
+        b.loft([-1, -0.86, -0.8, 0.8, 0.86, 1].map((t, i) => ({ c: at(t * w, y), rx: r0 * [0.9, 1.08, 0.86, 0.86, 1.08, 0.9][i], rz: r0 * [0.9, 1.08, 0.86, 0.86, 1.08, 0.9][i], n: m ? 5 : 2.4, u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 })), q(12, 8), { surf: S.darkSteel, weights: only(W) });
+        b.rod(at(0, y - 0.05), at(0, y + 0.055), 0.022, 0.018, q(8, 5), alloy, W);
+        if (!m) { b.ball(at(0.062, y), [0.026, 0.034, 0.034], q(6, 4), q(9, 6), alloy, W); b.rod(at(0, y + 0.05), at(0, y + 0.1), 0.012, 0.002, 5, S.steel, W); }
+        return;
+      }
+      if (f.head === 'ribbed') {
+        // Turned bronze head with upright ribs
+        const n = q(8, 6);
+        b.loft([[-0.075, 0.019], [-0.055, 0.03], [0, 0.038], [0.045, 0.031], [0.062, 0.02], [0.085, 0.012], [0.1, 0.003]].map(([dy, r]) => ({ c: at(0, y + dy), rx: r, rz: r })), q(12, 7), { surf: alloy, weights: only(W) });
+        for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; b.rod(at(Math.cos(a) * 0.03, y - 0.05, Math.sin(a) * 0.03), at(Math.cos(a) * 0.033, y + 0.045, Math.sin(a) * 0.033), 0.0075, 0.0075, 4, fit, W); }
+        return;
+      }
       if (club) {
         // Soldier's mace: an oak head bound in iron and set with studs
         b.loft([[-0.11, 0.016], [-0.075, 0.027], [-0.02, 0.0375], [0.045, 0.039], [0.066, 0.03], [0.07, 0.012]].map(([dy, r]) => ({ c: at(0, y + dy), rx: r, rz: r })), q(11, 7), { surf: S.wood, weights: only(W), paint: (p, i, _j, c) => { c.multiplyScalar((i === 1 ? 0.55 : 1) * (0.8 + 0.3 * valueNoise(p.x * 90, p.y * 14 + p.z * 50, 8))); } }, 'both');
@@ -153,8 +283,8 @@ export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = fa
         [1, -1].forEach((sd) => b.grid(edge.length, 2, (i, j) => {
           const [dy, r] = edge[i];
           const t = j ? 0.0009 : 0.0052;
-          const R = j ? r : 0.017;
-          return at(ca * R - sa * t * sd, y + dy * (j ? 1 : 0.92), sa * R + ca * t * sd);
+          const R1 = j ? r * R : 0.017;
+          return at(ca * R1 - sa * t * sd, y + dy * (j ? 1 : 0.92), sa * R1 + ca * t * sd);
         }, { surf: S.steel, weights: only(W), from: at(ca * 0.035 + sa * sd, y, sa * 0.035 - ca * sd), paint: (_p, _i, j, c) => { c.multiplyScalar(j ? 1.1 : 0.5); } }));
       }
       return;
@@ -165,20 +295,39 @@ export function buildWeapon(b: Builder, kind: WeaponKind, hi: boolean, club = fa
     case 'shield':
       return;
     default: {
-      const len = kind === 'sword_2h' ? 1.12 : kind === 'sword_bastard' ? 0.98 : kind === 'dagger' || kind === 'throwing_knife' ? 0.28 : 0.8;
-      const grip = kind === 'sword_2h' ? 0.3 : kind === 'sword_bastard' ? 0.22 : 0.13;
+      const len = (kind === 'sword_2h' ? 1.12 : kind === 'sword_bastard' ? 0.98 : kind === 'dagger' || kind === 'throwing_knife' ? 0.28 : 0.8) * long;
+      const small = kind === 'dagger' || kind === 'throwing_knife';
+      const grip = f.grip ?? (kind === 'sword_2h' ? 0.3 : kind === 'sword_bastard' ? 0.22 : 0.13);
       wrapGrip(0.05 - grip, 0.05, 0.012);
-      b.ball(at(0, 0.032 - grip), [0.025, 0.021, 0.016], q(7, 5), q(10, 6), S.brass, W);
-      const span = kind === 'dagger' ? 0.048 : 0.1;
-      // Guard: thick at the tang, drooping a little to flared tips
-      b.loft([-1, -0.9, -0.4, 0, 0.4, 0.9, 1].map((t) => { const k = Math.abs(t); return { c: at(t * span, 0.064 + k * k * 0.012), rx: 0.0085 + (k > 0.8 ? 0.0035 : k === 0 ? 0.004 : 0), rz: 0.0095 + (k === 0 ? 0.003 : 0), u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 }; }), q(8, 4), { surf: S.brass, weights: only(W) });
-      blade(0.07, 0.07 + len, kind === 'sword_2h' ? 0.03 : 0.0255, 0.0062);
+      const py = 0.032 - grip;
+      const k = small ? 0.8 : 1;
+      switch (f.pommel ?? 'ball') {
+        case 'none': break;
+        case 'wheel': b.loft([[-1, 0.6], [-0.7, 1], [0.7, 1], [1, 0.6]].map(([d, m]) => ({ c: at(0, py, d * 0.0125), rx: 0.0275 * m * k, rz: 0.0275 * m * k, u: [1, 0, 0] as V3, v: [0, 1, 0] as V3 })), q(12, 7), { surf: fit, weights: only(W) }); if (hi) b.ball(at(0, py, 0.012), [0.01, 0.01, 0.006], 4, 7, S.brass, W); break;
+        case 'lobes': [-1, 0, 1].forEach((t) => b.ball(at(t * 0.0165 * k, py - (t ? 0 : 0.009)), [0.0125 * k, (t ? 0.0135 : 0.018) * k, 0.013 * k], q(6, 4), q(8, 5), fit, W)); b.box(at(0, py + 0.011), [0.05 * k, 0.009, 0.024], fit, W); break;
+        case 'crescent': b.loft([-1, -0.5, 0, 0.5, 1].map((t) => ({ c: at(t * 0.028, py - 0.004 - (t * t) * 0.02), rx: 0.0075 * (1.2 - Math.abs(t) * 0.8), rz: 0.009, u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 })), 6, { surf: fit, weights: only(W) }); break;
+        // The grip of a desert sword curls over the little finger
+        case 'beak': b.loft([[0.0, 0.02, 1], [-0.004, 0.004, 1.15], [0.006, -0.012, 1.2], [0.024, -0.02, 0.95], [0.04, -0.014, 0.4]].map(([x, d, m]) => ({ c: at(x, py + d), rx: 0.0145 * m, rz: 0.0125 * m })), q(9, 6), { surf: fit, weights: only(W) }); break;
+        case 'cap': b.loft([[0.014, 0.9], [0, 1.05], [-0.014, 0.85], [-0.02, 0.4]].map(([d, m]) => ({ c: at(0.003, py + d), rx: 0.0165 * m, rz: 0.0145 * m })), q(9, 6), { surf: fit, weights: only(W) }); break;
+        case 'ring': b.grid(q(6, 4), q(13, 8), (i, j) => { const t = (i / (q(6, 4) - 1)) * Math.PI * 2; const a = (j / (q(13, 8) - 1)) * Math.PI * 2; const r = 0.018 * k + Math.cos(t) * 0.0055; return at(Math.sin(a) * r, py - 0.01 + Math.cos(a) * r, Math.sin(t) * 0.0055); }, { surf: fit, wrap: true, weights: only(W), from: at(0, py - 0.01) }); break;
+        case 'tee': b.loft([-1, -0.6, 0, 0.6, 1].map((t) => ({ c: at(t * 0.027, py + Math.abs(t) * 0.008), rx: 0.009, rz: 0.011, u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 })), 7, { surf: fit, weights: only(W) }); break;
+        default: b.ball(at(0, py), [0.025 * k, 0.021 * k, 0.016 * k], q(7, 5), q(10, 6), fit, W);
+      }
+      if (hi && grade === 2 && !small) b.ball(at(0, 0.066, 0.013), [0.0075, 0.0075, 0.005], 5, 8, { ...S.steel, color: 0xa02a22, metal: 0.1, rough: 0.15 }, W);
+      const span = (small ? 0.048 : kind === 'sword_1h' ? 0.1 : 0.12) * ({ stub: 0.52, lobes: 0.62, disc: 0.55 } as Record<string, number>)[f.guard ?? ''] || (small ? 0.048 : kind === 'sword_1h' ? 0.1 : 0.12);
+      const guard = f.guard ?? 'cross';
+      if (guard !== 'none') {
+        // Guard: thick at the tang; its arms droop, rise, curl or stay short with the family
+        const rise = (t: number): number => { const m = Math.abs(t); return guard === 'down' ? m * m * 0.032 : guard === 'horn' ? Math.pow(m, 2.5) * 0.03 : guard === 'ess' ? t * m * 0.024 : m * m * 0.01; };
+        const fat = guard === 'stub' || guard === 'lobes' ? 1.75 : 1;
+        b.loft([-1, -0.9, -0.4, 0, 0.4, 0.9, 1].map((t) => { const m = Math.abs(t); return { c: at(t * span, 0.064 + rise(t)), rx: (0.0085 + (m > 0.8 && guard !== 'stub' ? 0.0035 : m === 0 ? 0.004 : 0)) * fat, rz: (0.0095 + (m === 0 ? 0.003 : 0)) * (fat > 1 ? 1.3 : 1), u: [0, 1, 0] as V3, v: [0, 0, 1] as V3 }; }), q(8, 4), { surf: fit, weights: only(W) });
+        if (hi && (guard === 'lobes' || guard === 'horn' || guard === 'down')) [1, -1].forEach((sd) => b.ball(at(sd * span, 0.064 + rise(sd)), [0.012, 0.012, 0.012], 5, 7, fit, W));
+      } else if (hi) b.loft([-0.008, -0.006, 0.006, 0.008].map((d, i) => ({ c: at(0, 0.056 + d), rx: i % 3 ? 0.019 : 0.015, rz: i % 3 ? 0.013 : 0.01 })), 8, { surf: fit, weights: only(W) }, 'none');
+      blade(0.07, 0.07 + len, f.w ?? (kind === 'sword_2h' ? 0.03 : 0.0255), small ? 0.0048 : 0.0062);
     }
   }
 }
 
-/** Which shield each people carries when nothing else is said. */
-export const SHIELD_OF: Record<CultureId, ShieldShape> = { aurelia: 'tower', brevand: 'heater', qazari: 'round', gaeloc: 'round', volgrad: 'kite', khorgan: 'round', skarheim: 'broad' };
 /** The shield hangs from this point, on the forearm's own axis. */
 export const SHIELD_AT: V3 = HUMAN[HB.shield].at;
 
@@ -186,16 +335,26 @@ export const SHIELD_AT: V3 = HUMAN[HB.shield].at;
  * A dished board of planks with an iron rim and boss. Local +Z faces outward; the back rests on the
  * forearm, so the arm loop belongs to the forearm bone and the hand strap to the hand.
  */
-export function buildShield(b: Builder, shape: ShieldShape, hi: boolean, fine = hi): void {
+export function buildShield(b: Builder, key: string, hi: boolean, fine = hi): void {
+  const found = readForm(SHIELD_FORMS, key);
+  const f: ShieldForm = found?.form ?? SHIELD_FORMS.plank;
+  const grade = found?.grade ?? 1;
+  const { shape } = f;
+  const size = f.size ?? 1;
   const q = (h: number, l: number): number => (fine ? h : hi ? Math.max(l, Math.round(h * 0.7)) : l);
   const B = HB.shield;
   const round = shape === 'round' || shape === 'broad' || shape === 'plank';
   const plain = shape === 'plank';
-  const R = round ? (shape === 'broad' ? 0.42 : plain ? 0.3 : 0.34) : 0;
+  const R = round ? (shape === 'broad' ? 0.42 : plain ? 0.3 : 0.34) * size : 0;
+  const flat = round ? 1 : size;
   const c: V3 = [SHIELD_AT[0], SHIELD_AT[1], round ? 0.02 : 0.0];
   const BACK = 0.011;
   const cols = q(33, 13);
   const outline = (a: number): [number, number] => {
+    const [x, y] = shapeAt(a);
+    return [x * flat, y * flat];
+  };
+  const shapeAt = (a: number): [number, number] => {
     if (round) return [Math.sin(a) * R, Math.cos(a) * R];
     const s = Math.sin(a);
     const k = Math.cos(a);
@@ -209,9 +368,9 @@ export function buildShield(b: Builder, shape: ShieldShape, hi: boolean, fine = 
     // Kite: round shoulders, long point
     return k > 0 ? [s * 0.27, k * 0.27 + 0.1] : [s * 0.27 * Math.pow(1 - Math.abs(k), 0.12), k * 0.62 + 0.1];
   };
-  const dome = (x: number, y: number): number => (round ? 0.056 * (1 - Math.pow((x * x + y * y) / (R * R), 0.85)) : 0.085 * (1 - Math.pow(x / 0.29, 2)));
+  const dome = (x: number, y: number): number => (round ? 0.056 * (f.dome ?? 1) * (1 - Math.pow((x * x + y * y) / (R * R), 0.85)) : 0.085 * (1 - Math.pow(x / (0.29 * flat), 2)));
   // Planks run upright, so the mesh does too: every seam is a pair of columns, every board has its own oak
-  const W = round ? R : shape === 'heater' || shape === 'kite' ? 0.27 : 0.29;
+  const W = round ? R : (shape === 'heater' || shape === 'kite' ? 0.27 : 0.29) * flat;
   const boards = hi ? (shape === 'broad' ? 8 : 7) : 4;
   const xs: number[] = [];
   for (let k = 0; k <= boards; k++) {
@@ -234,7 +393,26 @@ export function buildShield(b: Builder, shape: ShieldShape, hi: boolean, fine = 
     return [lo, up];
   };
   const ends = xs.map((x) => reach(THREE.MathUtils.clamp(x + 1e-5, -W * 0.998, W * 0.998)));
-  const rows = q(9, 5);
+  const rows = f.face === 'pale' || f.face === 'plain' ? q(9, 5) : q(19, 7);
+  /** Painted device: 0 field, 1 the second colour, 2 worked metal or cord. */
+  const device = (x: number, y: number): number => {
+    const r = Math.hypot(x, y) / (round ? R : 0.44 * flat);
+    const a = Math.atan2(x, y);
+    switch (f.face) {
+      case 'rings': return r > 0.82 ? 2 : Math.sin(r * 15) > 0.45 ? 1 : 0;
+      case 'cane': return Math.sin(r * 34) > 0.55 ? 1 : 0;
+      case 'rays': case 'gyron': return Math.floor(((a + Math.PI) / (Math.PI * 2)) * 8 + 0.0001) % 2;
+      case 'sun': return r < 0.3 || (r < 0.78 && Math.cos(a * 8) > 0.35 + r * 0.5) ? 1 : 0;
+      case 'quarters': return (x > 0) === (y > (round ? 0 : 0.06)) ? 1 : 0;
+      case 'chevron': { const v = y + Math.abs(x) * 0.85; return v > 0.1 * flat && v < 0.21 * flat ? 1 : 0; }
+      case 'cross': return Math.abs(x) < 0.036 || Math.abs(y - 0.1) < 0.036 ? 1 : 0;
+      case 'spiral': return r > 0.2 && Math.sin(a * 3 + r * 7) > 0.25 ? 1 : 0;
+      case 'hide': return r > 0.72 && r < 0.84 ? 1 : 0;
+      case 'studs': return Math.sin(r * 20) > 0.8 ? 1 : 0;
+      default: return 0;
+    }
+  };
+  const second = new THREE.Color(f.accent ?? 0xffffff);
   const face = (z: number, surf: Surface, towards: number): void =>
     b.grid(rows, xs.length, (i, j) => {
       const t = i / (rows - 1);
@@ -249,15 +427,21 @@ export function buildShield(b: Builder, shape: ShieldShape, hi: boolean, fine = 
         const seam = fine ? j % 3 !== 1 : hi;
         const chip = valueNoise(p.x * 30, p.y * 22, 12);
         // A pale down the middle in a deeper shade of the same colours
-        if (surf.tint) col.multiplyScalar((round && Math.abs(board - (boards - 1) / 2) < 1.1 ? 0.55 : 1) * (0.74 + 0.32 * chip));
+        const dev = towards > 0 && f.face !== 'pale' && f.face !== 'plain' ? device(p.x - c[0], p.y - c[1]) : -1;
+        if (dev >= 0) {
+          const undyed = f.color !== undefined;
+          col.multiplyScalar((dev ? (undyed ? 0.62 : 0.5) : 1) * (0.78 + 0.3 * chip));
+          if (dev && f.accent !== undefined) col.copy(second).multiplyScalar(0.8 + 0.25 * chip);
+        }
+        else if (surf.tint) col.multiplyScalar((round && Math.abs(board - (boards - 1) / 2) < 1.1 ? 0.55 : 1) * (0.74 + 0.32 * chip));
         else col.multiplyScalar((0.78 + 0.36 * valueNoise(board * 7.3, 2, 6)) * (0.8 + 0.34 * chip));
-        if (seam) col.multiplyScalar(0.42);
+        if (seam && !['hide', 'cane', 'rings', 'studs'].includes(f.face)) col.multiplyScalar(0.42);
         if (i === 0 || i === rows - 1) col.multiplyScalar(0.6);
         // Grime gathers round the boss
         if (towards > 0) col.multiplyScalar(1 - 0.35 * Math.exp(-(Math.pow(p.x - c[0], 2) + Math.pow(p.y - c[1], 2)) / 0.016));
       },
     });
-  face(0, plain ? { ...S.wood, color: 0x94724c } : { slot: 1, color: 0xffffff, rough: 0.8, metal: 0, layer: LAYER.wood, tint: 1, density: 1.6 }, 1);
+  face(0, f.color !== undefined ? (f.face === 'hide' || f.face === 'spiral' ? { ...S.leather, color: f.color } : f.face === 'studs' ? metalOf('dark') : f.face === 'cane' ? { ...S.wood, color: f.color, layer: LAYER.weave, density: 7 } : { ...S.wood, color: f.color }) : { slot: 1, color: 0xffffff, rough: 0.8, metal: 0, layer: LAYER.wood, tint: 1, density: 1.6 }, 1);
   face(-BACK, { ...S.wood, color: 0x7a5c3e }, -1);
   // Iron rim folded over the edge
   const rimR = q(6, 4);
@@ -266,24 +450,32 @@ export function buildShield(b: Builder, shape: ShieldShape, hi: boolean, fine = 
     const t = (i / (rimR - 1)) * Math.PI * 2;
     const l = Math.hypot(ox, oy) || 1;
     return [c[0] + ox * (1 + (Math.cos(t) * 0.0105) / l), c[1] + oy * (1 + (Math.cos(t) * 0.0105) / l), c[2] + dome(ox, oy) - BACK / 2 + Math.sin(t) * 0.0125];
-  }, { surf: shape === 'broad' ? S.leather : round || shape === 'heater' ? S.darkSteel : S.brass, wrap: true, weights: only(B), from: [c[0], c[1], c[2]], paint: (p, _i, _j, col) => { col.multiplyScalar(0.72 + 0.4 * valueNoise(p.x * 30, p.y * 30, 3)); } });
+  }, { surf: f.rim === 'leather' ? S.leather : f.rim === 'rope' ? { ...S.string, color: 0xa9905e, layer: LAYER.hair, density: 14 } : metalOf(grade === 2 && f.rim !== 'steel' ? 'gilt' : f.rim), wrap: true, weights: only(B), from: [c[0], c[1], c[2]], paint: (p, _i, _j, col) => { col.multiplyScalar(0.72 + 0.4 * valueNoise(p.x * 30, p.y * 30, 3)); } });
   const bossY = round || shape === 'tower' || shape === 'pavise' ? 0 : 0.1;
+  const iron = metalOf(grade === 2 ? 'gilt' : f.metal ?? 'steel');
   const bz = c[2] + dome(0, bossY);
   // Boss: a flat flange nailed to the boards with a dome over the fist
   const ring = (r: number, z: number): Ring => ({ c: [c[0], c[1] + bossY, bz + z], rx: r, rz: r, u: [1, 0, 0], v: [0, 1, 0] });
-  b.loft([ring(0.088, -0.006), ring(0.087, 0.0035), ring(0.066, 0.006), ring(0.061, 0.019), ring(0.047, 0.036), ring(0.026, 0.046), ring(0.007, 0.051)].filter((_, i) => hi || i % 2 === 0), q(16, 8), {
-    surf: plain ? S.darkSteel : S.steel, weights: only(B), paint: (_p, i, _j, col) => { if (hi) col.multiplyScalar([0.5, 0.95, 0.55, 0.9, 1, 1.05, 1.05][i] ?? 1); },
-  }, 'end');
+  const bossPaint = (_p: THREE.Vector3, i: number, _j: number, col: THREE.Color): void => { if (hi) col.multiplyScalar([0.5, 0.95, 0.55, 0.9, 1, 1.05, 1.05][i] ?? 1); };
+  if (f.boss === 'dome' || f.boss === 'flat' || f.boss === 'cone' || f.boss === 'four') {
+    const m = f.boss === 'four' ? 0.62 : 1;
+    const h = f.boss === 'flat' ? 0.5 : f.boss === 'cone' ? 1.9 : 1;
+    b.loft([ring(0.088 * m, -0.006), ring(0.087 * m, 0.0035), ring(0.066 * m, 0.006), ring((f.boss === 'cone' ? 0.052 : 0.061) * m, 0.019 * h), ring((f.boss === 'cone' ? 0.03 : 0.047) * m, 0.036 * h), ring((f.boss === 'cone' ? 0.014 : 0.026) * m, 0.046 * h), ring(0.004, 0.051 * h)].filter((_, i) => hi || i % 2 === 0), q(16, 8), { surf: iron, weights: only(B), paint: bossPaint }, 'end');
+  }
+  // Four small bosses, as on the round shields of the south and the steppe
+  if (f.boss === 'four') for (let k = 0; k < 4; k++) { const a = (k + 0.5) * Math.PI * 0.5; const [x, y] = [Math.sin(a) * R * 0.52, Math.cos(a) * R * 0.52]; b.ball([c[0] + x, c[1] + y, c[2] + dome(x, y) + 0.004], [0.034, 0.034, 0.02], q(6, 4), q(10, 6), iron, B); }
+  if (f.boss === 'long') { b.ball([c[0], c[1], bz + 0.004], [0.052, 0.088, 0.036], q(8, 5), q(12, 7), iron, B); b.box([c[0], c[1], bz + 0.003], [0.026, 0.62 * flat, 0.012], iron, B); }
+  if (f.tassels && hi) [-0.9, 0, 0.9].forEach((k) => { const a = Math.PI + k; const [x, y] = [Math.sin(a) * R * 0.96, Math.cos(a) * R * 0.96]; b.loft([[0, 0.5], [-0.03, 1.2], [-0.09, 1.5], [-0.12, 0.8]].map(([d, m]) => ({ c: [c[0] + x, c[1] + y + d, c[2] + 0.004] as V3, rx: 0.011 * m, rz: 0.011 * m })), 7, { surf: S.tintTrim, weights: only(B), wave: (i) => i * 0.004 }); });
   if (hi) {
-    if (fine) for (let k = 0; k < 6; k++) { const a = ((k + 0.5) / 6) * Math.PI * 2; b.ball([c[0] + Math.sin(a) * 0.077, c[1] + bossY + Math.cos(a) * 0.077, bz + 0.003], [0.0055, 0.0055, 0.004], 3, 5, S.steel, B); }
+    if (fine && f.boss !== 'none' && f.boss !== 'long' && f.boss !== 'four') for (let k = 0; k < 6; k++) { const a = ((k + 0.5) / 6) * Math.PI * 2; b.ball([c[0] + Math.sin(a) * 0.077, c[1] + bossY + Math.cos(a) * 0.077, bz + 0.003], [0.0055, 0.0055, 0.004], 3, 5, S.steel, B); }
     if (fine && round) for (let k = 0; k < 12; k++) { const a = (k / 12) * Math.PI * 2; const r = R - 0.022; b.ball([c[0] + Math.sin(a) * r, c[1] + Math.cos(a) * r, c[2] + dome(Math.sin(a) * r, Math.cos(a) * r) + 0.002], [0.006, 0.006, 0.0045], 3, 5, S.darkSteel, B); }
     // Battens across the back hold the planks together
     if (!b.place) [-0.6, 0.6].forEach((k) => {
       const y = round ? R * k : 0.28 * k + 0.02;
-      const half = round ? Math.sqrt(R * R - y * y) * 0.86 : 0.23;
+      const half = round ? Math.sqrt(R * R - y * y) * 0.86 : 0.23 * flat;
       b.grid(4, 9, (i, j) => { const x = ((j / 8) * 2 - 1) * half; return [c[0] + x, c[1] + y + [-0.016, -0.013, 0.013, 0.016][i], c[2] + dome(x, y + [-0.016, -0.013, 0.013, 0.016][i]) - BACK - (i === 1 || i === 2 ? 0.01 : 0.001)]; }, { surf: { ...S.wood, color: 0x553d27 }, weights: only(B), from: [c[0], c[1] + y, c[2] + 1] });
     });
-    if (!round) {
+    if (!round && f.face === 'pale') {
       // Raised emblem cross-straps in the trim colour
       const strap = (n: number, at: (t: number, s: number) => [number, number]): void => b.grid(n, 4, (i, j) => { const [x, y] = at((i / (n - 1)) * 2 - 1, [-1, -0.9, 0.9, 1][j]); return [c[0] + x, c[1] + y, c[2] + dome(x, y) + (j === 0 || j === 3 ? -0.002 : 0.0045)]; }, { surf: S.tintTrim, weights: only(B), from: [c[0], c[1], c[2] - 1] });
       strap(2, (t, s) => [s * 0.0125, bossY - 0.02 + t * 0.3]);

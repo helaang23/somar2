@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Metal } from '../data/forms';
 import { LAYER } from './SurfaceArrays';
 
 /** Which physical material a surface needs; only split on quality tiers that can afford it. */
@@ -39,6 +40,9 @@ export const S = {
   fur: { slot: 0, color: 0x5a4331, rough: 0.98, metal: 0, layer: LAYER.hair, density: 6 } as Surface,
   string: { slot: 0, color: 0xd8ccb0, rough: 0.8, metal: 0, layer: LAYER.plain } as Surface,
 };
+/** The few alloys every smith in the realms works in. */
+const METAL: Record<Metal, [number, number]> = { iron: [0x8a7f76, 0.52], steel: [0xc4cad0, 0.3], bright: [0xe2e6ea, 0.2], dark: [0x6e757c, 0.36], bronze: [0xa9713a, 0.38], brass: [0xb88f48, 0.33], gilt: [0xe0ad4e, 0.24], silver: [0xd6d8d6, 0.24] };
+export const metalOf = (m: Metal, layer: number = LAYER.steel): Surface => ({ slot: 2, color: METAL[m][0], rough: METAL[m][1], metal: 0.9, layer, density: layer === LAYER.mail ? 9 : layer === LAYER.lamellar ? 4.2 : 3 });
 export const skinOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.8, metal: 0, tint: 0.12, layer: LAYER.skin, density: 30 });
 export const hairOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.86, metal: 0, layer: LAYER.hair, density: 6 });
 

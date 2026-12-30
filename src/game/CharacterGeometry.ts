@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import type { CultureId, FaceDNA, TroopDef, WeaponKind } from '../data/types';
-import { SHIELD_AT, SHIELD_OF, buildShield, buildWeapon } from './ArmsForm';
+import { HELM_FORMS, gradeOf, readForm, type ShieldOutline } from '../data/forms';
+import { CULTURE_STYLE_GUIDES, armOf, type FormSet } from '../data/styleGuides';
+import { SHIELD_AT, buildShield, buildWeapon } from './ArmsForm';
+import { buildHelm } from './HelmForm';
 import { buildBody, buildNeck } from './BodyForm';
 import { HB, HUMAN, QB } from './CharacterSkeleton';
 import { Builder, S, hairOf, headLocal, headScale, joint, only, skinOf, type Ring, type Surface, type V3, type Weights } from './MeshBuilder';
@@ -12,23 +15,22 @@ import { valueNoise } from './noise';
 export const HORSE_COATS = [0x5a3a24, 0x2a2420, 0x7a5232, 0x9a9084, 0x43291a];
 
 export type BodyLook = 'tunic' | 'robe' | 'gambeson' | 'leather' | 'mail' | 'lamellar' | 'plate' | 'gilded';
-export type ShieldShape = 'round' | 'broad' | 'heater' | 'kite' | 'tower' | 'plank' | 'pavise';
+export type ShieldShape = ShieldOutline;
 /** What each worn piece looks like, independent of any soldier tier. */
 export interface GearLook {
   body: BodyLook;
   cape: 'none' | 'wool' | 'mail' | 'pauldrons' | 'fur';
   hands: 'bare' | 'wraps' | 'leather' | 'plate';
   legs: 'bare' | 'shoes' | 'boots' | 'greaves';
-  shield?: ShieldShape;
   /** Weapons carried but not drawn. */
   slung: WeaponKind[];
   /** Shield on the back while both hands are busy. */
   shieldOnBack?: boolean;
-  /** The mace in hand is only a wooden cudgel. */
-  club?: boolean;
 }
 
 export interface HumanSpec {
+  /** Shapes of the pieces worn and carried; what is left out follows the realm's own style. */
+  forms?: FormSet;
   look?: GearLook;
   /** The head comes as its own mesh; build only the helmet here. */
   bareHead?: boolean;
@@ -102,10 +104,10 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
   b.warp = spec.helmet === 'none' ? headScale : (v) => { v.y += THREE.MathUtils.smoothstep(v.y, 1.5, 1.66) * 0.021; return headScale(v); };
   if (spec.helmet !== 'none' || !hi) buildHelmet(b, spec, hair, hi);
   b.warp = null;
-  if (!spec.bareWeapon) buildWeapon(b, spec.weapon, hi, look?.club, hi && !!spec.fine);
-  const shape = look?.shield ?? SHIELD_OF[culture];
+  if (!spec.bareWeapon) buildWeapon(b, spec.weapon, hi, armFor(spec), hi && !!spec.fine);
+  const shape = shieldFor(spec);
   if (spec.shield && !spec.bareShield) buildShield(b, shape, hi, hi && !!spec.fine);
-  else if (look?.shield && look.shieldOnBack) {
+  else if (spec.forms?.shield && look?.shieldOnBack) {
     b.place = { at: new THREE.Matrix4().makeTranslation(0, 1.2, -0.27).multiply(new THREE.Matrix4().makeRotationY(Math.PI)).multiply(new THREE.Matrix4().makeTranslation(-SHIELD_AT[0], -SHIELD_AT[1], 0)), bone: HB.chest };
     buildShield(b, shape, hi, hi && !!spec.fine);
     b.place = null;
@@ -122,8 +124,8 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
     // Short hafts hang head down outside the skirt, through a loop on the belt
     else along(-0.1, -0.95, -0.24).setPosition(-0.232, 1.02, 0.045 - n * 0.09);
     b.place = { at: pose.multiply(grip), bone: long ? HB.chest : HB.hips };
-    if (kind === 'lance') buildWeapon(b, 'spear', hi, false, hi && !!spec.fine);
-    else buildWeapon(b, kind, hi, false, hi && !!spec.fine);
+    if (kind === 'lance') buildWeapon(b, 'spear', hi, spec.forms?.slung?.[n], hi && !!spec.fine);
+    else buildWeapon(b, kind, hi, spec.forms?.slung?.[n] ?? armOf(culture, kind, spec.tier), hi && !!spec.fine);
     b.place = null;
   });
   if (spec.weapon === 'bow' || look?.slung.includes('bow')) {
@@ -136,13 +138,16 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
 /** Held gear alone, centred on its bone, for GLB soldiers that bring no weapon of their own. */
 export function buildGearGeometry(part: 'weapon' | 'bow' | 'shield', spec: HumanSpec): THREE.BufferGeometry {
   const b = new Builder();
-  if (part === 'shield') buildShield(b, spec.look?.shield ?? SHIELD_OF[spec.culture], spec.lod === 0);
-  else buildWeapon(b, spec.weapon, spec.lod === 0, spec.look?.club);
+  if (part === 'shield') buildShield(b, shieldFor(spec), spec.lod === 0, spec.lod === 0 && !!spec.fine);
+  else buildWeapon(b, spec.weapon, spec.lod === 0, armFor(spec), spec.lod === 0 && !!spec.fine);
   const g = b.build();
   const at = HUMAN[HB[part]].at;
   g.translate(-at[0], -at[1], -at[2]);
   return g;
 }
+
+const armFor = (s: HumanSpec): string => s.forms?.arm ?? armOf(s.culture, s.weapon, s.tier);
+const shieldFor = (s: HumanSpec): string => s.forms?.shield ?? `${CULTURE_STYLE_GUIDES[s.culture].shield}.${gradeOf(s.tier)}`;
 
 /** Helmets that hide the hair; a hood only frames it. */
 export const wearsOver = (h: HumanSpec['helmet']): boolean => h !== 'none' && h !== 'hood';
@@ -244,6 +249,8 @@ function buildHead(b: Builder, face: FaceDNA | null, spec: HumanSpec, skin: Surf
 
 /** Lathed skull piece: profile of [height above skull centre, radius]. */
 function buildHelmet(b: Builder, spec: HumanSpec, hair: Surface, hi: boolean): void {
+  const named = readForm(HELM_FORMS, spec.forms?.helm);
+  if (named?.form.skull) { buildHelm(b, named.form, named.grade, hi, hi && !!spec.fine); return; }
   const q = (h: number, l: number): number => (hi ? (spec.fine ? h : Math.max(l, Math.round(h * 0.75))) : l);
   const cy = 1.7;
   const H = HB.head;
