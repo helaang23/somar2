@@ -4,14 +4,12 @@
  * With --strict it fails when a critical gap or a schema fault remains.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { pickDraw } from '../src/components/ItemIcon';
 import { CULTURES } from '../src/data/cultures';
 import { GEAR, ITEM_LIST, ITEM_NAMES } from '../src/data/items';
 import { ItemSchema, TroopTreeSchema, balanceFaults, statsOf, type Fault, type ItemRecord, type SpawnSource } from '../src/data/schema';
 import { TROOPS } from '../src/data/troops';
 import type { CultureId, ItemDef, TroopDef, WeaponKind } from '../src/data/types';
-import { SHIELD_FORMS, formKey, readForm } from '../src/data/forms';
-import { BREEDS, bodyOf, capeOf, handsOf, helmetOf, legsOf } from '../src/game/characterEquipmentSync';
+import { formId, formKey, visualOf } from '../src/data/forms';
 
 const PEOPLES = Object.keys(CULTURES) as CultureId[];
 const TIERS = [1, 2, 3, 4, 5, 6];
@@ -95,20 +93,14 @@ PEOPLES.forEach((c) => {
 
 // ---- 6. Distinct looks
 const familyOf = (i: ItemDef): string => (/_t\d[abc]$/.test(i.id) ? i.id.replace(/_t\d[abc]$/, '') : `tangan:${i.id}`);
-const formOf = (i: ItemDef): string => {
-  switch (i.category) {
-    case 'head': return helmetOf(i); case 'body': return bodyOf(i); case 'cape': return capeOf(i) ?? 'none'; case 'hands': return handsOf(i) ?? 'bare'; case 'legs': return legsOf(i) ?? 'bare';
-    case 'shield': return readForm(SHIELD_FORMS, formKey(i))?.form.shape ?? 'round'; case 'mount': return BREEDS[i.id] ?? 'rouncy'; case 'harness': return i.armorMaterial === 'leather' ? 'saddle' : 'barding';
-    case 'weapon': return i.id === 'club_oak' ? 'club' : i.weaponKind ?? ''; default: return i.category;
-  }
-};
-say('## 7. Keragaman bentuk saat ini'); say(); say('Keluarga = rancangan berbeda di data. Mesh = bentuk 3D yang benar-benar dibedakan saat dipakai. Ikon = gambar berbeda di toko dan tas.'); say();
+const formOf = (i: ItemDef): string => formId(i) ?? i.category;
+say('## 7. Keragaman bentuk saat ini'); say(); say('Keluarga = rancangan berbeda di data. Mesh = bentuk 3D yang benar-benar dibedakan saat dipakai. Ikon = gambar berbeda di toko dan tas; ikon difoto dari model 3D barangnya, satu per bentuk dan mutu.'); say();
 const CATS: ItemDef['category'][] = ['weapon', 'shield', 'head', 'body', 'cape', 'hands', 'legs', 'mount', 'harness'];
-table(['Kategori', 'Item', 'Keluarga', 'Mesh 3D', 'Ikon'], CATS.map((c) => { const l = wares.filter((i) => i.category === c); return [c, l.length, new Set(l.map(familyOf)).size, new Set(l.map(formOf)).size, new Set(l.map(pickDraw)).size]; }));
+table(['Kategori', 'Item', 'Keluarga', 'Mesh 3D', 'Ikon'], CATS.map((c) => { const l = wares.filter((i) => i.category === c); return [c, l.length, new Set(l.map(familyOf)).size, new Set(l.map(formOf)).size, new Set(l.map((i) => `${formKey(i)}|${i.weaponKind}|${i.culture}`)).size]; }));
 
 // ---- 7. Schema
 const spawnOf = (i: ItemDef): SpawnSource[] => [...(i.livestock ? [] : ['shop' as const]), ...(['mount', 'banner'].includes(i.category) ? [] : ['loot' as const])];
-const faults: Fault[] = wares.flatMap((i) => ItemSchema.check({ id: i.id, name: ITEM_NAMES[i.id] as ItemRecord['name'], cultureId: i.culture ?? 'neutral', tier: i.tier, stats: statsOf(i), value: i.value, weight: i.weight, visualSpec: undefined, spawn: spawnOf(i) }));
+const faults: Fault[] = wares.flatMap((i) => ItemSchema.check({ id: i.id, name: ITEM_NAMES[i.id] as ItemRecord['name'], cultureId: i.culture ?? 'neutral', tier: i.tier, stats: statsOf(i), value: i.value, weight: i.weight, visualSpec: visualOf(i), spawn: spawnOf(i) }));
 const balance = balanceFaults(wares.filter((i) => i.category !== 'banner'), familyOf);
 const byRule = (l: Fault[]): [string, number, string][] => [...new Set(l.map((f) => f.rule))].map((r) => { const x = l.filter((f) => f.rule === r); return [r, x.length, x.slice(0, 3).map((f) => `${f.id} ${f.note}`).join('; ')]; });
 say('## 8. Validasi skema'); say();

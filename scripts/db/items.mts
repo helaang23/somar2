@@ -1,3 +1,5 @@
+import { REALM_LINES } from './realmItems.mts';
+
 /** Builds the wearable, wieldable and tradeable catalogue: curated forms per people, graded by tier. */
 export type Bi = [en: string, id: string];
 type C = 'aurelia' | 'brevand' | 'qazari' | 'gaeloc' | 'volgrad' | 'khorgan' | 'skarheim' | '';
@@ -109,23 +111,26 @@ export function buildItems(have: Record<string, number>): Row[] {
     const [en, ind] = named(form, tier, g);
     rows.push({ id: `${pre}_${form.c ? form.c.slice(0, 3) : 'sol'}_${slug(form.n[0])}_t${tier}${'abc'[g]}`, en, ind, category, tier, quality: QUALITY[tier], value: Math.max(4, Math.round(value / 5) * 5), weight: Math.round(weight * 100) / 100, ...(form.c ? { culture: form.c } : {}), ...rest });
   };
-  const wear = (category: keyof typeof ARM, forms: Form[], total: number): void => plan(forms, total - (have[category] ?? 0)).forEach(({ form, tier, g }) => {
+  const wearRow = (category: keyof typeof ARM, form: Form, tier: number, g: number): void => {
     const m = MATV[form.mat!];
     const v = 0.94 + spread(form.n[0] + tier + g) * 0.14;
     const armor = Math.max(1, Math.round(ARM[category][tier] * m.k * (form.k ?? 1) * v));
     const base = { head: 1.8, body: 7.5, cape: 1.6, hands: 0.8, legs: 1.6, harness: 11 }[category];
     push(category, category, form, tier, g, { armor, armorMaterial: form.mat, ...(['cloth', 'leather'].includes(form.mat!) && tier <= 4 && category !== 'harness' ? { civilianAllowed: true } : {}) }, PRICE[tier] * SHARE[category] * m.v * v, base * m.w * (0.7 + tier * 0.08) * v);
-  });
+  };
+  const wear = (category: keyof typeof ARM, forms: Form[], total: number): void => plan(forms, total - (have[category] ?? 0)).forEach(({ form, tier, g }) => wearRow(category, form, tier, g));
   wear('head', HEAD, 256); wear('body', BODY, 243); wear('cape', CAPE, 91); wear('legs', LEGS, 39); wear('hands', HANDS, 35); wear('harness', HARNESS, 34);
-  const arms = (group: string, forms: Form[], total: number): void => plan(forms, total - (have[group] ?? 0)).forEach(({ form, tier, g }) => {
+  const armRow = (form: Form, tier: number, g: number): void => {
     const v = 0.95 + spread(form.n[0] + tier + g) * 0.1;
     const kind = form.kind!;
     const type = /mace|sling|stones/.test(kind) ? 'blunt' : /spear|lance|dagger|bow|javelin|knife/.test(kind) ? 'pierce' : 'cut';
     const speed = Math.round(form.speed! + (tier - 3) * 1.2);
     push('arm', 'weapon', form, tier, g, { weaponKind: kind, damageType: type, damage: Math.round(DMG[tier] * form.k! * v), reach: Math.round(form.reach! * (0.98 + v * 0.02)), speed, handling: Math.round(speed * 0.98), ...form.x }, PRICE[tier] * (0.85 + form.k! * 0.25) * v, form.w! * v);
-  });
+  };
+  const arms = (group: string, forms: Form[], total: number): void => plan(forms, total - (have[group] ?? 0)).forEach(({ form, tier, g }) => armRow(form, tier, g));
   arms('one', ONE_H, 153); arms('two', TWO_H, 46); arms('pole', POLE, 69); arms('bow', BOW, 21); arms('crossbow', XBOW, 10); arms('thrown', THROWN, 37);
-  plan(SHIELD, 82 - (have.shield ?? 0)).forEach(({ form, tier, g }) => { const v = 0.94 + spread(form.n[0] + tier + g) * 0.12; push('shield', 'shield', form, tier, g, { weaponKind: 'shield', shieldHp: Math.round([0, 45, 80, 118, 155, 195, 235][tier] * form.k! * v), speed: form.speed, handling: form.speed }, PRICE[tier] * 0.6 * form.k! * v, form.w! * v); });
+  const shieldRow = (form: Form, tier: number, g: number): void => { const v = 0.94 + spread(form.n[0] + tier + g) * 0.12; push('shield', 'shield', form, tier, g, { weaponKind: 'shield', shieldHp: Math.round([0, 45, 80, 118, 155, 195, 235][tier] * form.k! * v), speed: form.speed, handling: form.speed }, PRICE[tier] * 0.6 * form.k! * v, form.w! * v); };
+  plan(SHIELD, 82 - (have.shield ?? 0)).forEach(({ form, tier, g }) => shieldRow(form, tier, g));
   AMMO.forEach(([pre, ammoFor, forms, total]) => plan(forms, total).forEach(({ form, tier, g }) => push(pre, 'ammo', form, tier, g, { ammoFor, ammo: 20 + tier * 2, damage: Math.round(tier * 1.2 * form.k!) }, PRICE[tier] * 0.22, form.w!)));
 
   // Mounts: riding horses, war horses, noble horses, pack animals and camels
@@ -135,7 +140,8 @@ export function buildItems(have: Record<string, number>): Row[] {
     [['Steppe Pony', 'Kuda Poni Stepa'], 'khorgan', 'riding', 1, 3, 42, 112, 9], [['Wind Horse', 'Kuda Angin'], 'khorgan', 'war', 3, 5, 48, 165, 17], [['Sky Stallion', 'Kuda Jantan Langit'], 'khorgan', 'noble', 5, 6, 54, 175, 18], [['Fjord Horse', 'Kuda Fjord'], 'skarheim', 'riding', 1, 4, 38, 140, 13], [['Jarl\'s Grey', 'Kelabu Jarl'], 'skarheim', 'war', 5, 5, 42, 200, 22],
   ];
   const forms = horse.map(([n, c, cls, lo, hi, s, hp, ch]) => ({ n, c, lo, hi, x: { cls, s, hp, ch } }));
-  plan(forms, 50 - (have.mount ?? 0)).forEach(({ form, tier, g }) => { const o = form.x as { cls: string; s: number; hp: number; ch: number }; const v = 0.97 + spread(form.n[0] + tier + g) * 0.06; const up = 1 + (tier - form.lo) * 0.07; push('mount', 'mount', form, tier, g, { mountSpeed: Math.round(o.s * v * (1 + (tier - form.lo) * 0.03)), mountHp: Math.round(o.hp * up), mountCharge: Math.round(o.ch * up), mountManeuver: Math.round((150 - o.hp * 0.3) * v), mountClass: o.cls }, [0, 140, 420, 900, 2200, 4800, 9800][tier] * (o.cls === 'pack' ? 0.6 : 1) * v, 0); });
+  const mountRow = (form: Form, tier: number, g: number): void => { const o = form.x as { cls: string; s: number; hp: number; ch: number }; const v = 0.97 + spread(form.n[0] + tier + g) * 0.06; const up = 1 + (tier - form.lo) * 0.07; push('mount', 'mount', form, tier, g, { mountSpeed: Math.round(o.s * v * (1 + (tier - form.lo) * 0.03)), mountHp: Math.round(o.hp * up), mountCharge: Math.round(o.ch * up), mountManeuver: Math.round((150 - o.hp * 0.3) * v), mountClass: o.cls }, [0, 140, 420, 900, 2200, 4800, 9800][tier] * (o.cls === 'pack' ? 0.6 : 1) * v, 0); };
+  plan(forms, 50 - (have.mount ?? 0)).forEach(({ form, tier, g }) => mountRow(form, tier, g));
 
   // Banners: one stirring effect each, three strengths
   const banner: [string, Bi, Bi][] = [['melee', ['Banner of the Whetstone', 'Panji Batu Asah'], ['Melee damage', '']], ['ranged', ['Banner of the Hawk', 'Panji Elang Alap'], ['', '']], ['armor', ['Banner of the Iron Oak', 'Panji Ek Besi'], ['', '']], ['speed', ['Banner of the Stag', 'Panji Rusa'], ['', '']], ['morale', ['Banner of the Rising Sun', 'Panji Surya Terbit'], ['', '']], ['anticav', ['Banner of the Hedgehog', 'Panji Landak'], ['', '']], ['charge', ['Banner of the Gale', 'Panji Angin Kencang'], ['', '']], ['shield', ['Banner of the Tortoise', 'Panji Kura-Kura'], ['', '']], ['arrowguard', ['Banner of the Cloud', 'Panji Awan'], ['', '']], ['accuracy', ['Banner of the Still Lake', 'Panji Danau Tenang'], ['', '']], ['mounthp', ['Banner of the Mare', 'Panji Kuda Betina'], ['', '']], ['siege', ['Banner of the Ram', 'Panji Domba Jantan'], ['', '']], ['rout', ['Banner of the Last Hearth', 'Panji Perapian Terakhir'], ['', '']], ['swing', ['Banner of the Adder', 'Panji Ular Beludak'], ['', '']], ['naval', ['Banner of the Raven Tide', 'Panji Pasang Gagak'], ['', '']]];
@@ -147,5 +153,10 @@ export function buildItems(have: Record<string, number>): Row[] {
   const goods: [string, string, string, number, number, number, string?][] = [['good_clay', 'Clay', 'Tanah Liat', 6, 14, 1], ['good_flax', 'Flax', 'Rami', 3, 20, 1], ['good_fur', 'Fur', 'Bulu Binatang', 2, 118, 3], ['good_grapes', 'Grapes', 'Buah Anggur', 3, 24, 1], ['good_jewelry', 'Jewelry', 'Perhiasan', 0.5, 260, 5], ['good_leather', 'Leather', 'Kulit Jadi', 3, 104, 2], ['good_linen', 'Linen', 'Linen', 2, 72, 2], ['good_oil', 'Oil', 'Minyak Zaitun', 3, 66, 2], ['good_pottery', 'Pottery', 'Tembikar', 4, 48, 2], ['good_raw_silk', 'Raw Silk', 'Sutra Mentah', 1, 82, 3], ['good_silver_ore', 'Silver Ore', 'Bijih Perak', 4, 78, 3], ['good_tools', 'Tools', 'Perkakas', 4, 92, 2], ['good_velvet', 'Velvet', 'Beledu', 1, 190, 4], ['good_garment', 'Garment', 'Pakaian', 2, 88, 2], ['good_felt', 'Felt', 'Kain Felt', 2, 64, 2], ['good_planks', 'Planks', 'Papan', 6, 58, 2], ['good_whale_oil', 'Whale Oil', 'Minyak Paus', 4, 126, 3], ['good_tar', 'Tar', 'Ter Kapal', 4, 44, 2],
     ['mat_crude_iron', 'Crude Iron', 'Besi Kasar', 0.5, 30, 1, 'crude'], ['mat_iron', 'Iron', 'Besi', 0.5, 60, 2, 'iron'], ['mat_steel', 'Steel', 'Baja', 0.5, 120, 3, 'steel'], ['mat_fine_steel', 'Fine Steel', 'Baja Halus', 0.5, 240, 4, 'fine_steel'], ['mat_solmar_steel', 'Solmar Steel', 'Baja Solmar', 0.5, 480, 5, 'solmar_steel']];
   goods.forEach(([id, en, ind, weight, value, tier, m]) => rows.push({ id, en, ind, category: m ? 'material' : 'goods', tier, quality: 'plain', value, weight, ...(m ? { smithingMaterial: m } : {}) }));
+  // Each realm's own lines come last, so nothing above ever moves
+  REALM_LINES.forEach((l) => l.at.forEach((tier) => {
+    const form: Form = { n: l.n, c: l.c, lo: l.cat === 'mount' ? l.lo : l.at[0], hi: 6, ...('mat' in l ? { mat: l.mat } : {}), ...('k' in l ? { k: l.k } : {}), ...('speed' in l ? { speed: l.speed, w: l.w } : {}), ...(l.cat === 'weapon' ? { kind: l.kind, reach: l.reach, x: l.x } : {}), ...(l.cat === 'mount' ? { x: { cls: l.cls, s: l.s, hp: l.hp, ch: l.ch } } : {}) };
+    if (l.cat === 'weapon') armRow(form, tier, l.g ?? 0); else if (l.cat === 'shield') shieldRow(form, tier, l.g ?? 0); else if (l.cat === 'mount') mountRow(form, tier, l.g ?? 0); else wearRow(l.cat, form, tier, l.g ?? 0);
+  }));
   return rows;
 }

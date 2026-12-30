@@ -1,6 +1,8 @@
 /** Checks the game data for duplicate ids, broken references, target counts and unique names. Run: npm run validate */
 import { readFileSync } from 'node:fs';
-import { ITEMS, ITEM_LIST, WORKSHOP_TYPES } from '../src/data/items';
+import { BARD_FORMS, BODY_FORMS, CAPE_FORMS, FORM_KINDS, HAND_FORMS, HELM_FORMS, LEG_FORMS, MOUNT_FORMS, SHIELD_FORMS, WEAPON_FORMS, formId, visualOf } from '../src/data/forms';
+import { REALM_LINES } from './db/realmItems.mts';
+import { GEAR, ITEMS, ITEM_LIST, WORKSHOP_TYPES } from '../src/data/items';
 import { TROOPS } from '../src/data/troops';
 import { CULTURES } from '../src/data/cultures';
 import { MODULE_MAP, SHIP_LIST } from '../src/data/naval';
@@ -48,6 +50,12 @@ check('name filter', Object.keys(SYLLABLES).filter((c) => cultures.has(c)).flatM
 const goal: Record<string, number> = { head: 256, body: 243, cape: 91, legs: 39, hands: 35, harness: 34, mount: 50, animal: 4, banner: 45, one: 153, two: 46, pole: 69, bow: 21, crossbow: 10, thrown: 37, shield: 82, arrow: 15, bolt: 6, stone: 3 };
 const ammo = (i: (typeof ITEM_LIST)[number]): string => (/arrow/.test(i.id) ? 'arrow' : /bolt/.test(i.id) ? 'bolt' : 'stone');
 const group = (i: (typeof ITEM_LIST)[number]): string => (i.livestock ? 'animal' : i.category === 'ammo' ? ammo(i) : i.category !== 'weapon' ? i.category : /_1h|dagger/.test(i.weaponKind!) ? 'one' : /_2h$|bastard/.test(i.weaponKind!) && !/polearm/.test(i.weaponKind!) ? 'two' : /spear|lance|polearm/.test(i.weaponKind!) ? 'pole' : i.weaponKind === 'bow' ? 'bow' : i.weaponKind === 'crossbow' ? 'crossbow' : 'thrown');
+// The reference totals, plus what each realm makes for itself on top of them
+REALM_LINES.forEach((l) => { const g = group({ id: '', category: l.cat, ...(l.cat === 'weapon' ? { weaponKind: l.kind } : {}) } as (typeof ITEM_LIST)[number]); goal[g] += l.at.length; });
+// Plain forms belong to a kind of weapon, which shapes them further. Two families that build the same mesh in the same colours would only be one family with two names
+check('no two forms alike', [WEAPON_FORMS, SHIELD_FORMS, HELM_FORMS, BODY_FORMS, CAPE_FORMS, HAND_FORMS, LEG_FORMS, MOUNT_FORMS, BARD_FORMS].flatMap((table) => { const seen = new Map<string, string>(); return Object.entries(table).filter(([, form]) => (form as { c?: unknown }).c).flatMap(([id, form]) => { const k = JSON.stringify(Object.entries(form as object).sort()); const was = seen.get(k); seen.set(k, id); return was ? [`${was} = ${id}`] : []; }); }));
+check('every piece can be pictured', GEAR.filter((i) => !visualOf(i)).map((i) => i.id));
+check('every piece has its own shape', ITEM_LIST.filter((i) => FORM_KINDS.includes(i.category as never) && !formId(i)).map((i) => i.id));
 const have: Record<string, number> = {}; ITEM_LIST.forEach((i) => { const g = group(i); have[g] = (have[g] ?? 0) + 1; });
 check('item counts', Object.entries(goal).filter(([k, n]) => (have[k] ?? 0) !== n).map(([k, n]) => `${k} ${have[k] ?? 0}/${n}`), Object.entries(goal).map(([k]) => `${k} ${have[k] ?? 0}`).join(', '));
 const gear = ITEM_LIST.filter((i) => i.category !== 'goods' && i.category !== 'material');

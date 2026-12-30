@@ -1,4 +1,6 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
+import { CULTURES } from '../data/cultures';
+import { cachedPortrait, itemPictureKey, requestItemPicture } from '../game/portraitGenerator';
 import { ITEMS } from '../data/items';
 import type { ItemDef, ItemQuality } from '../data/types';
 
@@ -239,8 +241,19 @@ const Inked: React.FC<{ size: number | string; quality: ItemQuality; tint: strin
 /** The object itself, without a frame. */
 export const ItemIcon: React.FC<{ item: ItemDef | string; size?: number | string; tint?: string; className?: string }> = ({ item, size = 40, tint, className }) => {
   const it = typeof item === 'string' ? ITEMS[item] : item;
+  const dye = tint ?? TINT[it?.culture ?? ''] ?? '#7A3A2C';
+  const trim = it?.culture ? CULTURES[it.culture].palette.secondary : '#C8A860';
+  const key = it ? itemPictureKey(it, { cloth: dye, trim }) : null;
+  const [, repaint] = useState(0);
+  const url = key ? cachedPortrait(key) : undefined;
+  useEffect(() => {
+    if (!it || !key || cachedPortrait(key)) return undefined;
+    return requestItemPicture(it, { cloth: dye, trim }, (u) => { if (u) repaint((n) => n + 1); });
+  }, [key, it, dye, trim]);
   if (!it) return null;
-  return <Inked size={size} quality={it.quality} tint={it.id === 'body_tunic' ? '#CDB892' : tint ?? TINT[it.culture ?? ''] ?? '#7A3A2C'} draw={pickDraw(it)} className={className} />;
+  // The thing itself, photographed; an inked stand-in until its turn comes, and for goods
+  if (url) return <img src={url} alt="" draggable={false} width={size} height={size} className={className} style={{ display: 'block', objectFit: 'contain' }} />;
+  return <Inked size={size} quality={it.quality} tint={it.id === 'body_tunic' ? '#CDB892' : dye} draw={pickDraw(it)} className={className} />;
 };
 export const MaterialIcon: React.FC<{ id: string; size?: number }> = ({ id, size = 28 }) => <Inked size={size} quality="plain" tint="#7A3A2C" draw={GOODS[id]} />;
 

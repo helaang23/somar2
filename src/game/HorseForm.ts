@@ -62,8 +62,10 @@ export function buildHorseGeometry(spec: HorseSpec): THREE.BufferGeometry {
   b.loft(barrel, q(20, 10), { surf: coat, weights: only(B), paint: paintBody });
 
   if (camel) {
-    // One hump behind the saddle, soft and leaning
-    b.loft([[1.3, 0.2, 0.36], [1.42, 0.17, 0.3], [1.53, 0.12, 0.21], [1.6, 0.06, 0.11]].map(([y, rx, rz]) => ({ c: [0, y, -0.4 - (y - 1.3) * 0.12] as V3, rx, rz })), q(14, 8), { surf: { ...coat, layer: LAYER.fur, density: 5 }, weights: only(B), paint: (p, _i, _j, c) => { c.multiplyScalar(0.8 + 0.25 * valueNoise(p.x * 18, p.z * 18 + p.y * 10, 4)); } }, 'end');
+// A tall hump behind the saddle, soft and leaning; steppe camels carry a second over the withers
+    const hump = (z: number, k: number): void => b.loft([[1.28, 0.215, 0.36], [1.42, 0.2, 0.33], [1.56, 0.165, 0.27], [1.7, 0.115, 0.19], [1.79, 0.055, 0.09]].map(([y, rx, rz]) => ({ c: [0, 1.28 + (y - 1.28) * k, z - (y - 1.28) * 0.16] as V3, rx, rz: rz * k })), q(14, 8), { surf: { ...coat, layer: LAYER.fur, density: 5 }, weights: only(B), paint: (p, _i, _j, c) => { c.multiplyScalar((0.8 + 0.25 * valueNoise(p.x * 18, p.z * 18 + p.y * 10, 4)) * (1 - 0.3 * smoothstep(p.y, 1.5, 1.78))); } }, 'end');
+    hump(-0.44, 1);
+    if (f?.humps === 2) hump(0.44, 0.72);
   }
 
   // Neck: deep at the shoulder, arched crest
@@ -77,7 +79,7 @@ export function buildHorseGeometry(spec: HorseSpec): THREE.BufferGeometry {
     return [QB.neck2, QB.head, THREE.MathUtils.smoothstep(t, 0.82, 1.02) * 0.8];
   };
   const thin = camel ? 0.74 : 1;
-  const sag = camel ? -0.075 : arch;
+  const sag = camel ? -0.15 : arch;
   const neck: Ring[] = [
     { c: [0, 1.16, 0.5], rx: 0.17 * thin, rz: 0.27 * thin, ...N },
     { c: [0, 1.32 + sag * 0.5, 0.63 - sag * 0.4], rx: 0.135 * thin * bulk, rz: 0.225 * thin, ...N },

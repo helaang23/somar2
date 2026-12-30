@@ -1,6 +1,6 @@
 # Rencana pengisian item
 
-Angka awal ada di `docs/audit-item.md` (`npm run audit`). Tidak ada batch yang dibuat sebelum pemilik proyek menyetujuinya.
+Angka terkini ada di `docs/audit-item.md` (`npm run audit`). Ketiga fase sudah dikerjakan sebagai satu batch: 207 item khas kerajaan, total 1.446 item.
 
 ## Aturan setiap batch
 - Setiap entri lolos `ItemSchema` (`src/data/schema.ts`): id, nama dua bahasa, budaya, tier, angka, `visualSpec`, dan sumber kemunculan.
@@ -8,18 +8,12 @@ Angka awal ada di `docs/audit-item.md` (`npm run audit`). Tidak ada batch yang d
 - Harga dan kekuatan harus naik per tier di dalam satu keluarga (`balanceFaults`).
 - Bentuk disusun dari bagian modular dengan satu material bersama dan palet; tidak ada tekstur atau berkas mesh baru per item.
 
-## Fase 1: semua tier dan semua cabang bisa dimainkan
-- Tutup semua kekurangan kritis: senjata yang dipakai prajurit tetapi tidak dibuat kerajaannya, perisai dan senjata T1, dan kuda perang T4–T6.
-- Tambahkan Noble Mount T5–T6 untuk lima kerajaan yang belum punya, dan unta beban Qazari.
-- Kaitkan perlengkapan setiap prajurit ke item budaya yang sama.
-- Perkiraan: 60–75 item.
+## Hasil
+- `scripts/db/realmItems.mts` memuat semua keluarga baru dengan tier yang ditulis satu per satu. Item lama tidak berubah: id, nama, harga, dan angkanya sama.
+- Kekurangan kritis, sedang, dan ringan: 0. Setiap kerajaan mencapai target totalnya (Khorgan lebih 2).
+- Setiap kerajaan punya hewan beban, tunggangan biasa, kuda perang, dan Noble Mount T5–T6. Qazari punya unta beban, unta pacu, dan unta perang; Khorgan punya unta stepa berpunuk dua.
+- Setiap keluarga baru punya bentuk sendiri di `src/data/forms.ts`; `npm run validate` menolak dua bentuk yang sama.
+- Ikon barang difoto dari model 3D-nya saat dibutuhkan, tanpa berkas gambar.
 
-## Fase 2: ragam bentuk
-- Tutup kekurangan sedang dan ringan (tangan, kaki, zirah kuda), lalu tambah sub-tipe khas budaya.
-- Perkiraan: 60–70 item.
-
-## Fase 3: paritas per kerajaan
-- Kejar target total per kerajaan. Selisih awal seluruhnya 205 item, termasuk yang ditutup Fase 1 dan 2.
-
-## Keputusan yang memengaruhi angka
-Total per kategori sudah setara tolok ukur, sedangkan total per kerajaan belum. Menambah 205 item khas berarti total naik dari 1.239 ke sekitar 1.440. Pilihan lainnya adalah mengubah sebagian dari 184 item netral menjadi item khas sehingga total tetap.
+## Akibat pada angka
+Total per kategori dan per tier kini di atas tolok ukur, karena kekurangan per kerajaan ditutup dengan item baru, bukan dengan mengubah item netral yang sudah ada.
