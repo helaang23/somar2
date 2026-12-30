@@ -18,6 +18,7 @@ import type { CharacterSurfaces } from './SurfaceArrays';
 import { createCharacterMaterial, type Tint } from './CharacterMaterial';
 import { RIDER_ROOT, boneInverses, createBones, type RigKind } from './CharacterSkeleton';
 import type { GlbLibrary, GlbRig } from './GlbAssets';
+import type { FormSet } from '../data/styleGuides';
 
 export interface SoldierOptions {
   culture: CultureId;
@@ -36,6 +37,8 @@ export interface SoldierOptions {
   face?: FaceDNA;
   /** Worn pieces one by one; without it the outfit follows `armorTier`. */
   look?: GearLook;
+  /** Shapes of the very pieces worn and carried. */
+  forms?: FormSet;
   /** Nothing in the hand. */
   unarmed?: boolean;
   breed?: HorseSpec['breed'];
@@ -498,7 +501,7 @@ export class CharacterRig {
     this.face = o.face && !this.body.glb ? this.manager.addFace(this.body, o.face, wearsOver(o.helmetStyle ?? 'none'), tint, !!o.detailedPortrait, !!o.look && o.look.cape !== 'none') : null;
     if (!this.castsShadow) { this.body.shadows(false); }
     if (o.mounted) {
-      this.horse = this.manager.buildHorse({ coat: o.skinToneIdx ?? 0, barded: (o.armorTier ?? 3) >= 4, breed: o.breed, tack: o.tack, lod: 0 }, grip, tint, !!o.detailedPortrait);
+      this.horse = this.manager.buildHorse({ coat: o.skinToneIdx ?? 0, barded: (o.armorTier ?? 3) >= 4, breed: o.breed, tack: o.tack, mount: o.forms?.mount, bard: o.forms?.bard, lod: 0 }, grip, tint, !!o.detailedPortrait);
       if (!this.castsShadow) this.horse.shadows(false);
       this.horsePivot.add(this.horse.root);
       this.root.add(this.horsePivot);
@@ -549,7 +552,7 @@ export class CharacterRig {
     const f = o.face;
     return {
       culture: o.culture, helmet: o.helmetStyle ?? 'nasal', weapon, shield,
-      tier: o.armorTier ?? 3, skin: f ? SKIN_PALETTE[f.skinTone] : o.skinToneIdx ?? 0, look: o.look, bareWeapon: o.unarmed, bareHead: !!f, grips: o.unarmed ? 'none' : TWO_HANDS.has(holdClassOf(weapon)) ? 'both' : 'right',
+      tier: o.armorTier ?? 3, skin: f ? SKIN_PALETTE[f.skinTone] : o.skinToneIdx ?? 0, look: o.look, forms: o.forms, bareWeapon: o.unarmed, bareHead: !!f, grips: o.unarmed ? 'none' : TWO_HANDS.has(holdClassOf(weapon)) ? 'both' : 'right',
       female: f?.gender === 'female', girth: f ? 0.86 + f.build * 0.3 : undefined, muscle: f ? (f.muscle - 0.5) * 2 : undefined,
       beard: o.beardStyle, hair: o.hairColor, lod: 0, fine: !!o.detailedPortrait,
     };
@@ -1042,7 +1045,7 @@ export class CharacterRigManager {
       Object.assign(body.nodes, sockets);
       this.tintGlb(body, tint);
       const gear = (part: 'weapon' | 'bow' | 'shield'): void => {
-        const g = this.geometry(`gear-${part}|${spec.weapon}|${spec.culture}`, () => {
+        const g = this.geometry(`gear-${part}|${spec.weapon}|${spec.culture}|${spec.tier}|${part === 'shield' ? spec.forms?.shield : spec.forms?.arm}`, () => {
           const x = buildGearGeometry(part, spec);
           x.clearGroups();
           return x;
@@ -1055,7 +1058,7 @@ export class CharacterRigManager {
       if (spec.shield && !shieldGlb) gear('shield');
     } else {
       const s: HumanSpec = { ...spec, bareWeapon: !!swordGlb || !!spec.bareWeapon, bareShield: !!shieldGlb };
-      const look = s.look ? JSON.stringify(s.look) : '';
+      const look = s.look || s.forms ? JSON.stringify([s.look, s.forms]) : '';
       const key = `h|${s.culture}|${s.helmet}|${s.weapon}|${s.shield}|${s.tier}|${s.skin}|${s.beard}|${s.hair ?? ''}|${s.grips}|${s.fine}|${s.bareWeapon}|${s.bareShield}|${s.bareHead}|${s.female}|${s.girth?.toFixed(2)}|${s.muscle?.toFixed(2)}|${look}`;
       // From afar the simple built-in head is enough even for named people
       this.skins(body, key, (lod) => buildHumanGeometry({ ...s, lod, bareHead: s.bareHead && lod === 0 }), tint, portrait);
@@ -1072,7 +1075,7 @@ export class CharacterRigManager {
     const lib = this.active;
     const body = lib?.horse || portrait ? new AnimatedBody('horse', grip, lib?.horse ?? null) : this.take('horse', grip);
     if (body.glb) this.tintGlb(body, tint);
-    else this.skins(body, `q|${spec.coat % 5}|${spec.barded}|${spec.breed}|${spec.tack}`, (lod) => buildHorseGeometry({ ...spec, coat: spec.coat % 5, lod }), tint, portrait);
+    else this.skins(body, `q|${spec.coat % 5}|${spec.barded}|${spec.breed}|${spec.tack}|${spec.mount}|${spec.bard}`, (lod) => buildHorseGeometry({ ...spec, coat: spec.coat % 5, lod }), tint, portrait);
     return body;
   }
 

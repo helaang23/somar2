@@ -4,9 +4,11 @@
  * so there is no skeleton, mixer or bone upload per man. Nearby men keep full rigs, see SolmarEngine.
  */
 import * as THREE from 'three';
-import { CULTURES } from '../data/cultures';
+import { helmStyle } from '../data/forms';
+import { troopForms } from '../data/styleGuides';
 import type { TroopDef } from '../data/types';
 import { motionOf, type ClipId, type Grip } from './CharacterClips';
+import type { Livery } from '../data/liveries';
 import { buildHorseGeometry, buildHumanGeometry, holdClassOf, plainFace } from './CharacterGeometry';
 import { LAYER, type CharacterSurfaces } from './SurfaceArrays';
 import { SKIN_PALETTE } from '../three/faceDna';
@@ -20,7 +22,7 @@ const FRAMES = 16;
 const HUMAN_CLIPS = ['Idle', 'Walk', 'Run', 'RideIdle', 'RideWalk', 'RideTrot', 'RideGallop', 'AttackUp', 'AttackDown', 'AttackLeft', 'AttackRight', 'Shoot', 'Throw', 'ShieldBlock', 'Couch', 'Cheer', 'FallBack', 'FallFront'] as const;
 const HORSE_CLIPS = ['Idle', 'Walk', 'Trot', 'Gallop'] as const;
 /** Natural speed and period of each gait, to keep feet from skating. */
-const PACE: Record<string, [number, number]> = { Walk: [1.45, 1.02], Run: [3.7, 0.68], Trot: [3.9, 0.68], Gallop: [8.4, 0.47], Idle: [0, 3.6] };
+const PACE: Record<string, [number, number]> = { Walk: [1.45, 1.02], Run: [3.7, 0.68], Trot: [3.9, 0.68], Gallop: [8.4, 0.47], Idle: [0, 9] };
 export const gaitStep = (loco: CrowdLoco, speed: number, dt: number): number => { const [v, p] = PACE[loco]; return (dt / p) * (v ? THREE.MathUtils.clamp(speed / v, 0.45, 1.9) : 1); };
 export const crowdLoco = (speed: number, mounted: boolean): CrowdLoco => (mounted ? (speed > 5.6 ? 'Gallop' : speed > 2.6 ? 'Trot' : speed > 0.35 ? 'Walk' : 'Idle') : speed > 2.4 ? 'Run' : speed > 0.35 ? 'Walk' : 'Idle');
 
@@ -295,29 +297,30 @@ export class CrowdRenderer {
   }
 
   /** Queues one man (and his horse) for this frame. */
-  public add(u: CrowdMan, cloth: string, distance: number): void {
+  public add(u: CrowdMan, dye: Livery, distance: number): void {
     const { def } = u;
     const far = distance > this.farAt;
     const grip: Grip = { hold: holdClassOf(def.weaponKind), shield: def.hasShield && !['bow', 'crossbow', 'sword_2h', 'axe_2h', 'mace_2h', 'polearm_2h'].includes(def.weaponKind) };
     const human = this.book('human', grip);
     // Some come clean from the baggage, some from the front of three fights
     const wear = 0.3 + ((u.seed * 37) % 17) / 11;
-    const c = this.tint(cloth);
-    const trim = this.tint(CULTURES[def.culture].palette.secondary);
+    const c = this.tint(dye.cloth);
+    const trim = this.tint(dye.trim);
     _m.compose(_p.set(u.x, u.y, u.z), _q.setFromEuler(_e.set(u.pitch, u.yaw, u.roll ?? 0)), _s.setScalar(u.scale));
     const frame = (t: number, loop: boolean): number => (loop ? Math.floor((((t % 1) + 1) % 1) * FRAMES) : Math.min(FRAMES - 1, Math.floor(t * FRAMES)));
     let loco: string = u.loco;
     if (u.mounted && !u.fall) {
       const horse = this.book('horse', grip);
-      const coat = u.seed % 3;
+      const { mount, bard } = troopForms(def);
+      const coat = u.seed % (mount ? 2 : 3);
       const barded = def.tier >= 4;
       const row = horse.row.get(u.loco === 'Run' ? 'Trot' : u.loco)! + frame(u.phase, true);
-      this.batch(`q${coat}${barded}`, far, horse, NONE, () => buildHorseGeometry({ coat, barded, lod: 1 } as Parameters<typeof buildHorseGeometry>[0])).push(_m, row, 0, 0, c, trim, wear);
+      this.batch(`q${coat}${mount ?? barded}${bard ?? ''}`, far, horse, NONE, () => buildHorseGeometry({ coat, barded, mount, bard, tack: bard ? undefined : 'saddle', lod: 1 } as Parameters<typeof buildHorseGeometry>[0])).push(_m, row, 0, 0, c, trim, wear);
       _m.multiply(_r.copy(horse.seat[row]));
       loco = `Ride${u.loco}`;
       this.drawn++;
     }
-    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: def.helmetStyle, weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin: 1, lod: 1, grips: 'both' } as Parameters<typeof buildHumanGeometry>[0]));
+    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: helmStyle(troopForms(def).helm, def.helmetStyle), weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin: 1, lod: 1, grips: 'both', forms: troopForms(def) } as Parameters<typeof buildHumanGeometry>[0]));
     const low = u.fall ? human.row.get(u.fall.back ? 'FallBack' : 'FallFront')! + frame(u.fall.at, false) : human.row.get(loco)! + frame(u.phase, true);
     const up = u.act && !u.fall ? human.row.get(u.act)! + frame(u.at, u.act === 'Cheer') : 0;
     b.push(_m, low, up, u.fall ? -1 : u.act ? u.weight : 0, c, trim, wear, this.tone(def, u.head ?? 1));
@@ -341,7 +344,7 @@ export class CrowdRenderer {
   /** Builds a troop's ranks before they are needed. */
   public warm(def: TroopDef, mounted: boolean): void {
     const man: CrowdMan = { def, mounted, seed: 0, x: 0, y: -50, z: 0, yaw: 0, pitch: 0, scale: 1, loco: 'Idle', phase: 0, act: null, at: 0, weight: 0 };
-    for (man.seed = 0; man.seed < (mounted ? 3 : 1); man.seed++) { this.add(man, '#fff', 0); this.add(man, '#fff', 1e6); }
+    for (man.seed = 0; man.seed < (mounted ? 3 : 1); man.seed++) { this.add(man, { cloth: '#ffffff', trim: '#ffffff' }, 0); this.add(man, { cloth: '#ffffff', trim: '#ffffff' }, 1e6); }
     this.batches.forEach((b) => { b.n = 0; });
   }
   public commit(): void { this.batches.forEach((b) => b.commit()); }

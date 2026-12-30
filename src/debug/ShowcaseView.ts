@@ -1,16 +1,19 @@
 import * as THREE from 'three';
+import { liveryOf } from '../data/liveries';
 import { CULTURES } from '../data/cultures';
 import { TROOPS } from '../data/troops';
+import { SHIELD_FORMS, helmStyle } from '../data/forms';
+import { troopForms } from '../data/styleGuides';
 import type { CultureId, TroopDef, WeaponKind } from '../data/types';
 import { AT_REST, CharacterRigManager, type SoldierOptions } from '../game/CharacterRigManager';
-import { buildGearGeometry, type HumanSpec, type ShieldShape } from '../game/CharacterGeometry';
+import { buildGearGeometry, type HumanSpec } from '../game/CharacterGeometry';
 import { studioRoom } from '../game/lighting';
 import { createCharacterSurfaces } from '../game/SurfaceArrays';
 
 type View = 'depan' | 'serong' | 'samping' | 'belakang' | 'dekat';
 interface Cell { label: string; make: () => THREE.Object3D; view: View; tall?: number }
 
-const SHIELDS: ShieldShape[] = ['round', 'broad', 'plank', 'kite', 'heater', 'tower', 'pavise'];
+const SHIELDS = Object.keys(SHIELD_FORMS);
 const ARMS: WeaponKind[] = ['sword_1h', 'sword_bastard', 'sword_2h', 'dagger', 'axe_1h', 'axe_2h', 'mace_1h', 'mace_2h', 'spear', 'polearm_2h', 'lance', 'javelin', 'throwing_axe', 'throwing_knife', 'bow', 'crossbow', 'sling', 'stones'];
 const TURN: Record<View, number> = { depan: 0, serong: 0.72, samping: Math.PI / 2, belakang: Math.PI, dekat: 0.45 };
 
@@ -39,13 +42,13 @@ export function mountShowcase(host: HTMLElement): void {
 
   const cloth = (c: CultureId): string => CULTURES[c]?.palette.clothTint ?? '#5a5248';
   const soldier = (d: TroopDef, i: number): THREE.Object3D => {
-    const o: SoldierOptions = { culture: d.culture, clothColor: q.get('warna') ? `#${q.get('warna')}` : cloth(d.culture), secondaryColor: CULTURES[d.culture]?.palette.secondary, helmetStyle: d.helmetStyle, weaponKind: d.weaponKind, hasShield: d.hasShield, mounted: d.mounted, armorTier: Math.min(6, Math.max(1, d.tier)), detailedPortrait: !q.has('jauh'), skinToneIdx: i % 3 };
+    const o: SoldierOptions = { culture: d.culture, clothColor: liveryOf(d, q.get('warna') ? `#${q.get('warna')}` : undefined).cloth, secondaryColor: liveryOf(d, q.get('warna') ? `#${q.get('warna')}` : undefined).trim, helmetStyle: helmStyle(troopForms(d).helm, d.helmetStyle), forms: troopForms(d), weaponKind: d.weaponKind, hasShield: d.hasShield, mounted: d.mounted, armorTier: Math.min(6, Math.max(1, d.tier)), detailedPortrait: !q.has('jauh'), skinToneIdx: i % 3 };
     const rig = rigs.createSoldier(o);
     for (let k = 0; k < 30; k++) rig.update(0.05, { ...AT_REST, distance: q.has('jauh') ? 30 : 1 });
     return rig.root;
   };
-  const gear = (part: 'weapon' | 'bow' | 'shield', weapon: WeaponKind, shield: ShieldShape): THREE.Object3D => {
-    const spec = { culture: realm, helmet: 'none', weapon, shield: true, tier: 4, skin: 0, lod: 0, fine: true, look: { body: 'tunic', cape: 'none', hands: 'bare', legs: 'shoes', slung: [], shield } } as HumanSpec;
+  const gear = (part: 'weapon' | 'bow' | 'shield', weapon: WeaponKind, shield: string): THREE.Object3D => {
+    const spec = { culture: realm, helmet: 'none', weapon, shield: true, tier: 4, skin: 0, lod: 0, fine: true, look: { body: 'tunic', cape: 'none', hands: 'bare', legs: 'shoes', slung: [] }, forms: { shield: `${shield}.1` } } as HumanSpec;
     const g = buildGearGeometry(part, spec);
     g.computeBoundingBox();
     const c = g.boundingBox!.getCenter(new THREE.Vector3());
@@ -63,7 +66,7 @@ export function mountShowcase(host: HTMLElement): void {
   const set = q.get('set') ?? 'tingkat';
   const foot = (c: string, t: number): TroopDef | undefined => all.find((d) => d.culture === c && d.tier === t && !d.mounted && d.hasShield) ?? all.find((d) => d.culture === c && d.tier === t && !d.mounted) ?? all.find((d) => d.culture === c && d.tier === t);
   const cells: Cell[] =
-    set === 'perisai' ? SHIELDS.flatMap((s) => views.map((view) => ({ label: `${s} · ${view}`, make: () => gear('shield', 'sword_1h', s), view, tall: s === 'pavise' || s === 'tower' || s === 'kite' ? 1.35 : 1.05 })))
+    set === 'perisai' ? SHIELDS.flatMap((s) => views.map((view) => ({ label: `${s} · ${view}`, make: () => gear('shield', 'sword_1h', s), view, tall: ['pavise', 'tower', 'kite'].includes(SHIELD_FORMS[s].shape) ? 1.35 : 1.05 })))
       : set === 'senjata' ? ARMS.flatMap((w) => views.map((view) => ({ label: w, make: () => gear(w === 'bow' ? 'bow' : 'weapon', w, 'round'), view, tall: 0 })))
         : set === 'id' ? line(ids.map((i) => TROOPS[i]).filter(Boolean))
           : set === 'berkuda' ? line(all.filter((d) => d.culture === realm && d.mounted && tiers.includes(d.tier)).slice(0, 4))

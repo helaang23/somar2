@@ -30,7 +30,7 @@ export interface LocoSpec {
 }
 
 export const HUMAN_LOCO: Record<HumanLoco, LocoSpec> = {
-  Idle: { speed: 0, period: 3.6 },
+  Idle: { speed: 0, period: 9 },
   Walk: { speed: 1.45, period: 1.02 },
   Run: { speed: 3.7, period: 0.68 },
   Sprint: { speed: 6.1, period: 0.56 },
@@ -38,7 +38,7 @@ export const HUMAN_LOCO: Record<HumanLoco, LocoSpec> = {
   StrafeR: { speed: 1.7, period: 0.66 },
   Turn: { speed: 0, period: 0.7 },
   Jump: { speed: 0, period: 0.72 },
-  Crouch: { speed: 0, period: 3.2 },
+  Crouch: { speed: 0, period: 9 },
   CrouchWalk: { speed: 1.25, period: 0.96 },
   RideIdle: { speed: 0, period: 3.6 },
   RideWalk: { speed: 1.55, period: 1.1 },
@@ -102,7 +102,7 @@ function chestDir(p: Poser, v: THREE.Vector3): THREE.Vector3 {
 
 function arm(p: Poser, side: 'L' | 'R', wrist: THREE.Vector3, pole?: THREE.Vector3): void {
   const sx = side === 'L' ? 1 : -1;
-  p.limb(`upperArm${side}`, `foreArm${side}`, `hand${side}`, wrist, chestDir(p, pole ?? V(sx * 0.55, -0.6, -0.7)), -1);
+  p.limb(`upperArm${side}`, `foreArm${side}`, `hand${side}`, wrist, chestDir(p, pole ?? V(sx * 0.3, -0.75, -0.6)), -1);
 }
 
 interface HandPose {
@@ -115,18 +115,19 @@ interface HandPose {
 
 /** Ready stance: weapon forward and up from a bent elbow, shield slanted across chest and ribs. */
 function restHands(g: Grip): HandPose {
-  const o: HandPose = { r: V(-0.31, 1.1, 0.2), dir: V(-0.1, 0.74, 0.66), edge: V(0, -0.66, 0.74), l: V(0.28, 1.0, 0.16), shieldN: V(0.46, 0.03, 0.88) };
+  const o: HandPose = { r: V(-0.275, 1.03, 0.2), dir: V(-0.03, 0.66, 0.75), edge: V(0, -0.75, 0.66), l: V(0.25, 0.92, 0.1), shieldN: V(0.66, 0.02, 0.75) };
   switch (g.hold) {
     case 'none': { const x = g.slim ? 0.212 : 0.245; o.r = V(-x, 0.9, 0.06); o.l = V(x, 0.9, 0.06); break; }
     case 'two': o.r = V(-0.15, 1.08, 0.27); o.dir = V(-0.26, 0.82, 0.48); break;
-    case 'pole': o.r = V(-0.31, 1.13, 0.2); o.dir = V(-0.02, 1, 0.1); break;
+    case 'pole': o.r = V(-0.29, 1.1, 0.19); o.dir = V(-0.01, 1, 0.05); break;
     case 'lance': o.r = V(-0.31, 1.06, 0.14); o.dir = V(-0.03, 0.95, 0.3); break;
     case 'xbow': o.r = V(-0.19, 1.06, 0.14); o.dir = V(0.42, 0.42, 0.8); o.edge = V(1, 0, 0); break;
     case 'throw': o.r = V(-0.32, 1.1, 0.16); o.dir = V(-0.04, 0.78, 0.62); break;
     case 'bow': o.r = V(-0.27, 0.93, 0.1); o.l = V(0.3, 1.02, 0.22); break;
     default:
   }
-  if (g.shield) o.l = V(0.05, 1.15, 0.33);
+  // Shield at the ready beside the body, the breast behind it open to view
+  if (g.shield) o.l = V(0.17, 1.07, 0.29);
   return o;
 }
 
@@ -277,22 +278,31 @@ function stepCycle(p: Poser, name: HumanLoco, t: number, grip: Grip): void {
   carryHands(p, grip, sw, -sw, sprint ? 0.08 : 0);
 }
 
+/**
+ * Three breaths long. Within it the man settles from one leg to the other, looks along the line and eases his grip;
+ * each starts at his own moment, so no two in a rank stand alike.
+ */
 function idle(p: Poser, t: number, grip: Grip, crouch: number): void {
-  const breath = sin(t * TAU);
-  const shift = sin(t * TAU + 0.8) * 0.012;
+  const breath = sin(t * TAU * 3);
+  // Rests on one leg for a while, then on the other
+  const side = Math.tanh(sin(t * TAU) * 2.6) * (1 - crouch);
+  const shift = side * 0.026;
+  const look = (sin(t * TAU * 2 + 1.1) * 0.5 + sin(t * TAU + 2.4) * 0.5) * (1 - crouch * 0.6);
+  const ease = 0.5 - 0.5 * cos(t * TAU + 0.6);
   // Armed men stand ready: feet a shoulder apart, knees soft, the strong side a step back
   const g = grip.hold === 'none' ? 0 : 1;
-  p.bone('hips').position.set(shift, 0.936 - g * 0.034 - crouch * 0.27 + breath * 0.004, -g * 0.012 - crouch * 0.03);
-  p.rot('hips', g * 0.03 + crouch * 0.1, -0.05 - g * 0.17, shift * 1.4);
+  p.bone('hips').position.set(shift, 0.94 - g * 0.012 - abs(side) * 0.004 - crouch * 0.27 + breath * 0.003, -g * 0.005 - crouch * 0.03);
+  p.rot('hips', g * 0.01 + crouch * 0.1, -0.05 - g * 0.08 + side * 0.05, -side * 0.035);
   p.root.updateMatrixWorld(true);
-  placeLeg(p, 'L', 0.105 + g * 0.05, 0, 0.04 + g * 0.08 + crouch * 0.12, 0, 0.06, 0.12 + g * 0.1);
-  placeLeg(p, 'R', -0.115 - g * 0.06, 0, -0.03 - g * 0.12 - crouch * 0.08, crouch * 0.18, -0.12 - g * 0.32, 0.18 + g * 0.2);
-  p.rot('spine', 0.015 + g * 0.045 + crouch * 0.2 + breath * 0.01, 0.025 + g * 0.05, -shift);
-  p.rot('chest', 0.005 + g * 0.035 + crouch * 0.12 + breath * 0.02, 0.025 + g * 0.05, -shift);
-  p.rot('neck', -g * 0.04 - crouch * 0.18);
-  p.rot('head', -g * 0.05 - crouch * 0.16 - breath * 0.012, g * 0.06 + sin(t * TAU) * 0.05);
+  placeLeg(p, 'L', 0.105 + g * 0.025, 0, 0.04 + g * 0.045 + crouch * 0.12, 0, 0.06, 0.12 + g * 0.05);
+  placeLeg(p, 'R', -0.115 - g * 0.025, 0, -0.03 - g * 0.05 - crouch * 0.08, crouch * 0.18, -0.12 - g * 0.16, 0.18 + g * 0.08);
+  p.rot('spine', 0.015 + g * 0.012 + crouch * 0.2 + breath * 0.008, 0.025 + g * 0.05 - side * 0.03, side * 0.03);
+  p.rot('chest', 0.005 + g * 0.008 + crouch * 0.12 + breath * 0.016, 0.025 + g * 0.05 + look * 0.05, side * 0.022);
+  p.rot('neck', -g * 0.01 - crouch * 0.18, look * 0.12);
+  p.rot('head', -g * 0.012 - crouch * 0.16 - breath * 0.008 + ease * 0.03, g * 0.06 + look * 0.24, -side * 0.02);
   p.root.updateMatrixWorld(true);
-  carryHands(p, grip, breath * 0.004, breath * 0.004, breath * 0.007 + crouch * 0.05 * g);
+  const slack = ease * 0.035 * g * (1 - crouch) * (grip.hold === 'pole' || grip.hold === 'lance' ? 0 : 1);
+  carryHands(p, grip, breath * 0.004 - slack, breath * 0.004 - slack * 0.6, breath * 0.006 - slack + crouch * 0.05 * g);
 }
 
 function turnStep(p: Poser, t: number, grip: Grip): void {

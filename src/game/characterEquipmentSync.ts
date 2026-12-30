@@ -1,9 +1,11 @@
 import { CULTURES } from '../data/cultures';
+import { formKey, helmStyle } from '../data/forms';
+import { rankForms } from '../data/styleGuides';
 import { ITEMS } from '../data/items';
 import type { EquipSlot, HeroCharacter, ItemDef, LoadoutType, NpcHero, TroopDef, WeaponKind } from '../data/types';
 import { CULTURE_PROFILES, weighted } from '../data/cultureProfiles';
 import { appearanceOf, faceFromSeed, rng } from '../three/faceDna';
-import type { BodyLook, GearLook, HorseSpec, ShieldShape } from './CharacterGeometry';
+import type { BodyLook, GearLook, HorseSpec } from './CharacterGeometry';
 import type { SoldierOptions } from './CharacterRigManager';
 import { TWO_HANDED_KINDS, type ItemLookup } from './combatMath';
 
@@ -12,15 +14,7 @@ const WEAPONS: EquipSlot[] = ['weapon0', 'weapon1', 'weapon2', 'weapon3'];
 /** Which helmet mesh a head piece uses. */
 export function helmetOf(it?: ItemDef): NonNullable<TroopDef['helmetStyle']> {
   if (!it) return 'none';
-  switch (it.id) {
-    case 'head_cap': return 'cap';
-    case 'helm_padded': return 'coif';
-    case 'helm_turban': return 'turban';
-    case 'helm_spangen': return 'spangen';
-    case 'helm_aurelia_plume': return 'winged';
-    case 'helm_great': return 'great';
-    default: return it.armorMaterial === 'cloth' ? 'cap' : 'nasal';
-  }
+  return helmStyle(formKey(it), it.armorMaterial === 'cloth' ? 'cap' : 'nasal') ?? 'none';
 }
 export function bodyOf(it?: ItemDef): BodyLook {
   if (!it) return 'tunic';
@@ -29,10 +23,6 @@ export function bodyOf(it?: ItemDef): BodyLook {
   if (it.armorMaterial === 'mail') return 'mail';
   if (it.armorMaterial === 'leather') return 'leather';
   return (it.armor ?? 0) >= 12 ? 'gambeson' : 'tunic';
-}
-export function shieldOf(it?: ItemDef): ShieldShape | undefined {
-  if (!it || it.category !== 'shield') return undefined;
-  return ({ shield_plank: 'plank', shield_heater: 'heater', shield_raven: 'broad', shield_kite: 'kite' } as Record<string, ShieldShape>)[it.id] ?? 'round';
 }
 export const capeOf = (it?: ItemDef): GearLook['cape'] => (!it ? 'none' : it.armorMaterial === 'mail' ? 'mail' : it.armorMaterial === 'lamellar' || it.armorMaterial === 'plate' ? 'pauldrons' : 'wool');
 export const handsOf = (it?: ItemDef): GearLook['hands'] => (!it ? 'bare' : it.armorMaterial === 'plate' ? 'plate' : it.armorMaterial === 'cloth' ? 'wraps' : 'leather');
@@ -64,6 +54,8 @@ export function heroLook(hero: HeroCharacter, find: ItemLookup = (id) => ITEMS[i
   const mount = o.onFoot ? undefined : at('mount');
   const harness = at('harness');
   const body = at('body');
+  const slung = arms.filter((x) => x !== drawn).map((x) => x.it!).filter((i) => !['stones', 'sling', 'throwing_knife'].includes(i.weaponKind!));
+  const key = (it?: ItemDef): string | undefined => (it ? formKey(it) : undefined);
   return {
     culture: hero.culture,
     clothColor: o.colors?.cloth, secondaryColor: o.colors?.trim,
@@ -75,9 +67,10 @@ export function heroLook(hero: HeroCharacter, find: ItemLookup = (id) => ITEMS[i
     face: hero.appearance.dna, detailedPortrait: o.portrait,
     look: {
       body: bodyOf(body), cape: capeOf(at('cape')), hands: handsOf(at('hands')), legs: legsOf(at('legs')),
-      shield: shieldOf(shieldItem), shieldOnBack: !!shieldItem && (!drawn || bothHands), club: drawn?.it?.id === 'club_oak',
-      slung: arms.filter((x) => x !== drawn).map((x) => x.it!.weaponKind!).filter((k) => k !== 'stones' && k !== 'sling' && k !== 'throwing_knife'),
+      shieldOnBack: !!shieldItem && (!drawn || bothHands),
+      slung: slung.map((x) => x.weaponKind!),
     },
+    forms: { arm: key(drawn?.it), shield: key(shieldItem), helm: key(at('head')), body: key(body), cape: key(at('cape')), hands: key(at('hands')), legs: key(at('legs')), mount: key(mount), bard: key(harness), slung: slung.map(key) },
   };
 }
 
@@ -99,10 +92,13 @@ export function npcLook(h: Pick<NpcHero, 'seed' | 'culture' | 'gender' | 'age' |
   const plain = !['ruler', 'lord', 'lady'].includes(h.role);
   const rank = h.role === 'ruler' ? 'gilded' : h.role === 'lord' ? 'lamellar' : h.role === 'companion' ? 'leather' : h.role === 'bandit' ? 'gambeson' : dress.body;
   const pal = CULTURES[h.culture].palette;
+  // Those who rule wear what their own realm's finest smiths make
+  const fine = h.role === 'ruler' || h.role === 'lord' ? rankForms(h.culture, h.role === 'ruler' ? 6 : 5) : undefined;
   return {
     culture: h.culture, face, unarmed: true, helmetStyle: h.role === 'bandit' && h.seed % 2 ? 'cap' : plain ? dress.helmetStyle : 'none', armorTier: 3,
     clothColor: colors?.cloth ?? pal.clothTint, secondaryColor: colors?.trim ?? pal.secondary,
     look: { body: rank as BodyLook, cape: h.role === 'ruler' ? 'pauldrons' : h.role === 'lord' ? 'fur' : h.role === 'companion' ? 'wool' : 'none', hands: 'leather', legs: 'boots', slung: h.role === 'companion' || h.role === 'lord' ? ['sword_1h'] : [] },
+    forms: fine && { body: fine.body, hands: fine.hands, legs: fine.legs },
   };
 }
 export { appearanceOf };

@@ -11,6 +11,9 @@ import { sightRadius } from '../core/gameState';
 import { questTargets } from '../core/quests';
 import { CULTURES, TROOPS } from '../data/cultures';
 import { ITEMS } from '../data/items';
+import { helmStyle } from '../data/forms';
+import { troopForms } from '../data/styleGuides';
+import { armsOf, liveryOf, OUTLAW_CLOTH } from '../data/liveries';
 import type {
   ActiveBattleSetup,
   AttackDir,
@@ -528,7 +531,8 @@ export class SolmarEngine {
   private heroHp = 100;
   private heroDown = false;
   private allyCloth = '#7A2D2A';
-  private enemyCloth = '#4A2622';
+  private allyTrim = '#D2A552';
+  private enemyCloth = OUTLAW_CLOTH;
   private strays: Stray[] = [];
   private battleRunning = false;
   private battleOutcome: BattleSnapshot['outcome'] = 'ongoing';
@@ -1848,7 +1852,7 @@ export class SolmarEngine {
           const actor = this.addActor(
             lord
               ? { ...npcLook(lord, k ? { cloth: k.banner.primaryColor, trim: k.banner.secondaryColor } : undefined), unarmed: false, weaponKind: 'sword_1h', mounted: true, breed: 'destrier', tack: 'barding', scale: 1.35 }
-              : { culture: k?.culture ?? troop?.culture ?? 'aurelia', clothColor: p.kind === 'caravan' ? k?.banner.primaryColor : '#3A2D28', helmetStyle: troop?.helmetStyle ?? 'hood', weaponKind: troop?.weaponKind, hasShield: troop?.hasShield, mounted: p.kind === 'caravan' || troop?.mounted, breed: p.kind === 'caravan' ? 'mule' : undefined, armorTier: Math.min(3, troop?.tier ?? 1), scale: 1.15 },
+              : { culture: k?.culture ?? troop?.culture ?? 'aurelia', ...(troop && p.kind !== 'caravan' ? { clothColor: liveryOf(troop, k?.banner.primaryColor).cloth, secondaryColor: liveryOf(troop, k?.banner.primaryColor).trim, forms: troopForms(troop) } : { clothColor: k?.banner.primaryColor ?? '#3A2D28', secondaryColor: k?.banner.secondaryColor }), helmetStyle: troop?.helmetStyle ?? 'hood', weaponKind: troop?.weaponKind, hasShield: troop?.hasShield, mounted: p.kind === 'caravan' || troop?.mounted, breed: p.kind === 'caravan' ? 'mule' : undefined, armorTier: Math.min(3, troop?.tier ?? 1), scale: 1.15 },
             p.x, y, p.z, 0,
           );
           party = { root: actor.rig.root, actor };
@@ -1956,7 +1960,7 @@ export class SolmarEngine {
     if (setup.type === 'naval') {
       this.buildNavalEnvironment(setup, hero.banner.primaryColor);
     } else if (setup.stage === 'keep') {
-      this.buildHallEnvironment(start.enemyColor ?? '#4A2622');
+      this.buildHallEnvironment(start.enemyColor ?? OUTLAW_CLOTH);
     } else if (setup.type === 'arena') {
       if (setup.ground) this.buildScuffleGround(setup, hero.banner);
       else this.buildArenaEnvironment();
@@ -2019,7 +2023,8 @@ export class SolmarEngine {
     this.squads = { ally: line('ally', startZ, open), enemy: line('enemy', foeZ, 'stop') };
 
     this.allyCloth = hero.banner.primaryColor;
-    this.enemyCloth = start.enemyColor ?? '#4A2622';
+    this.allyTrim = hero.banner.secondaryColor;
+    this.enemyCloth = start.enemyColor ?? OUTLAW_CLOTH;
     const mounted = setup.type === 'field';
     const profile = seaLegs(heroProfile(hero, start.find, start.perk, mounted), start.sea ?? 1);
     const pz = setup.type === 'naval' ? 14 : setup.type === 'arena' ? 12 : setup.stage === 'keep' ? 17 : walls ? (storming ? 36 : WALL_Z - 0.3) : this.home.ally * (gap + 3);
@@ -2085,8 +2090,8 @@ export class SolmarEngine {
     this.foliage.addRocks(this.modeRoot, place(54, look.rocks, 0.5, 2.2, 90), look.rock);
   }
 
-  private buildSiegeEnvironment(biome: BiomeType, colour = '#4A2622'): void {
-    const defender: BannerConfig = { pattern: 'halved', primaryColor: colour, secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' };
+  private buildSiegeEnvironment(biome: BiomeType, colour = OUTLAW_CLOTH): void {
+    const defender = armsOf(colour);
     const outer = this.passes[0];
     const castle = buildSiegeCastle(this.kit, defender, biome === 'desert', { towers: outer.filter((p) => p.climb && Math.abs(p.x) === TOWER_X).map((p) => p.x), breaches: outer.filter((p) => !p.climb).map((p) => p.x), innerZ: INNER_Z });
     this.innerGate = castle.innerGate;
@@ -2100,7 +2105,7 @@ export class SolmarEngine {
 
   /** The garrison's last stand: indoors, by torchlight. */
   private buildHallEnvironment(colour: string): void {
-    const hall = buildGreatHall(this.kit, { pattern: 'halved', primaryColor: colour, secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' }, HALL);
+    const hall = buildGreatHall(this.kit, armsOf(colour), HALL);
     this.modeRoot.add(hall.root);
     this.lighting.useInterior(0x140e0a, 0.02, 0.5);
     this.lighting.hemi.intensity = 1.7;
@@ -2185,9 +2190,10 @@ export class SolmarEngine {
   }
 
   private lookFor(def: TroopDef, side: Side): SoldierOptions {
+    const dye = liveryOf(def, side === 'ally' ? this.allyCloth : this.enemyCloth, side === 'ally' ? this.allyTrim : undefined);
     return {
-      culture: def.culture, clothColor: side === 'ally' ? this.allyCloth : this.enemyCloth, helmetStyle: def.helmetStyle, weaponKind: def.weaponKind, hasShield: def.hasShield,
-      mounted: def.mounted && this.battleSetup?.type === 'field', armorTier: Math.min(6, Math.max(1, def.tier)),
+      culture: def.culture, clothColor: dye.cloth, secondaryColor: dye.trim, helmetStyle: helmStyle(troopForms(def).helm, def.helmetStyle), weaponKind: def.weaponKind, hasShield: def.hasShield,
+      mounted: def.mounted && this.battleSetup?.type === 'field', armorTier: Math.min(6, Math.max(1, def.tier)), forms: troopForms(def),
     };
   }
   private divisionOf(def: TroopDef, side: Side): Squad { return (side === 'ally' && this.divisions.get(def.id)) || squadOf(def); }
@@ -3647,12 +3653,12 @@ export class SolmarEngine {
     this.poseFallen(dt);
     this.crowd?.commit();
   }
-  private drawMan(m: CrowdMan, cloth: string): void {
+  private drawMan(m: CrowdMan, side: Side): void {
     _ball.center.set(m.x, m.y + 1.1, m.z);
     // A little slack keeps the shadows of men just out of view
     if (!this.frustum.intersectsSphere(_ball)) return;
     const c = this.camera.position;
-    this.crowd!.add(m, cloth, Math.hypot(m.x - c.x, m.y - c.y, m.z - c.z));
+    this.crowd!.add(m, liveryOf(m.def, side === 'ally' ? this.allyCloth : this.enemyCloth, side === 'ally' ? this.allyTrim : undefined), Math.hypot(m.x - c.x, m.y - c.y, m.z - c.z));
   }
 
   /** The next phase of the battle: a horn, a banner, and fresh men on the road they came by. */
@@ -4061,7 +4067,7 @@ export class SolmarEngine {
       if (u.isPlayer && this.sheathed) {
         // Put away means carried: blade in the scabbard or haft through the belt, shield on the back
         const stowed = !w.twoHanded || w.kind.startsWith('sword') ? [w.kind] : [];
-        if (look.look) look.look = { ...look.look, slung: [...stowed, ...look.look.slung], shieldOnBack: !!look.look.shield && u.shieldHp > 0 };
+        if (look.look) look.look = { ...look.look, slung: [...stowed, ...look.look.slung], shieldOnBack: !!look.forms?.shield && u.shieldHp > 0 };
         look.unarmed = true;
         look.hasShield = false;
       }
@@ -4679,7 +4685,7 @@ export class SolmarEngine {
       } else {
         u.man.y = y;
         u.man.fall!.at = lean;
-        this.drawMan(u.man, u.side === 'ally' ? this.allyCloth : this.enemyCloth);
+        this.drawMan(u.man, u.side);
       }
     }
   }
@@ -5013,7 +5019,7 @@ export class SolmarEngine {
     m.weight = THREE.MathUtils.damp(m.weight, act ? 1 : 0, act ? 16 : 9, dt);
     if (act) { m.act = act; m.at = cheering ? this.elapsed * 0.9 + (u.id % 10) / 10 : u.act ? Math.min(1, u.act.t / u.act.len) : 0.5; }
     else if (m.weight < 0.03) { m.act = null; m.weight = 0; }
-    this.drawMan(m, u.side === 'ally' ? this.allyCloth : this.enemyCloth);
+    this.drawMan(m, u.side);
     if (u.mounted && speed > 3 && far < 70 && Math.random() < dt * 2.2) this.particles.puff(u.x, u.y, u.z, 0.6);
   }
 

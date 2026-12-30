@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CULTURES } from '../../data/cultures';
 import { TROOPS } from '../../data/troops';
+import { helmStyle } from '../../data/forms';
+import { troopForms } from '../../data/styleGuides';
 import type { CultureId, TroopDef } from '../../data/types';
 import { calculateUnitPower } from '../../game/combatMath';
 import { num, t } from '../../i18n/translations';
@@ -86,7 +88,7 @@ export const TroopTree: React.FC<{ culture: CultureId; q: string }> = ({ culture
   useEffect(() => { studio(true); return () => studio(false); }, []);
   useEffect(() => {
     if (!engine || !d) return;
-    const look = { culture, clothColor: cloth, helmetStyle: d.helmetStyle, weaponKind: d.weaponKind, hasShield: d.hasShield, mounted: d.mounted, armorTier: Math.min(6, Math.max(1, d.tier)) };
+    const look = { culture, clothColor: cloth, helmetStyle: helmStyle(troopForms(d).helm, d.helmetStyle), weaponKind: d.weaponKind, hasShield: d.hasShield, mounted: d.mounted, armorTier: Math.min(6, Math.max(1, d.tier)), forms: troopForms(d) };
     if (built.current) engine.updateStudio(look); else { built.current = true; engine.buildStudioScene(look); }
     engine.studioCamera('full', d.mounted ? 0.75 : 0.32);
   }, [engine, d?.id]);

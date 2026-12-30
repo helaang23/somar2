@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Metal } from '../data/forms';
 import { LAYER } from './SurfaceArrays';
 
 /** Which physical material a surface needs; only split on quality tiers that can afford it. */
@@ -54,7 +55,12 @@ export const S = {
   /** Openings one cannot see into. */
   gap: hide(0x0a0908, 1, LAYER.plain, 4),
 };
-export const skinOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.8, metal: 0, tint: 0.12, layer: LAYER.skin, density: 30 });
+/** The few alloys every smith in the realms works in. */
+const METAL: Record<Metal, [number, number]> = { iron: [0x716a62, 0.56], steel: [0x9ea3a5, 0.42], bright: [0xb4b9bb, 0.36], dark: [0x5d6368, 0.44], bronze: [0x8a6238, 0.46], brass: [0x947140, 0.45], gilt: [0xad8646, 0.4], silver: [0xaeb0ac, 0.38] };
+export const metalOf = (m: Metal, layer: number = LAYER.steel): Surface => ({ slot: 2, color: METAL[m][0], rough: METAL[m][1], metal: 0.9, layer, density: layer === LAYER.mail ? 9 : layer === LAYER.lamellar ? 4.2 : 3 });
+/** Weathered: a pale face in full sun must still read as skin, not chalk. */
+const weathered = (hex: number): number => { const c = new THREE.Color(hex); return c.lerp(new THREE.Color(0xb57f5c), 0.5 * THREE.MathUtils.smoothstep(c.r * 0.3 + c.g * 0.59 + c.b * 0.11, 0.3, 0.7)).getHex(); };
+export const skinOf = (hex: number): Surface => ({ slot: 0, color: weathered(hex), rough: 0.8, metal: 0, tint: 0.12, layer: LAYER.skin, density: 30 });
 export const hairOf = (hex: number): Surface => ({ slot: 0, color: hex, rough: 0.86, metal: 0, layer: LAYER.hair, density: 6 });
 
 export interface GridOpts {

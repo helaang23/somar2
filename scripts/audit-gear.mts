@@ -10,7 +10,8 @@ import { GEAR, ITEM_LIST, ITEM_NAMES } from '../src/data/items';
 import { ItemSchema, TroopTreeSchema, balanceFaults, statsOf, type Fault, type ItemRecord, type SpawnSource } from '../src/data/schema';
 import { TROOPS } from '../src/data/troops';
 import type { CultureId, ItemDef, TroopDef, WeaponKind } from '../src/data/types';
-import { BREEDS, bodyOf, capeOf, handsOf, helmetOf, legsOf, shieldOf } from '../src/game/characterEquipmentSync';
+import { SHIELD_FORMS, formKey, readForm } from '../src/data/forms';
+import { BREEDS, bodyOf, capeOf, handsOf, helmetOf, legsOf } from '../src/game/characterEquipmentSync';
 
 const PEOPLES = Object.keys(CULTURES) as CultureId[];
 const TIERS = [1, 2, 3, 4, 5, 6];
@@ -97,7 +98,7 @@ const familyOf = (i: ItemDef): string => (/_t\d[abc]$/.test(i.id) ? i.id.replace
 const formOf = (i: ItemDef): string => {
   switch (i.category) {
     case 'head': return helmetOf(i); case 'body': return bodyOf(i); case 'cape': return capeOf(i) ?? 'none'; case 'hands': return handsOf(i) ?? 'bare'; case 'legs': return legsOf(i) ?? 'bare';
-    case 'shield': return shieldOf(i) ?? 'round'; case 'mount': return BREEDS[i.id] ?? 'rouncy'; case 'harness': return i.armorMaterial === 'leather' ? 'saddle' : 'barding';
+    case 'shield': return readForm(SHIELD_FORMS, formKey(i))?.form.shape ?? 'round'; case 'mount': return BREEDS[i.id] ?? 'rouncy'; case 'harness': return i.armorMaterial === 'leather' ? 'saddle' : 'barding';
     case 'weapon': return i.id === 'club_oak' ? 'club' : i.weaponKind ?? ''; default: return i.category;
   }
 };
