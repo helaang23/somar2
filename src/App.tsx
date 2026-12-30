@@ -478,7 +478,12 @@ export default function App(): React.ReactElement {
   const tune: MusicState = view === 'menu' ? 'MAIN_MENU' : view === 'create' ? 'CHARACTER_CREATION'
     : fight ? (snap && snap.outcome !== 'ongoing' ? (snap.outcome === 'victory' ? 'VICTORY_OUTRO' : 'DEFEAT_OUTRO') : fight.setup.type === 'arena' ? 'TOURNAMENT_ARENA' : fight.setup.type === 'siege' && snap?.phase !== 'setup' ? 'SIEGE_ASSAULT' : snap?.phase === 'clash' ? 'BATTLE_PHASE_1_CLASH' : snap?.phase === 'standoff' ? 'BATTLE_PHASE_2_STANDOFF' : snap?.phase === 'dominance' ? 'BATTLE_PHASE_3_DOMINANCE' : 'BATTLE_PHASE_0_SETUP')
       : talkState ? (talkState.mood === 'court' ? 'DIALOGUE_COURT' : talkState.mood === 'hostile' ? 'DIALOGUE_HOSTILE' : 'DIALOGUE_PEACE') : s.encounter?.hostile ? 'BANDIT_AMBUSH' : panel === 'tavern' ? 'TAVERN_SOCIAL' : place ? 'SETTLEMENT_TOWN' : 'OVERWORLD_EXPLORATION';
-  const losing = !!snap && snap.allyPower < snap.enemyPower;
+  // Turns only on a clear lead, or an even fight would restart the music every few seconds
+  const badly = useRef(false);
+  if (!snap) badly.current = false;
+  else if (snap.allyPower < snap.enemyPower * 0.72) badly.current = true;
+  else if (snap.allyPower > snap.enemyPower * 0.95) badly.current = false;
+  const losing = badly.current;
   const people = place?.originalCulture ?? s.hero.culture;
   useEffect(() => { music.play(tune, people, losing); setBadge(tune); }, [tune, people, losing]);
 

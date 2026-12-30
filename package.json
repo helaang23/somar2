@@ -12,7 +12,7 @@
     "db": "tsx scripts/build-db.mts",
     "validate": "tsx scripts/validate-db.mts",
     "audit": "tsx scripts/audit-gear.mts",
-    "verify": "tsx scripts/verify.mts && tsx scripts/verify-battle.mts && tsx scripts/verify-walk.mts && tsx scripts/verify-culture.mts"
+    "verify": "tsx scripts/verify.mts && tsx scripts/verify-battle.mts && tsx scripts/verify-walk.mts && tsx scripts/verify-culture.mts && tsx scripts/verify-device.mts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

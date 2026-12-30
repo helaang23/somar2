@@ -1,9 +1,25 @@
-// Procedural Web Audio API synthesizer for Sunsplit: Realms of Solmar
-// Zero external .mp3 dependencies; clean unlock on first user gesture.
+// Sound of Sunsplit: Realms of Solmar. Everything is synthesised (src/audio/synth.ts), nothing is downloaded.
+import BankWorker from '../audio/bank.worker?worker&inline';
+import { RATE, RECIPES, render, type Sample } from '../audio/synth';
 
 export type AmbientMode = 'none' | 'wind' | 'forge' | 'battle' | 'crowd' | 'tavern' | 'sea';
 /** Share of music and ambience left while somebody speaks. */
 export const DUCK_LEVEL = 0.4;
+
+export interface Take { buffer: AudioBuffer; midi: number; loop?: [number, number] }
+export interface FxOptions {
+  vol?: number;
+  /** Where in the world; left out, it sounds at the listener. */
+  x?: number; z?: number;
+  /** Playback speed: below 1 is bigger and lower. */
+  rate?: number;
+  /** Seconds from now. */
+  delay?: number;
+}
+/** Sounds going at once; a battle of hundreds must neither drown the phone nor the ear. */
+const MOST_VOICES = 22;
+/** Shortest gap between two of the same sound, milliseconds. */
+const GAP: Record<string, number> = { blade: 45, plate: 45, mail: 45, cloth: 45, wood: 50, bow: 40, whiz: 90, stick: 60, grunt: 130, hoof: 35, cry: 900, crash: 120, step: 90, click: 30 };
 
 class SolmarAudio {
   private ctx: AudioContext | null = null;
@@ -12,6 +28,8 @@ class SolmarAudio {
   private musicGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
   private voiceGain: GainNode | null = null;
+  private hall: ConvolverNode | null = null;
+  private hallSend: GainNode | null = null;
   private ambientTimer: number | null = null;
   private ambientMode: AmbientMode = 'none';
   private ambienceVol = 0.6;
@@ -24,34 +42,156 @@ class SolmarAudio {
   private musicVol = 0.45;
   private noiseBuffer: AudioBuffer | null = null;
 
+  private readonly bank = new Map<string, Take[]>();
+  private readonly lastTake = new Map<string, number>();
+  private readonly lastAt = new Map<string, number>();
+  private playing = 0;
+  private readonly ear = { x: 0, z: 0, rx: 1, rz: 0 };
+
   public unlock(): void {
     try {
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return;
-        this.ctx = new AudioCtx();
-        this.masterGain = this.ctx.createGain();
-        this.sfxGain = this.ctx.createGain();
-        this.musicGain = this.ctx.createGain();
-        this.ambienceGain = this.ctx.createGain();
-        this.voiceGain = this.ctx.createGain();
-        this.ambienceGain.connect(this.masterGain);
-        this.voiceGain.connect(this.masterGain);
-        this.sfxGain.connect(this.masterGain);
-        this.musicGain.connect(this.masterGain);
-        this.masterGain.connect(this.ctx.destination);
+        // A slightly larger buffer keeps sound whole while a phone is busy drawing
+        const ctx = new AudioCtx({ latencyHint: 'balanced' });
+        this.ctx = ctx;
+        this.masterGain = ctx.createGain();
+        this.sfxGain = ctx.createGain();
+        this.musicGain = ctx.createGain();
+        this.ambienceGain = ctx.createGain();
+        this.voiceGain = ctx.createGain();
+        // Holds back the peaks when blows, drums and brass land together
+        const glue = ctx.createDynamicsCompressor();
+        glue.threshold.value = -16;
+        glue.knee.value = 12;
+        glue.ratio.value = 5;
+        glue.attack.value = 0.004;
+        glue.release.value = 0.2;
+        [this.ambienceGain, this.voiceGain, this.sfxGain].forEach((g) => g.connect(this.masterGain!));
+        // Small loudspeakers: more edge to the instruments, and no power spent on what they cannot sound
+        const edge = ctx.createBiquadFilter();
+        edge.type = 'highshelf';
+        edge.frequency.value = 1500;
+        edge.gain.value = 5;
+        const body = ctx.createBiquadFilter();
+        body.type = 'lowshelf';
+        body.frequency.value = 170;
+        body.gain.value = -5;
+        this.musicGain.connect(edge).connect(body).connect(this.masterGain);
+        const floor = ctx.createBiquadFilter();
+        floor.type = 'highpass';
+        floor.frequency.value = 62;
+        this.masterGain.connect(floor).connect(glue).connect(ctx.destination);
+        this.hall = this.buildHall(ctx);
+        this.hall.connect(this.sfxGain);
+        this.hallSend = ctx.createGain();
+        this.hallSend.gain.value = 0.16;
+        this.hallSend.connect(this.hall);
         this.noiseBuffer = this.createNoiseBuffer();
         this.applyVolumes();
+        this.fillBank();
         this.unlockHooks.splice(0).forEach((f) => f());
         // A phone put away or a tab left behind falls silent, and picks up where it stopped
         document.addEventListener('visibilitychange', () => { void (document.hidden ? this.ctx?.suspend() : this.ctx?.resume()); });
       }
-      if (this.ctx.state === 'suspended') {
+      if (this.ctx.state === 'suspended' && !document.hidden) {
         void this.ctx.resume();
       }
     } catch {
       // Ignore audio failures gracefully in locked sandboxes
     }
+  }
+
+  // ==================== THE BANK ====================
+  private keep(s: Sample): void {
+    if (!this.ctx) return;
+    const buffer = this.ctx.createBuffer(1, s.data.length, RATE);
+    buffer.getChannelData(0).set(s.data);
+    const list = this.bank.get(s.name) ?? [];
+    list.push({ buffer, midi: s.midi ?? 60, loop: s.loop });
+    this.bank.set(s.name, list);
+    if (s.name === BED[this.ambientMode]) this.startBed(this.ambientMode);
+  }
+  /** Worked out beside the game; where workers are not allowed, one sound at a time between frames. */
+  private fillBank(): void {
+    let got = 0;
+    let handed = false;
+    const here = (i: number): void => { if (i >= RECIPES.length) return; this.keep(render(i)); window.setTimeout(() => here(i + 1), 40); };
+    const byHand = (): void => { if (!handed) { handed = true; here(got); } };
+    try {
+      const w = new BankWorker();
+      w.onmessage = (e: MessageEvent<Sample>): void => { if (handed) return; this.keep(e.data); if (++got === RECIPES.length) w.terminate(); };
+      w.onerror = (): void => { w.terminate(); byHand(); };
+    } catch {
+      byHand();
+    }
+  }
+  public takes(name: string): Take[] | undefined { return this.bank.get(name); }
+  /** How many recordings are ready, for tests. */
+  public get ready(): number { let n = 0; this.bank.forEach((l) => { n += l.length; }); return n; }
+  public get voices(): number { return this.playing; }
+
+  // ==================== PLAYING ====================
+  /** Where the camera stands and which way is right of it. */
+  public listen(x: number, z: number, rightX: number, rightZ: number): void {
+    this.ear.x = x; this.ear.z = z; this.ear.rx = rightX; this.ear.rz = rightZ;
+  }
+  /** Indoors and in caves the walls answer; 0..1. */
+  public setRoom(k: number): void { if (this.hallSend && this.ctx) this.hallSend.gain.setTargetAtTime(0.12 + k * 0.5, this.ctx.currentTime, 0.3); }
+
+  public fx(name: string, o: FxOptions = {}): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    const list = this.bank.get(name);
+    if (!list) return;
+    let vol = o.vol ?? 1;
+    let pan = 0;
+    let far = 0;
+    if (o.x !== undefined && o.z !== undefined) {
+      const dx = o.x - this.ear.x;
+      const dz = o.z - this.ear.z;
+      far = Math.hypot(dx, dz);
+      vol /= 1 + Math.pow(far / 11, 1.6);
+      pan = far < 0.5 ? 0 : ((dx * this.ear.rx + dz * this.ear.rz) / far) * Math.min(0.8, far / 9);
+    }
+    if (vol < 0.025) return;
+    // When it gets crowded only what stands out is heard
+    if (this.playing >= MOST_VOICES || (this.playing > MOST_VOICES * 0.6 && vol < 0.14)) return;
+    const ms = performance.now();
+    if (!o.delay && ms - (this.lastAt.get(name) ?? -1e9) < (GAP[name] ?? 0)) return;
+    this.lastAt.set(name, ms);
+    let n = Math.floor(Math.random() * list.length);
+    if (list.length > 1 && n === this.lastTake.get(name)) n = (n + 1) % list.length;
+    this.lastTake.set(name, n);
+    const at = this.ctx.currentTime + (o.delay ?? 0);
+    const src = this.ctx.createBufferSource();
+    src.buffer = list[n].buffer;
+    src.playbackRate.value = (o.rate ?? 1) * (0.93 + Math.random() * 0.14);
+    const g = this.ctx.createGain();
+    g.gain.value = vol * (0.88 + Math.random() * 0.24);
+    let tail: AudioNode = src.connect(g);
+    // Air swallows the edge of distant sounds
+    if (far > 22) { const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = Math.max(700, 5200 - far * 60); tail = tail.connect(lp); }
+    if (Math.abs(pan) > 0.05 && this.ctx.createStereoPanner) { const p = this.ctx.createStereoPanner(); p.pan.value = pan; tail = tail.connect(p); }
+    tail.connect(this.sfxGain);
+    if (this.hallSend) tail.connect(this.hallSend);
+    this.playing++;
+    src.onended = (): void => { this.playing--; tail.disconnect(); };
+    src.start(at);
+  }
+
+  private buildHall(ctx: AudioContext): ConvolverNode {
+    const len = Math.floor(ctx.sampleRate * 1.5);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      let low = 0;
+      // Echoes grow duller as they fade
+      for (let i = 0; i < len; i++) { const k = i / len; low += (Math.random() * 2 - 1 - low) * (0.75 - k * 0.6); d[i] = low * Math.pow(1 - k, 3); }
+    }
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    return conv;
   }
 
   /** Audio graph for the music and voice engines; null until the first gesture unlocks sound. */
@@ -102,57 +242,58 @@ class SolmarAudio {
 
   private createNoiseBuffer(): AudioBuffer | null {
     if (!this.ctx) return null;
-    const len = this.ctx.sampleRate * 1.5;
+    const len = Math.floor(this.ctx.sampleRate * 1.5);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     return buf;
   }
 
+  // ==================== SURROUNDINGS ====================
   public setAmbientMode(mode: AmbientMode): void {
     if (this.ambientMode === mode) return;
     this.ambientMode = mode;
     if (this.ambientTimer !== null) window.clearInterval(this.ambientTimer);
     this.ambientTimer = null;
     this.stopBed();
+    this.setRoom(mode === 'tavern' || mode === 'forge' ? 0.5 : mode === 'crowd' ? 0.25 : 0);
     if (mode === 'none') return;
     this.onUnlock(() => { if (this.ambientMode === mode) this.startBed(mode); });
     this.ambientTimer = window.setInterval(() => {
       if (!this.ctx || this.ctx.state !== 'running' || this.muted) return;
-      if (mode === 'forge') { if (Math.random() < 0.45) this.playEmberHiss(0.18); }
-      else if (mode === 'wind') this.playWindGust(0.14);
-      else if (mode === 'sea') this.playWindGust(0.2);
-    }, 2800);
+      const r = Math.random();
+      if (mode === 'wind' && r < 0.42) this.around('bird', 0.05 + Math.random() * 0.07);
+      else if (mode === 'crowd') { if (r < 0.12) this.around('hammer', 0.05); else if (r < 0.2) this.around('bell', 0.035); else if (r < 0.34) this.around('hoof', 0.12); else if (r < 0.42) this.around('coin', 0.05); }
+      else if (mode === 'tavern' && r < 0.25) this.around(r < 0.12 ? 'wood' : 'coin', 0.06);
+      else if (mode === 'forge' && r < 0.4) this.playEmberHiss(0.14);
+      else if (mode === 'sea' && r < 0.2) this.around('wood', 0.07);
+    }, 2300);
+  }
+  /** Something heard from a random side, a little way off. */
+  private around(name: string, vol: number): void {
+    const a = Math.random() * Math.PI * 2;
+    this.fx(name, { vol: vol * 1.6 * this.ambienceVol, x: this.ear.x + Math.cos(a) * 8, z: this.ear.z + Math.sin(a) * 8 });
   }
 
-  private bed: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
-  /** Murmur of people for halls, taverns and stands; a low rush for the sea and the field. */
+  private bed: { src: AudioBufferSourceNode; gain: GainNode; level: number } | null = null;
   private startBed(mode: AmbientMode): void {
-    if (!this.ctx || !this.noiseBuffer || !this.ambienceGain || mode === 'wind' || mode === 'forge') return;
+    const take = this.bank.get(BED[mode] ?? '')?.[0];
+    if (this.bed || !this.ctx || !take || !this.ambienceGain) return;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    src.buffer = take.buffer;
     src.loop = true;
-    const band = this.ctx.createBiquadFilter();
-    band.type = mode === 'sea' ? 'lowpass' : 'bandpass';
-    band.frequency.value = mode === 'sea' ? 420 : mode === 'crowd' ? 620 : 480;
-    band.Q.value = 0.9;
     const gain = this.ctx.createGain();
-    const level = { crowd: 0.13, tavern: 0.07, sea: 0.12, battle: 0.05 }[mode as 'crowd' | 'tavern' | 'sea' | 'battle'] ?? 0.05;
+    const level = { wind: 0.34, forge: 0.7, battle: 0.3, crowd: 0.3, tavern: 0.62, sea: 0.5, none: 0 }[mode];
     gain.gain.value = 0;
     gain.gain.setTargetAtTime(level, this.ctx.currentTime, 0.8);
-    // Voices rise and fall
-    const lfo = this.ctx.createOscillator();
-    const depth = this.ctx.createGain();
-    lfo.frequency.value = mode === 'sea' ? 0.13 : 0.37;
-    depth.gain.value = level * 0.45;
-    lfo.connect(depth).connect(gain.gain);
-    lfo.start();
-    src.connect(band).connect(gain).connect(this.ambienceGain);
-    src.start();
-    src.onended = () => { lfo.stop(); gain.disconnect(); };
-    this.bed = { src, gain };
+    src.connect(gain).connect(this.ambienceGain);
+    src.start(0, Math.random() * take.buffer.duration * 0.8);
+    src.onended = () => gain.disconnect();
+    this.bed = { src, gain, level };
+  }
+  /** The din of battle grows and dies with the fighting, 0..1. */
+  public setDin(k: number): void {
+    if (this.bed && this.ctx && this.ambientMode === 'battle') this.bed.gain.gain.setTargetAtTime(this.bed.level * (0.25 + k * 1.5), this.ctx.currentTime, 0.7);
   }
   private stopBed(): void {
     if (!this.bed || !this.ctx) return;
@@ -163,159 +304,49 @@ class SolmarAudio {
     this.bed = null;
   }
 
-  public playClick(): void {
-    this.unlock();
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(520, now);
-    osc.frequency.exponentialRampToValueAtTime(220, now + 0.045);
-    g.gain.setValueAtTime(0.08, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
-    osc.connect(g);
-    g.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.06);
-  }
+  // ==================== NAMED SOUNDS ====================
+  public playClick(): void { this.unlock(); this.fx('click', { vol: 0.3 }); }
+  public playCoin(): void { this.unlock(); this.fx('coin', { vol: 0.4 }); }
+  public playSwordSwing(heavy = false, x?: number, z?: number): void { this.fx('swing', { vol: heavy ? 0.6 : 0.42, rate: heavy ? 0.76 : 1.05, x, z }); }
+  public playMetalClang(k = 1, x?: number, z?: number): void { this.fx('blade', { vol: 0.62 * k, x, z }); }
+  public playShieldBlock(x?: number, z?: number): void { this.fx('wood', { vol: 0.8, x, z }); }
+  public playBowTwang(x?: number, z?: number, crossbow = false): void { this.fx(crossbow ? 'crossbow' : 'bow', { vol: 0.5, x, z }); }
+  public playGateThud(x?: number, z?: number): void { this.fx('crash', { vol: 0.85, x, z }); }
+  public playForgeHammer(): void { this.unlock(); this.fx('hammer', { vol: 0.75 }); this.playEmberHiss(0.14); }
 
-  public playCoin(): void {
+  /** A signal blown on a war horn; the calls differ, so the ear learns what they mean. */
+  public playHorn(call: 'charge' | 'halt' | 'far' = 'charge', x?: number, z?: number): void {
     this.unlock();
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    [1320, 1760].forEach((freq, i) => {
-      const osc = this.ctx!.createOscillator();
-      const g = this.ctx!.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.065);
-      g.gain.setValueAtTime(0.12, now + i * 0.065);
-      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.065 + 0.2);
-      osc.connect(g);
-      g.connect(this.sfxGain!);
-      osc.start(now + i * 0.065);
-      osc.stop(now + i * 0.065 + 0.22);
-    });
+    const calls: Record<string, [number, number, number][]> = {
+      charge: [[50, 0, 0.42], [57, 0.38, 0.4], [62, 0.74, 1.25]],
+      halt: [[57, 0, 0.5], [50, 0.46, 1.2]],
+      far: [[45, 0, 1.1], [52, 0.95, 1.7]],
+    };
+    calls[call].forEach(([m, at, len]) => { this.tone('horn', m, at, len, call === 'far' ? 0.2 : 0.34, x, z); this.tone('horn', m - 12, at, len, 0.16, x, z); });
   }
-
-  public playSwordSwing(): void {
-    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
-    const now = this.ctx.currentTime;
+  private tone(name: string, midi: number, delay: number, len: number, vol: number, x?: number, z?: number): void {
+    const list = this.bank.get(name);
+    if (!this.ctx || !this.sfxGain || this.muted || !list) return;
+    const take = list.reduce((a, b) => (Math.abs(b.midi - midi) < Math.abs(a.midi - midi) ? b : a));
+    const at = this.ctx.currentTime + delay;
     const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(900, now);
-    filter.frequency.exponentialRampToValueAtTime(280, now + 0.14);
-    filter.Q.value = 1.6;
+    src.buffer = take.buffer;
+    const r = Math.pow(2, (midi - take.midi) / 12);
+    src.playbackRate.setValueAtTime(r * 0.95, at);
+    src.playbackRate.linearRampToValueAtTime(r, at + 0.09);
+    if (take.loop) { src.loop = true; [src.loopStart, src.loopEnd] = take.loop; }
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.16, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
-    src.connect(filter);
-    filter.connect(g);
-    g.connect(this.sfxGain);
-    src.start(now);
-    src.stop(now + 0.16);
-  }
-
-  public playMetalClang(intensity = 1): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const freqs = [1180, 1790, 2610];
-    freqs.forEach((f, idx) => {
-      const osc = this.ctx!.createOscillator();
-      const g = this.ctx!.createGain();
-      osc.type = idx === 0 ? 'square' : 'triangle';
-      const pitch = f * (0.9 + Math.random() * 0.2);
-      osc.frequency.setValueAtTime(pitch, now);
-      osc.frequency.exponentialRampToValueAtTime(pitch * 0.85, now + 0.18);
-      g.gain.setValueAtTime(0.075 * intensity / (idx + 1), now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16 + idx * 0.04);
-      osc.connect(g);
-      g.connect(this.sfxGain!);
-      osc.start(now);
-      osc.stop(now + 0.26);
-    });
-  }
-
-  public playShieldBlock(): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(195, now);
-    osc.frequency.exponentialRampToValueAtTime(68, now + 0.12);
-    g.gain.setValueAtTime(0.24, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
-    osc.connect(g);
-    g.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.14);
-    this.playMetalClang(0.4);
-  }
-
-  public playBowTwang(): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(240, now);
-    osc.frequency.exponentialRampToValueAtTime(88, now + 0.14);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 1100;
-    g.gain.setValueAtTime(0.14, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-    osc.connect(lp);
-    lp.connect(g);
-    g.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.17);
-  }
-
-  public playHorn(): void {
-    this.unlock();
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    [146.8, 220].forEach((f) => {
-      const osc = this.ctx!.createOscillator();
-      const lp = this.ctx!.createBiquadFilter();
-      const g = this.ctx!.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(f * 0.96, now);
-      osc.frequency.linearRampToValueAtTime(f, now + 0.12);
-      lp.type = 'lowpass';
-      lp.frequency.value = 540;
-      g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.11, now + 0.12);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(this.sfxGain!);
-      osc.start(now);
-      osc.stop(now + 0.76);
-    });
-  }
-
-  public playForgeHammer(): void {
-    this.unlock();
-    this.playMetalClang(1.3);
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.16);
-    g.gain.setValueAtTime(0.28, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    osc.connect(g);
-    g.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.19);
-    this.playEmberHiss(0.14);
+    const k = x === undefined || z === undefined ? 1 : 1 / (1 + Math.pow(Math.hypot(x - this.ear.x, z - this.ear.z) / 40, 1.5));
+    g.gain.value = 0;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(vol * k, at + 0.07);
+    g.gain.setValueAtTime(vol * k, at + len * 0.6);
+    g.gain.linearRampToValueAtTime(0, at + len);
+    src.connect(g).connect(this.sfxGain);
+    if (this.hallSend) g.connect(this.hallSend);
+    src.start(at);
+    src.stop(at + len + 0.05);
+    src.onended = () => g.disconnect();
   }
 
   public playEmberHiss(vol = 0.15): void {
@@ -331,95 +362,23 @@ class SolmarAudio {
     g.gain.setValueAtTime(0.001, now);
     g.gain.linearRampToValueAtTime(vol, now + 0.08);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.55);
-    src.connect(hp);
-    hp.connect(g);
-    g.connect(this.ambienceGain);
+    src.connect(hp).connect(g).connect(this.ambienceGain);
     src.start(now);
     src.stop(now + 0.6);
   }
 
-  public playWindGust(vol = 0.12): void {
-    if (!this.ctx || !this.ambienceGain || !this.noiseBuffer || this.muted) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(240, now);
-    bp.frequency.linearRampToValueAtTime(420, now + 0.7);
-    bp.frequency.linearRampToValueAtTime(200, now + 1.4);
-    bp.Q.value = 1.4;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(vol, now + 0.55);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 1.4);
-    src.connect(bp);
-    bp.connect(g);
-    g.connect(this.ambienceGain);
-    src.start(now);
-    src.stop(now + 1.45);
-  }
-
-  public playDrumPulse(vol = 0.22): void {
-    if (!this.ctx || !this.musicGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    [0, 0.28].forEach((offset, i) => {
-      const osc = this.ctx!.createOscillator();
-      const g = this.ctx!.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(i === 0 ? 96 : 74, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(36, now + offset + 0.22);
-      g.gain.setValueAtTime(i === 0 ? vol : vol * 0.65, now + offset);
-      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.24);
-      osc.connect(g);
-      g.connect(this.musicGain!);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.26);
-    });
-  }
-
   public playVictoryFanfare(): void {
     this.unlock();
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const notes = [293.66, 369.99, 440, 587.33];
-    notes.forEach((n, idx) => {
-      const osc = this.ctx!.createOscillator();
-      const lp = this.ctx!.createBiquadFilter();
-      const g = this.ctx!.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(n, now + idx * 0.14);
-      lp.type = 'lowpass';
-      lp.frequency.value = 1600;
-      g.gain.setValueAtTime(0.14, now + idx * 0.14);
-      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.55);
-      osc.connect(lp);
-      lp.connect(g);
-      g.connect(this.sfxGain!);
-      osc.start(now + idx * 0.14);
-      osc.stop(now + idx * 0.14 + 0.6);
+    ([[57, 0, 0.3], [57, 0.24, 0.2], [57, 0.4, 0.2], [62, 0.56, 0.7], [66, 1.12, 0.4], [69, 1.44, 1.9]] as const).forEach(([m, at, len]) => {
+      this.tone('horn', m, at, len, 0.26);
+      this.tone('horn', m - 5, at, len, 0.17);
     });
-  }
-
-  public playGateThud(): void {
-    if (!this.ctx || !this.sfxGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(110, now);
-    osc.frequency.exponentialRampToValueAtTime(32, now + 0.26);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 320;
-    g.gain.setValueAtTime(0.28, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-    osc.connect(lp);
-    lp.connect(g);
-    g.connect(this.sfxGain);
-    osc.start(now);
-    osc.stop(now + 0.3);
+    [0, 0.56, 1.44].forEach((delay) => this.fx('taiko', { vol: 0.7, delay }));
+    this.fx('cymbal', { vol: 0.35, delay: 1.44 });
+    this.fx('cry', { vol: 0.55, delay: 1.7, rate: 1.05 });
   }
 }
+
+const BED: Partial<Record<AmbientMode, string>> = { wind: 'wind', forge: 'fire', battle: 'war', crowd: 'crowd', tavern: 'tavern', sea: 'sea' };
 
 export const audio = new SolmarAudio();

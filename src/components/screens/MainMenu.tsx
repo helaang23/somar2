@@ -58,7 +58,7 @@ export const MainMenu: React.FC<{ onNew: () => void; onLoad: (slot: number) => v
   );
   return (
     <main className="fixed inset-0 z-30 flex" data-screen="menu">
-      <div className="flex h-full w-[min(400px,48vw)] flex-col justify-center gap-4 overflow-hidden bg-gradient-to-r from-black/85 via-black/60 to-transparent px-8 short:gap-2 short:px-5">
+      <div className="flex h-full w-[min(400px,48vw)] flex-col justify-center gap-4 overflow-hidden bg-gradient-to-r from-black/70 via-black/40 to-transparent px-8 short:gap-2 short:px-5">
         <div className="flex items-center gap-3">
           <SunsplitEmblem size={64} className="shrink-0 short:h-10 short:w-10" />
           <div className="min-w-0"><h1 className="font-serif-display shade text-3xl font-extrabold leading-none tracking-wider text-gold short:text-xl">SUNSPLIT</h1><p className="font-serif-display shade mt-1 text-xs tracking-[0.18em] text-soft short:text-[10px]">{t('menu.tagline')}</p></div>

@@ -47,6 +47,17 @@ THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars
   vec3 CustomToneMapping( vec3 color ) { return clamp(filmicCurve(color * toneMappingExposure * 3.1) / filmicCurve(vec3(11.2)), 0.0, 1.0); }`
 );
 
+/** The curve of phones: filmic contrast and a touch of colour in a dozen operations, with no pass of its own. */
+THREE.ShaderChunk.tonemapping_pars_fragment = THREE.ShaderChunk.tonemapping_pars_fragment.replace(
+  'vec3 CineonToneMapping( vec3 color ) {',
+  /* glsl */ `vec3 CineonToneMapping( vec3 color ) {
+    color *= toneMappingExposure * 1.06;
+    color = clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), 0.0, 1.0);
+    return clamp(mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, 0.97), 0.0, 1.0);
+  }
+  vec3 unusedCineon( vec3 color ) {`
+);
+
 type Kind = 'stone' | 'wood' | 'roof' | 'plaster' | 'metal';
 const KIND: Record<Kind, number> = { stone: 0, wood: 1, roof: 2, plaster: 3, metal: 4 };
 

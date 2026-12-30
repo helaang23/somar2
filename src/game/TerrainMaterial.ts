@@ -11,7 +11,7 @@ import { fx } from './SurfaceFx';
  */
 export function createTerrainMaterial(
   arrays: TerrainArrays,
-  opts: { rich: boolean; snowLine: number; tile: number; grassTint?: THREE.ColorRepresentation }
+  opts: { rich: boolean; pocket?: boolean; snowLine: number; tile: number; grassTint?: THREE.ColorRepresentation }
 ): THREE.Material {
   if (IS_SOFTWARE_GL) return createFlatTerrainMaterial(arrays, opts);
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
@@ -22,7 +22,7 @@ export function createTerrainMaterial(
     uTile: { value: opts.tile },
     uGrassTint: { value: new THREE.Color(opts.grassTint ?? 0xffffff) },
   };
-  return patchMaterial(mat, `terrain-${opts.rich ? 'rich' : 'basic'}`, (shader) => {
+  return patchMaterial(mat, `terrain-${opts.pocket ? 'pocket' : opts.rich ? 'rich' : 'basic'}`, (shader) => {
     bindWorldUniforms(shader);
     Object.assign(shader.uniforms, uniforms, fx);
     shader.vertexShader = shader.vertexShader
@@ -35,7 +35,7 @@ export function createTerrainMaterial(
       .replace(
         '#include <common>',
         /* glsl */ `#include <common>
-        ${opts.rich ? '#define RICH_TERRAIN' : ''}
+        ${opts.pocket ? '#define POCKET' : opts.rich ? '#define RICH_TERRAIN' : ''}
         uniform highp sampler2DArray tAlbedo;
         uniform highp sampler2DArray tDetail;
         uniform float uSnowLine, uTile;
@@ -50,11 +50,18 @@ export function createTerrainMaterial(
         ${NOISE_GLSL}
 
         struct Ground { vec4 albedo; vec4 detail; };
+        #ifdef POCKET
+          // One mip level worked out per pixel: far cheaper on phones than explicit gradients, and crisper
+          float tLod;
+          #define GRAB(tex, uv, layer, gx, gy) textureLod(tex, vec3(uv, layer), tLod)
+        #else
+          #define GRAB(tex, uv, layer, gx, gy) textureGrad(tex, vec3(uv, layer), gx, gy)
+        #endif
         // Explicit gradients keep mip selection valid inside the weight branches
         Ground planar(float layer, vec2 uv, vec2 gx, vec2 gy) {
           Ground g;
-          g.albedo = textureGrad(tAlbedo, vec3(uv, layer), gx, gy);
-          g.detail = textureGrad(tDetail, vec3(uv, layer), gx, gy);
+          g.albedo = GRAB(tAlbedo, uv, layer, gx, gy);
+          g.detail = GRAB(tDetail, uv, layer, gx, gy);
           #ifdef RICH_TERRAIN
             // A second, rotated and larger scale hides the repeat
             const mat2 R = mat2(0.342, -0.940, 0.940, 0.342);
@@ -71,6 +78,11 @@ export function createTerrainMaterial(
         vec3 wN = normalize(vWNrm);
         vec2 gUv = vWPos.xz * uTile;
         vec2 gX = dFdx(gUv), gY = dFdy(gUv);
+        #ifdef POCKET
+          vec2 tSize = vec2(textureSize(tAlbedo, 0).xy);
+          float lx = dot(gX * tSize, gX * tSize), ly = dot(gY * tSize, gY * tSize);
+          tLod = max(0.0, 0.25 * log2(max(lx * ly, 1e-8)) - 0.35);
+        #endif
         vec3 tEye = normalize(vWPos - cameraPosition);
         float tNear = uFxParallax.y < 1.0 ? 0.0 : smoothstep(uFxParallax.z, uFxParallax.z * 0.4, length(vViewPosition));
         #ifdef RICH_TERRAIN
@@ -135,6 +147,13 @@ export function createTerrainMaterial(
                     + vec3(dZ.x * 2.0 - 1.0, dZ.y * 2.0 - 1.0, 0.0) * tw.z;
             acc += rA * kRock; bump += rN * kRock * 1.2;
             det += vec3((dX.zw * tw.x + dY.zw * tw.y + dZ.zw * tw.z), 0.0) * kRock;
+          #elif defined(POCKET)
+            // Cliffs along their own face, each side one lookup
+            vec3 tw = pow(abs(wN), vec3(6.0)); tw /= tw.x + tw.y + tw.z;
+            vec3 p = vWPos * uTile * 0.55;
+            vec4 rA = textureLod(tAlbedo, vec3(p.zy, 2.0), tLod) * tw.x + textureLod(tAlbedo, vec3(p.xz, 2.0), tLod) * tw.y + textureLod(tAlbedo, vec3(p.xy, 2.0), tLod) * tw.z;
+            acc += rA * kRock; det += vec3(0.9, 0.55 + 0.45 * rA.a, 0.0) * kRock;
+            bump += (rA.a - 0.5) * wN.zyx * kRock * 0.5;
           #else
             g = planar(2.0, gUv * 0.55, gX * 0.55, gY * 0.55); acc += g.albedo * kRock; det += vec3(g.detail.zw, 0.0) * kRock;
             bump += vec3(g.detail.x * 2.0 - 1.0, 0.0, 1.0 - g.detail.y * 2.0) * kRock;

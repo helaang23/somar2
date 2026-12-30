@@ -25,7 +25,7 @@ export const DEFAULT_HUD_ELEMENTS: GameSettings['hudElements'] = {
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  quality: 'auto', fpsTarget: 60, timeMood: 'golden', autoTimeCycle: true,
+  quality: 'auto', fpsTarget: 60, brightness: 1, timeMood: 'golden', autoTimeCycle: true,
   masterVolume: 0.75, sfxVolume: 0.85, musicVolume: 0.5, ambienceVolume: 0.6, voiceVolume: 0.9, muted: false,
   npcVoice: true, autoAdvance: true, showMusicBadge: false,
   forceMobileHud: false, leftHanded: false, lookSensitivity: 1, simpleTapAttack: true, showSquadBanners: true, showTelemetry: true, warSailsNaval: true,

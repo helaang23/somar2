@@ -20,12 +20,39 @@ const MODES: Record<CultureId, number[]> = {
 };
 const ROOT: Record<CultureId, number> = { aurelia: 50, brevand: 53, qazari: 52, gaeloc: 50, volgrad: 45, khorgan: 48, skarheim: 47 };
 
+/** [degree of the scale, beats]; each melody fills eight bars. */
+type Tune = [number, number][];
+const REST = 99;
+const TUNES: Record<'crown' | 'road' | 'jig' | 'court' | 'dread' | 'lament' | 'charge', Tune> = {
+  // The theme of the realm: returns, dressed differently, in the menu, on the road, in triumph and in defeat
+  crown: [[0, 1.5], [0, 0.5], [4, 2], [3, 1], [2, 1], [1, 2], [2, 1.5], [3, 0.5], [4, 2], [1, 4], [4, 1.5], [4, 0.5], [7, 2], [6, 1], [5, 1], [4, 2], [3, 1.5], [2, 0.5], [1, 2], [0, 4]],
+  road: [[4, 1], [5, 1], [4, 0.5], [2, 1.5], [0, 2], [REST, 1], [2, 1], [3, 1.5], [2, 0.5], [1, 1], [4, 1], [1, 4], [4, 1], [6, 1], [7, 1.5], [6, 0.5], [4, 2], [REST, 1], [2, 1], [3, 1], [2, 1], [1, 1], [-1, 1], [0, 4]],
+  jig: [[0, 0.67], [2, 0.33], [4, 0.67], [2, 0.33], [5, 1], [4, 1], [3, 0.67], [4, 0.33], [3, 0.67], [1, 0.33], [2, 1], [0, 1], [0, 0.67], [2, 0.33], [4, 0.67], [6, 0.33], [7, 1], [6, 1], [4, 0.67], [5, 0.33], [4, 0.67], [2, 0.33], [0, 2], [7, 0.67], [6, 0.33], [7, 0.67], [4, 0.33], [5, 1], [4, 1], [3, 0.67], [4, 0.33], [5, 0.67], [3, 0.33], [4, 2], [4, 0.67], [2, 0.33], [3, 0.67], [1, 0.33], [2, 1], [0, 1], [1, 0.67], [2, 0.33], [1, 0.67], [-1, 0.33], [0, 2]],
+  court: [[7, 2], [6, 1], [5, 1], [4, 3], [2, 1], [3, 2], [5, 1], [4, 1], [2, 4], [4, 2], [5, 1], [6, 1], [7, 3], [4, 1], [3, 1], [2, 1], [1, 2], [0, 4]],
+  dread: [[0, 3], [1, 1], [0, 4], [REST, 2], [4, 1], [3, 1], [1, 4], [0, 3], [1, 1], [3, 2], [4, 2], [1, 4], [0, 4]],
+  lament: [[4, 3], [3, 1], [2, 4], [REST, 1], [2, 1], [1, 1], [0, 1], [-1, 4], [2, 3], [1, 1], [0, 4], [1, 2], [-1, 2], [0, 4]],
+  charge: [[0, 0.75], [0, 0.25], [0, 1], [2, 1], [4, 1], [3, 1.5], [2, 0.5], [1, 2], [2, 0.75], [2, 0.25], [2, 1], [4, 1], [6, 1], [4, 4], [7, 1.5], [6, 0.5], [4, 2], [5, 1.5], [4, 0.5], [2, 2], [3, 1], [2, 1], [1, 1], [-1, 1], [0, 4]],
+};
+const CHORDS: Record<'hero' | 'open' | 'dark' | 'grief' | 'dance', number[]> = {
+  hero: [0, 5, 2, 6, 0, 5, 3, 4], open: [0, 3, 6, 4, 0, 5, 3, 0], dark: [0, 0, 1, 0, 5, 5, 1, 0], grief: [0, 5, 3, 4, 0, 5, 1, 0], dance: [0, 0, 3, 4, 0, 5, 4, 0],
+};
+/** Sixteen steps to the bar: X hard, x soft. */
+const DRUMS: Record<'march' | 'charge' | 'stalk' | 'ride', string[]> = {
+  march: ['X.....x.X...x.x.', 'X.....x.X.x.X...'],
+  charge: ['X..xX..xX..xX.x.', 'X.xxX.x.X.xxX.X.', 'X..xx.X.X..xX.xx'],
+  stalk: ['X.......x.......', 'X.....x.....x...'],
+  ride: ['X.xxX.xxX.xxX.xx', 'X.xxX.xxX.xxXxxx'],
+};
+const FILL = 'X.xxX.xxXxXxXXXX';
+
 interface Score {
   bpm: number;
   /** Loudness of each voice; missing voices stay silent. */
-  lute?: number; harp?: number; drone?: number; flute?: number; strings?: number; brass?: number; frame?: number; taiko?: number; cymbal?: number;
-  /** Notes per beat of the plucked line. */
-  busy: number;
+  lute?: number; harp?: number; drone?: number; flute?: number; strings?: number; brass?: number; choir?: number; ostinato?: number;
+  frame?: number; taiko?: number; cymbal?: number;
+  tune: keyof typeof TUNES;
+  chords: keyof typeof CHORDS;
+  drums?: keyof typeof DRUMS;
   /** Raises or lowers the root. */
   shift: number;
   /** Forces a mode regardless of culture. */
@@ -34,54 +61,65 @@ interface Score {
   fade: number;
   /** Plays through once, then rests on the drone. */
   once?: boolean;
+  /** Follows the heat of the fight instead of its own rise and fall. */
+  fight?: boolean;
 }
 const MINOR = [0, 2, 3, 5, 7, 8, 10];
 const PHRYGIAN = [0, 1, 3, 5, 7, 8, 10];
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 
 const SCORES: Record<MusicState, Score> = {
-  MAIN_MENU: { bpm: 66, harp: 0.5, drone: 0.5, strings: 0.45, flute: 0.35, brass: 0.14, busy: 1, shift: 0, ambient: 'wind', fade: 2.5 },
-  CHARACTER_CREATION: { bpm: 72, harp: 0.55, lute: 0.25, drone: 0.35, strings: 0.3, busy: 1, shift: 2, ambient: 'none', fade: 2 },
-  OVERWORLD_EXPLORATION: { bpm: 78, lute: 0.5, flute: 0.4, drone: 0.34, strings: 0.22, frame: 0.16, busy: 1, shift: 0, ambient: 'wind', fade: 2.5 },
-  SETTLEMENT_TOWN: { bpm: 92, lute: 0.55, flute: 0.3, frame: 0.26, drone: 0.2, busy: 2, shift: 5, ambient: 'crowd', fade: 2 },
-  TAVERN_SOCIAL: { bpm: 112, lute: 0.6, flute: 0.38, frame: 0.36, busy: 2, shift: 5, ambient: 'tavern', fade: 1.8 },
-  DIALOGUE_PEACE: { bpm: 64, lute: 0.36, harp: 0.22, drone: 0.24, busy: 1, shift: 0, ambient: 'none', fade: 1.6 },
-  DIALOGUE_COURT: { bpm: 60, harp: 0.44, strings: 0.4, brass: 0.08, drone: 0.24, busy: 1, shift: 2, ambient: 'none', fade: 1.6 },
-  DIALOGUE_HOSTILE: { bpm: 70, drone: 0.55, strings: 0.34, frame: 0.3, busy: 0.5, lute: 0.2, shift: -2, mode: PHRYGIAN, ambient: 'none', fade: 1.5 },
-  BANDIT_AMBUSH: { bpm: 104, drone: 0.5, taiko: 0.4, frame: 0.34, strings: 0.36, busy: 1, shift: -2, mode: PHRYGIAN, ambient: 'wind', fade: 1.5 },
-  TOURNAMENT_ARENA: { bpm: 116, brass: 0.34, taiko: 0.4, frame: 0.34, lute: 0.3, cymbal: 0.16, busy: 2, shift: 3, ambient: 'crowd', fade: 1.5 },
-  BATTLE_PHASE_0_SETUP: { bpm: 84, drone: 0.5, taiko: 0.4, strings: 0.3, busy: 0.5, shift: -5, mode: MINOR, ambient: 'wind', fade: 1.5 },
-  BATTLE_PHASE_1_CLASH: { bpm: 132, taiko: 0.6, frame: 0.42, strings: 0.44, brass: 0.36, cymbal: 0.24, busy: 2, shift: -5, mode: MINOR, ambient: 'battle', fade: 1.5 },
-  BATTLE_PHASE_2_STANDOFF: { bpm: 100, taiko: 0.42, frame: 0.26, strings: 0.4, drone: 0.4, busy: 1, shift: -5, mode: PHRYGIAN, ambient: 'battle', fade: 2 },
-  BATTLE_PHASE_3_DOMINANCE: { bpm: 126, taiko: 0.55, brass: 0.5, strings: 0.4, frame: 0.36, cymbal: 0.22, busy: 2, shift: 0, ambient: 'battle', fade: 1.6 },
-  SIEGE_ASSAULT: { bpm: 118, taiko: 0.65, brass: 0.42, strings: 0.42, drone: 0.4, cymbal: 0.2, busy: 1, shift: -7, mode: PHRYGIAN, ambient: 'battle', fade: 1.6 },
-  VICTORY_OUTRO: { bpm: 96, brass: 0.55, harp: 0.4, strings: 0.45, taiko: 0.3, cymbal: 0.2, busy: 1, shift: 5, mode: MAJOR, ambient: 'none', fade: 1.5, once: true },
-  DEFEAT_OUTRO: { bpm: 52, strings: 0.42, drone: 0.5, flute: 0.4, busy: 0.5, shift: -5, mode: MINOR, ambient: 'wind', fade: 1.8, once: true },
+  MAIN_MENU: { bpm: 72, tune: 'crown', chords: 'hero', harp: 0.5, drone: 0.4, strings: 0.5, flute: 0.4, brass: 0.4, choir: 0.5, taiko: 0.5, drums: 'march', cymbal: 0.3, shift: 0, mode: MINOR, ambient: 'wind', fade: 2.5 },
+  CHARACTER_CREATION: { bpm: 72, tune: 'road', chords: 'open', harp: 0.55, lute: 0.25, drone: 0.3, strings: 0.35, choir: 0.22, shift: 2, ambient: 'none', fade: 2 },
+  OVERWORLD_EXPLORATION: { bpm: 80, tune: 'road', chords: 'open', lute: 0.5, harp: 0.24, flute: 0.44, drone: 0.3, strings: 0.36, brass: 0.18, choir: 0.16, frame: 0.2, shift: 0, ambient: 'wind', fade: 2.5 },
+  SETTLEMENT_TOWN: { bpm: 96, tune: 'jig', chords: 'dance', lute: 0.55, flute: 0.32, strings: 0.16, frame: 0.3, drone: 0.16, shift: 5, ambient: 'crowd', fade: 2 },
+  TAVERN_SOCIAL: { bpm: 116, tune: 'jig', chords: 'dance', lute: 0.6, flute: 0.4, frame: 0.42, shift: 5, ambient: 'tavern', fade: 1.8 },
+  DIALOGUE_PEACE: { bpm: 64, tune: 'road', chords: 'open', lute: 0.34, harp: 0.3, strings: 0.2, drone: 0.2, shift: 0, ambient: 'none', fade: 1.6 },
+  DIALOGUE_COURT: { bpm: 60, tune: 'court', chords: 'hero', harp: 0.44, strings: 0.44, brass: 0.14, choir: 0.26, drone: 0.2, shift: 2, ambient: 'none', fade: 1.6 },
+  DIALOGUE_HOSTILE: { bpm: 70, tune: 'dread', chords: 'dark', drone: 0.55, strings: 0.36, choir: 0.2, taiko: 0.34, drums: 'stalk', shift: -2, mode: PHRYGIAN, ambient: 'none', fade: 1.5 },
+  BANDIT_AMBUSH: { bpm: 108, tune: 'dread', chords: 'dark', drone: 0.4, taiko: 0.5, drums: 'charge', frame: 0.3, strings: 0.36, ostinato: 0.4, brass: 0.24, shift: -2, mode: PHRYGIAN, ambient: 'wind', fade: 1.2 },
+  TOURNAMENT_ARENA: { bpm: 118, tune: 'charge', chords: 'hero', brass: 0.46, taiko: 0.5, drums: 'charge', frame: 0.34, ostinato: 0.36, strings: 0.3, cymbal: 0.3, shift: 3, ambient: 'crowd', fade: 1.2, fight: true },
+  BATTLE_PHASE_0_SETUP: { bpm: 84, tune: 'dread', chords: 'dark', drone: 0.5, taiko: 0.5, drums: 'stalk', strings: 0.36, choir: 0.34, brass: 0.2, shift: -5, mode: MINOR, ambient: 'wind', fade: 1.5 },
+  BATTLE_PHASE_1_CLASH: { bpm: 138, tune: 'charge', chords: 'hero', taiko: 0.72, drums: 'charge', frame: 0.3, strings: 0.46, ostinato: 0.56, brass: 0.54, choir: 0.5, cymbal: 0.36, shift: -5, mode: MINOR, ambient: 'battle', fade: 1.2, fight: true },
+  BATTLE_PHASE_2_STANDOFF: { bpm: 104, tune: 'dread', chords: 'dark', taiko: 0.5, drums: 'march', strings: 0.44, ostinato: 0.3, choir: 0.34, drone: 0.4, brass: 0.26, shift: -5, mode: PHRYGIAN, ambient: 'battle', fade: 1.8, fight: true },
+  BATTLE_PHASE_3_DOMINANCE: { bpm: 132, tune: 'crown', chords: 'hero', taiko: 0.7, drums: 'ride', brass: 0.62, strings: 0.46, ostinato: 0.5, choir: 0.55, frame: 0.3, cymbal: 0.36, shift: 0, ambient: 'battle', fade: 1.4, fight: true },
+  SIEGE_ASSAULT: { bpm: 122, tune: 'charge', chords: 'dark', taiko: 0.8, drums: 'march', brass: 0.54, strings: 0.44, ostinato: 0.46, choir: 0.56, drone: 0.34, cymbal: 0.34, shift: -7, mode: PHRYGIAN, ambient: 'battle', fade: 1.4, fight: true },
+  VICTORY_OUTRO: { bpm: 92, tune: 'crown', chords: 'hero', brass: 0.6, harp: 0.4, strings: 0.5, choir: 0.6, taiko: 0.5, drums: 'march', cymbal: 0.34, shift: 5, mode: MAJOR, ambient: 'none', fade: 1.2, once: true },
+  DEFEAT_OUTRO: { bpm: 56, tune: 'lament', chords: 'grief', strings: 0.46, drone: 0.4, choir: 0.34, flute: 0.4, shift: -5, mode: MINOR, ambient: 'wind', fade: 1.8, once: true },
 };
 
-const freq = (midi: number): number => 440 * Math.pow(2, (midi - 69) / 12);
+type Voice = 'lute' | 'harp' | 'flute' | 'strings' | 'horn' | 'choir' | 'spiccato' | 'taiko' | 'frame' | 'snare' | 'cymbal' | 'swell';
+/** Seat in the orchestra, from left to right, and how much of the hall is heard. */
+const SEAT: Record<Voice, [number, number]> = { lute: [-0.25, 0.3], harp: [-0.45, 0.45], flute: [0.2, 0.55], strings: [-0.1, 0.5], horn: [0.35, 0.6], choir: [0, 0.8], spiccato: [-0.35, 0.35], taiko: [0, 0.4], frame: [0.3, 0.25], snare: [0.15, 0.3], cymbal: [0.25, 0.4], swell: [0.25, 0.4] };
+/** Who carries the melody when each people is at ease: strings of the south, pipes of the hills, horns of the north. */
+const LEADS: Record<CultureId, Voice[]> = { aurelia: ['flute', 'strings', 'horn'], brevand: ['flute', 'horn', 'strings'], qazari: ['lute', 'flute', 'strings'], gaeloc: ['flute', 'harp', 'flute'], volgrad: ['strings', 'choir', 'horn'], khorgan: ['lute', 'choir', 'horn'], skarheim: ['horn', 'choir', 'strings'] };
 
 /** One playing piece. Notes are written a little ahead of the clock and routed to its own fader. */
 class Piece {
   private readonly out: GainNode;
   private readonly wet: GainNode;
+  private readonly seats = new Map<Voice, AudioNode>();
+  private readonly lead: { at: number; degree: number; len: number }[] = [];
   private timer = 0;
   private beat = 0;
   private nextAt: number;
   private seed: number;
-  private motif: number[] = [];
   private media: HTMLAudioElement | null = null;
   private stopped = false;
+  /** How hard the music is working, easing after the fight. */
+  private drive = 0.45;
 
-  constructor(private readonly ctx: AudioContext, bus: AudioNode, reverb: AudioNode, private readonly noise: AudioBuffer, public readonly state: MusicState, private readonly culture: CultureId, private readonly losing: boolean) {
+  constructor(private readonly ctx: AudioContext, bus: AudioNode, reverb: AudioNode, public readonly state: MusicState, private readonly culture: CultureId, private readonly losing: boolean, private readonly heat: () => number) {
     this.out = ctx.createGain();
     this.wet = ctx.createGain();
     this.out.gain.value = 0;
-    this.wet.gain.value = 0.42;
+    this.wet.gain.value = 0;
     this.out.connect(bus);
-    this.out.connect(this.wet).connect(reverb);
+    this.wet.connect(reverb);
     this.nextAt = ctx.currentTime + 0.12;
-    this.seed = [...state, ...culture].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
+    this.seed = [...state, ...culture].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) ^ Math.floor(Math.random() * 65536);
+    let at = 0;
+    TUNES[SCORES[state].tune].forEach(([degree, len]) => { if (degree !== REST) this.lead.push({ at: Math.round(at * 12) / 12, degree, len }); at += len; });
     const file = `${state}.mp3`;
     if (trackFiles.includes(file)) this.playFile(`${import.meta.env.BASE_URL}audio/${file}`);
     else this.begin();
@@ -90,7 +128,7 @@ class Piece {
   private begin(): void {
     if (this.stopped || this.timer) return;
     this.nextAt = this.ctx.currentTime + 0.12;
-    this.timer = window.setInterval(() => this.write(), 60);
+    this.timer = window.setInterval(() => this.write(), 70);
     this.write();
   }
 
@@ -110,11 +148,12 @@ class Piece {
   }
 
   public fade(to: number, seconds: number): void {
-    const g = this.out.gain;
     const now = this.ctx.currentTime;
-    g.cancelScheduledValues(now);
-    g.setValueAtTime(g.value, now);
-    g.linearRampToValueAtTime(to, now + seconds);
+    [this.out.gain, this.wet.gain].forEach((g) => {
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(to, now + seconds);
+    });
   }
 
   public stop(after: number): void {
@@ -135,155 +174,181 @@ class Piece {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
-  private note(degree: number, octave = 0): number {
+  private note(degree: number, octave = 0, lift = 0): number {
     const s = SCORES[this.state];
     const scale = this.losing ? MINOR : s.mode ?? MODES[this.culture];
     const n = scale.length;
     const o = Math.floor(degree / n);
-    return freq(ROOT[this.culture] + s.shift - (this.losing ? 3 : 0) + scale[((degree % n) + n) % n] + (o + octave) * 12);
+    return ROOT[this.culture] + s.shift + lift - (this.losing ? 3 : 0) + scale[((degree % n) + n) % n] + (o + octave) * 12;
   }
 
-  private env(at: number, peak: number, attack: number, hold: number, release: number): GainNode {
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, at);
-    g.gain.linearRampToValueAtTime(Math.max(0.0002, peak), at + attack);
-    g.gain.setValueAtTime(Math.max(0.0002, peak), at + attack + hold);
-    g.gain.exponentialRampToValueAtTime(0.0001, at + attack + hold + release);
-    g.connect(this.out);
-    return g;
-  }
-  private osc(type: OscillatorType, f: number, at: number, end: number, to: AudioNode, detune = 0): OscillatorNode {
-    const o = this.ctx.createOscillator();
-    o.type = type;
-    o.frequency.setValueAtTime(f, at);
-    o.detune.value = detune;
-    o.connect(to);
-    o.start(at);
-    o.stop(end);
-    return o;
+  private seat(v: Voice): AudioNode {
+    let node = this.seats.get(v);
+    if (!node) {
+      const g = this.ctx.createGain();
+      const [pan, hall] = SEAT[v];
+      if (this.ctx.createStereoPanner) { const p = this.ctx.createStereoPanner(); p.pan.value = pan; g.connect(p).connect(this.out); } else g.connect(this.out);
+      const send = this.ctx.createGain();
+      send.gain.value = hall;
+      g.connect(send).connect(this.wet);
+      this.seats.set(v, g);
+      node = g;
+    }
+    return node;
   }
 
-  private pluck(f: number, at: number, vol: number, bright: number): void {
-    const ring = 0.9 + 500 / f;
-    const g = this.env(at, vol * 0.2, 0.004, 0, ring);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(f * bright, at);
-    lp.frequency.exponentialRampToValueAtTime(f * 1.4, at + ring * 0.5);
-    lp.connect(g);
-    this.osc('sawtooth', f, at, at + ring, lp);
-    this.osc('triangle', f * 2.002, at, at + ring * 0.6, lp);
-  }
-  private breath(f: number, at: number, len: number, vol: number): void {
-    const g = this.env(at, vol * 0.13, 0.09, Math.max(0.05, len - 0.25), 0.28);
-    const o = this.osc('sine', f, at, at + len + 0.4, g);
-    this.osc('triangle', f * 2, at, at + len + 0.4, this.sub(g, 0.16));
-    const vib = this.ctx.createOscillator();
-    const amt = this.ctx.createGain();
-    vib.frequency.value = 5.1;
-    amt.gain.setValueAtTime(0, at);
-    amt.gain.linearRampToValueAtTime(f * 0.008, at + len * 0.6);
-    vib.connect(amt).connect(o.frequency);
-    vib.start(at);
-    vib.stop(at + len + 0.4);
-    this.hiss(at, len, vol * 0.012, f * 3, 'bandpass');
-  }
-  private sub(to: AudioNode, k: number): GainNode {
-    const g = this.ctx.createGain();
-    g.gain.value = k;
-    g.connect(to);
-    return g;
-  }
-  private bow(f: number, at: number, len: number, vol: number): void {
-    const g = this.env(at, vol * 0.055, len * 0.3, len * 0.45, len * 0.5);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = Math.min(2400, f * 5);
-    lp.connect(g);
-    [-7, 6].forEach((d) => this.osc('sawtooth', f, at, at + len * 1.3, lp, d));
-  }
-  private horn(f: number, at: number, len: number, vol: number): void {
-    const g = this.env(at, vol * 0.1, 0.06, len * 0.6, len * 0.5);
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(f * 1.5, at);
-    lp.frequency.linearRampToValueAtTime(f * 6, at + 0.14);
-    lp.frequency.linearRampToValueAtTime(f * 2.6, at + len);
-    lp.connect(g);
-    [-4, 5].forEach((d) => this.osc('sawtooth', f, at, at + len * 1.2, lp, d));
-  }
-  private drum(at: number, vol: number, deep: boolean): void {
-    const g = this.env(at, vol * (deep ? 0.62 : 0.3), 0.003, 0, deep ? 0.55 : 0.2);
-    const o = this.osc('sine', deep ? 112 : 210, at, at + 0.6, g);
-    o.frequency.exponentialRampToValueAtTime(deep ? 46 : 120, at + 0.13);
-    this.hiss(at, 0.05, vol * (deep ? 0.14 : 0.1), deep ? 500 : 1500, 'lowpass');
-  }
-  private hiss(at: number, len: number, vol: number, f: number, type: BiquadFilterType): void {
+  /** One recorded note, moved to the pitch asked for; `len` 0 lets it ring out. */
+  private sound(v: Voice, midi: number, at: number, len: number, vol: number, attack = 0.004, release = 0.12): void {
+    const list = audio.takes(v);
+    if (!list || vol < 0.004) return;
+    const drum = midi === 0;
+    const take = drum ? list[Math.floor(this.rnd() * list.length)] : list.reduce((a, b) => (Math.abs(b.midi - midi) < Math.abs(a.midi - midi) ? b : a));
     const src = this.ctx.createBufferSource();
-    src.buffer = this.noise;
-    src.loop = true;
-    const fl = this.ctx.createBiquadFilter();
-    fl.type = type;
-    fl.frequency.value = f;
-    const g = this.env(at, vol, 0.004, 0, Math.max(0.03, len));
-    src.connect(fl).connect(g);
-    src.start(at, this.rnd());
-    src.stop(at + len + 0.1);
+    src.buffer = take.buffer;
+    src.playbackRate.value = drum ? 0.97 + this.rnd() * 0.06 : Math.pow(2, (midi - take.midi) / 12);
+    const g = this.ctx.createGain();
+    const t = Math.max(at, this.ctx.currentTime + 0.002);
+    if (len) {
+      if (take.loop) { src.loop = true; [src.loopStart, src.loopEnd] = take.loop; }
+      // Silent before the clock reaches the note as well, or its very first sample would crack
+      g.gain.value = 0;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(vol, t + Math.min(attack, len * 0.5));
+      g.gain.setValueAtTime(vol, t + Math.max(len * 0.55, Math.min(attack, len * 0.5)));
+      g.gain.linearRampToValueAtTime(0, t + len + release);
+    } else g.gain.value = vol;
+    src.connect(g).connect(this.seat(v));
+    src.start(t);
+    if (len) src.stop(t + len + release + 0.02);
+    src.onended = () => g.disconnect();
+  }
+
+  /** A sudden blow of the whole orchestra: a lord falls, a gate gives way. */
+  public sting(good: boolean): void {
+    const at = this.ctx.currentTime + 0.03;
+    [0, good ? 4 : 1, 7].forEach((d) => this.sound('horn', this.note(d, -1), at, 1.3, 0.3, 0.03, 0.8));
+    this.sound('choir', this.note(good ? 4 : 0), at, 1.5, 0.3, 0.05, 1);
+    [0, 0.14, 0.28].forEach((d, i) => this.sound('taiko', 0, at + d, 0, 0.5 + i * 0.15));
+    this.sound('cymbal', 0, at + 0.28, 0, 0.3);
   }
 
   private write(): void {
     const s = SCORES[this.state];
-    const spb = 60 / s.bpm;
-    // A hidden tab throttles timers: skip the gap instead of cramming it with notes
+    // Hidden tabs throttle timers: skip the gap instead of cramming it with notes
     if (this.nextAt < this.ctx.currentTime - 0.5) this.nextAt = this.ctx.currentTime + 0.05;
-    while (this.nextAt < this.ctx.currentTime + 0.35) {
-      this.bar(s, this.beat, this.nextAt, spb);
+    while (this.nextAt < this.ctx.currentTime + 0.4) {
+      const spb = 60 / s.bpm;
+      this.score(s, this.beat, this.nextAt, spb);
       this.nextAt += spb;
       this.beat++;
     }
   }
 
-  private bar(s: Score, beat: number, at: number, spb: number): void {
+  private score(s: Score, beat: number, at: number, spb: number): void {
     const inBar = beat % 4;
     const bar = Math.floor(beat / 4);
-    if (s.once && bar >= 8) {
-      if (inBar === 0 && bar % 2 === 0) this.bow(this.note(0, -1), at, spb * 7, 0.3);
+    const phrase = Math.floor(bar / 8);
+    if (s.once && bar >= 16) {
+      if (inBar === 0 && bar % 2 === 0) [0, 4].forEach((d) => this.sound('strings', this.note(d, -1), at, spb * 6, 0.14, 1, 2));
       return;
     }
-    // Every eight bars a new motif; the second half answers the first
-    if (beat % 32 === 0) this.motif = Array.from({ length: 8 }, (_, i) => (i === 0 || i === 7 ? 0 : Math.floor(this.rnd() * 6)));
-    const chord = [0, 0, 3, 4, 0, 5, 3, 4][bar % 8];
-    const section = Math.floor(bar / 8) % 3;
-    if (s.drone && inBar === 0 && bar % 2 === 0) {
-      this.bow(this.note(0, -1), at, spb * 7.6, s.drone);
-      this.bow(this.note(4, -1), at, spb * 7.6, s.drone * 0.6);
+    // Quiet music breathes in five phrases; a fight follows the fighting
+    const want = s.fight ? Math.max(0.12, this.heat()) : s.once ? (phrase ? 1 : 0.75) : [0.3, 0.55, 0.75, 0.4, 1][phrase % 5];
+    this.drive += (want - this.drive) * (s.fight ? 0.16 : 0.35);
+    const e = this.drive;
+    const open = (from: number): number => Math.max(0, Math.min(1, (e - from) / 0.18));
+    // The last phrase of the round is lifted a whole tone for its triumph
+    const lift = !this.losing && !s.fight && e > 0.86 && phrase % 5 === 4 ? 2 : 0;
+    const chord = CHORDS[this.losing ? 'grief' : s.chords][bar % 8];
+    const top = bar % 8 === 7;
+    const swing = s.tune === 'jig';
+
+    if (inBar === 0) {
+      if (s.drone && bar % 2 === 0) { this.sound('strings', this.note(0, -1, lift), at, spb * 7.4, s.drone * 0.24, 0.8, 1.2); this.sound('strings', this.note(4, -1, lift), at, spb * 7.4, s.drone * 0.14, 1, 1.2); }
+      // Chords in three parts, the bass an octave below
+      if (s.strings) { const k = s.strings * (0.5 + open(0.2) * 0.5); [[0, -1, 0.3], [0, 0, 0.2], [2, 0, 0.18], [4, 0, 0.18]].forEach(([d, o, v]) => this.sound('strings', this.note(chord + d, o, lift), at, spb * 3.8, k * v, spb * 0.5, spb * 0.8)); }
+      if (s.choir && open(0.5)) [0, 2, 4].forEach((d) => this.sound('choir', this.note(chord + d, d ? 0 : 1, lift), at, spb * 3.7, s.choir! * open(0.5) * 0.17, spb * 0.4, spb));
+      if (s.cymbal && bar % 8 === 0 && beat > 0) this.sound('cymbal', 0, at, 0, s.cymbal * (0.35 + e * 0.5));
+      if (s.cymbal && top) this.sound('swell', 0, at + spb * 4 - 2.4, 0, s.cymbal * 0.45);
     }
-    if (s.strings && inBar === 0) [0, 2, 4].forEach((d) => this.bow(this.note(chord + d), at, spb * 3.6, s.strings! * 0.7));
-    const plucked = s.lute ?? 0;
-    if (s.busy >= 1 ? plucked + (s.harp ?? 0) > 0 : inBar % 2 === 0) {
-      const steps = Math.max(1, Math.round(s.busy));
-      for (let k = 0; k < steps; k++) {
-        const when = at + (k / steps) * spb + (this.rnd() - 0.5) * 0.008;
-        const m = this.motif[(beat * steps + k) % 8];
-        if (plucked && this.rnd() < 0.86) this.pluck(this.note(chord + (k % 2 ? m : [0, 2, 4, 2][inBar])), when, plucked * (k ? 0.7 : 1), 6);
-        if (s.harp && section !== 2) this.pluck(this.note(chord + [0, 2, 4, 6][(inBar + k) % 4], 1), when, s.harp * 0.8, 9);
+
+    // Plucked strings run through the chord
+    const steps = swing ? 3 : s.bpm < 90 ? 2 : 2;
+    for (let k = 0; k < steps; k++) {
+      if (swing && k === 1) continue;
+      const when = at + (k / steps) * spb + this.rnd() * 0.012;
+      const i = inBar * steps + k;
+      if (s.lute && this.rnd() < 0.9) this.sound('lute', this.note(chord + [0, 4, 2, 4, 7, 4, 2, 4][i % 8], swing && k ? 0 : i % 8 === 0 ? -1 : 0, lift), when, 0, s.lute * (k ? 0.3 : 0.46));
+      if (s.harp && (phrase % 5 !== 3 || k === 0)) this.sound('harp', this.note(chord + [0, 2, 4, 7, 9, 7, 4, 2][i % 8], 0, lift), when, 0, s.harp * (k ? 0.32 : 0.44));
+    }
+    // Driving short strokes of the low strings
+    if (s.ostinato && open(0.08)) {
+      const n = e > 0.62 ? 4 : 2;
+      for (let k = 0; k < n; k++) {
+        const strong = k === 0;
+        this.sound('spiccato', this.note(chord + (e > 0.4 && (inBar * n + k) % 4 === 3 ? 4 : (inBar * n + k) % 8 === 6 ? 2 : 0), -1), at + (k / n) * spb, 0, s.ostinato * open(0.08) * (strong ? 0.5 : 0.32));
+        if (e > 0.75 && strong) this.sound('spiccato', this.note(chord + 4), at, 0, s.ostinato * 0.26);
       }
     }
-    if (s.flute && section > 0 && inBar % 2 === 0) this.breath(this.note(this.motif[(beat / 2) % 8 | 0] + chord, 1), at, spb * (this.rnd() < 0.3 ? 1 : 1.8), s.flute);
-    if (s.brass && (inBar === 0 || (inBar === 2 && bar % 2 === 1)) && section !== 1) {
-      this.horn(this.note(chord), at, spb * 1.6, s.brass);
-      this.horn(this.note(chord + 4), at, spb * 1.6, s.brass * 0.7);
+
+    this.sing(s, beat, at, spb, e, phrase, lift);
+
+    // Brass strikes the chord under the tune
+    if (s.brass && open(0.34) && (inBar === 0 || (inBar === 2 && bar % 2 === 1))) {
+      const k = s.brass * open(0.34) * 0.24;
+      [0, 4].forEach((d) => this.sound('horn', this.note(chord + d, -1, lift), at, spb * (inBar ? 1.2 : 1.8), k, 0.04, spb * 0.5));
+      if (s.fight && e > 0.66 && inBar === 0) this.sound('horn', this.note(chord + 4, -1), at + spb * 1.5, spb * 0.4, k, 0.03, 0.1);
     }
-    if (s.taiko) {
-      if (inBar === 0 || inBar === 2) this.drum(at, s.taiko, true);
-      if (s.bpm > 110) { this.drum(at + spb * 0.5, s.taiko * 0.4, true); if (inBar === 3) [0.25, 0.5, 0.75].forEach((d) => this.drum(at + spb * d, s.taiko! * 0.5, true)); }
+
+    this.beatDrums(s, inBar, bar, at, spb, e, open, top, swing);
+  }
+
+  /** The melody, handed from player to player; ornaments differ each time round. */
+  private sing(s: Score, beat: number, at: number, spb: number, e: number, phrase: number, lift: number): void {
+    // The tune rests in the first and fourth phrases so that its return means something
+    const rests = s.fight ? e < 0.42 : !s.once && (phrase % 5 === 0 ? s.tune !== 'jig' && s.tune !== 'crown' : phrase % 5 === 3);
+    if (rests) return;
+    const b = beat % 32;
+    const big = s.fight || e > 0.7;
+    const voices: Voice[] = big && s.brass ? ['horn', 'strings'] : [LEADS[this.culture][phrase % 3]];
+    if (voices[0] === 'horn' && !s.brass) voices[0] = s.flute ? 'flute' : 'strings';
+    if (voices[0] === 'choir' && !s.choir) voices[0] = s.strings ? 'strings' : 'flute';
+    if (voices[0] === 'flute' && !s.flute) voices[0] = s.lute ? 'lute' : 'harp';
+    this.lead.forEach((n) => {
+      if (n.at < b || n.at >= b + 1) return;
+      const when = at + (n.at - b) * spb;
+      const len = n.len * spb;
+      voices.forEach((v) => {
+        const level = { horn: (s.brass ?? 0.3) * 0.56, strings: (s.strings ?? 0.3) * 0.44, flute: (s.flute ?? 0.3) * 0.42, choir: (s.choir ?? 0.3) * 0.42, lute: (s.lute ?? 0.3) * 0.95, harp: (s.harp ?? 0.3) * 0.9 }[v as 'horn'] ?? 0.1;
+        const octave = v === 'flute' || v === 'harp' ? 1 : v === 'strings' ? 1 : 0;
+        const ring = v === 'lute' || v === 'harp';
+        // A grace note now and then, from the step above
+        if (n.len >= 1.5 && this.rnd() < 0.3 && !big && v !== 'choir') { this.sound(v, this.note(n.degree + 1, octave, lift), when, ring ? 0 : 0.09, level * 0.7, 0.02, 0.05); this.sound(v, this.note(n.degree, octave, lift), when + 0.1, ring ? 0 : len * 0.8, level, 0.03, 0.25); }
+        else this.sound(v, this.note(n.degree, octave, lift), when, ring ? 0 : len * 0.86, level, v === 'strings' || v === 'choir' ? 0.09 : 0.035, 0.22);
+      });
+    });
+  }
+
+  private beatDrums(s: Score, inBar: number, bar: number, at: number, spb: number, e: number, open: (from: number) => number, top: boolean, swing: boolean): void {
+    if (s.taiko && s.drums && (s.fight || open(0.3) || s.drums === 'stalk')) {
+      const set = DRUMS[s.fight && e < 0.3 ? 'march' : s.drums];
+      const pattern = top && (s.fight ? e > 0.35 : e > 0.6) ? FILL : set[Math.floor(bar / 2) % set.length];
+      const k = s.taiko * (s.fight ? 0.42 + e * 0.4 : 0.4 + open(0.3) * 0.4);
+      for (let i = 0; i < 4; i++) {
+        const c = pattern[inBar * 4 + i];
+        const when = at + (i / 4) * spb + this.rnd() * 0.006;
+        if (c === 'X') this.sound('taiko', 0, when, 0, k * 0.8);
+        else if (c === 'x') this.sound('taiko', 0, when, 0, k * 0.36);
+        if (s.fight && e > 0.68 && c !== '.' && i % 2 === 0) this.sound('snare', 0, when, 0, k * 0.26);
+      }
     }
     if (s.frame) {
-      this.drum(at + spb * 0.5, s.frame * 0.7, false);
-      if (inBar % 2 === 1) this.drum(at, s.frame, false);
-      if (this.rnd() < 0.3) this.drum(at + spb * 0.75, s.frame * 0.5, false);
+      const hits = swing ? [0, 0.667] : [0, 0.5, 0.75];
+      hits.forEach((h, i) => {
+        if (i === 2 && this.rnd() > 0.4) return;
+        this.sound('frame', 0, at + h * spb, 0, s.frame! * (i ? 0.24 : inBar % 2 ? 0.42 : 0.5));
+      });
     }
-    if (s.cymbal && inBar === 0 && bar % 4 === 0) this.hiss(at, 1.4, s.cymbal * 0.22, 5200, 'highpass');
   }
 }
 
@@ -318,17 +383,23 @@ class MusicEngine {
     this.lastFade = fade;
     this.piece?.fade(0, fade);
     this.piece?.stop(fade);
-    this.piece = new Piece(g.ctx, g.music, this.reverb, g.noise, w.state, w.culture, w.losing);
-    this.piece.fade(1, fade);
+    this.piece = new Piece(g.ctx, g.music, this.reverb, w.state, w.culture, w.losing, () => this.heat);
+    // Quiet pieces are brought up so that they are not lost beside the battle
+    this.piece.fade(SCORES[w.state].fight ? 1.1 : 1.75, fade);
   }
   private lastKey = '';
 
+  /** Heat of the fighting, 0..1: layers of the battle music come and go with it. */
+  public heat = 0.3;
+  public sting(good: boolean): void { this.piece?.sting(good); }
+
   private hall(ctx: AudioContext, out: AudioNode): ConvolverNode {
-    const len = Math.floor(ctx.sampleRate * 2.4);
+    const len = Math.floor(ctx.sampleRate * 1.9);
     const ir = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const d = ir.getChannelData(c);
-      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.8);
+      let low = 0;
+      for (let i = 0; i < len; i++) { low += (Math.random() * 2 - 1 - low) * (0.6 - (i / len) * 0.45); d[i] = low * Math.pow(1 - i / len, 2.6); }
     }
     const conv = ctx.createConvolver();
     conv.buffer = ir;

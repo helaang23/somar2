@@ -37,7 +37,7 @@ const skyFragment = /* glsl */ `
     vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
     return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y);
   }
-  float fbmSky(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += vn(p) * a; p = p * 2.03 + 17.1; a *= 0.5; } return s; }
+  float fbmSky(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < OCTAVES; i++) { s += vn(p) * a; p = p * 2.03 + 17.1; a *= 0.5; } return s; }
 
   void main() {
     vec3 d = normalize(vDir);
@@ -164,6 +164,7 @@ export class SkySystem {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
+      defines: { OCTAVES: 5 },
       uniforms: {
         uZenith: { value: new THREE.Color() },
         uMid: { value: new THREE.Color() },
@@ -185,6 +186,20 @@ export class SkySystem {
     this.mesh.name = 'skyDome';
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1000;
+  }
+
+  /** Fewer layers of cloud detail for small GPUs. */
+  public setDetail(octaves: number): void {
+    const { material } = this.mesh;
+    if (material.defines.OCTAVES === octaves) return;
+    material.defines.OCTAVES = octaves;
+    material.needsUpdate = true;
+  }
+
+  /** The graphics driver lost everything it was holding: the baked reflections must be drawn anew. */
+  public forget(): void {
+    this.baked.forEach((rt) => rt.dispose());
+    this.baked.clear();
   }
 
   /** Applies a palette and returns the matching (cached) prefiltered environment map. */

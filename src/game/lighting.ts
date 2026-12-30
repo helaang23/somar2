@@ -167,7 +167,8 @@ export class SceneLighting {
     this.sky.mesh.visible = false;
     this.scene.background = new THREE.Color(color);
     this.setFog(color, fogDensity);
-    this.scene.environmentIntensity = envIntensity;
+    // Rooms by candlelight still have to be read on a phone in daylight
+    this.scene.environmentIntensity = envIntensity * 1.45;
   }
 
   private setFog(color: number, density: number): void {

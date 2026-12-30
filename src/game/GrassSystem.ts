@@ -74,7 +74,8 @@ export class GrassSystem {
     u.uHalf.value = field.half;
     u.uRadius.value = radius;
     u.uBlade.value = field.blade;
-    u.uRoot.value.set(field.base);
+    // Roots meet the ground in its own light, not as black stubble
+    u.uRoot.value.set(field.base).lerp(u.uTip.value.set(field.tip), 0.42);
     u.uTip.value.set(field.tip);
 
     // Spread the blade budget over the tiles, denser near the camera

@@ -80,6 +80,7 @@ export const SettingsModal: React.FC<{ live: boolean; inBattle: boolean; onClose
       {tab === 'video' && (
         <>
           <Row k={t('set.quality')} d={t('set.quality.d')}><Pick opts={['auto', 'low', 'medium', 'high', 'ultra'] as readonly QualityPreset[]} cur={v.quality} set={(quality) => set({ quality })} show={(q) => t(`quality.p.${q}`)} /></Row>
+          <Row k={t('set.brightness')}><Range v={v.brightness} min={0.7} max={1.6} step={0.05} on={(brightness) => set({ brightness })} label={t('set.brightness')} /><span className="w-9 text-right text-[11px] tabular-nums">{Math.round(v.brightness * 100)}%</span></Row>
           <Row k={t('set.fpsTarget')}><Pick opts={[30, 60] as const} cur={v.fpsTarget} set={(fpsTarget) => set({ fpsTarget })} show={(n) => `${n} FPS`} /></Row>
           <Row k={t('set.grassDensity')}><Range v={v.grassDensity} max={1.5} step={0.05} on={(grassDensity) => set({ grassDensity })} label={t('set.grassDensity')} /></Row>
           <Row k={t('set.windStrength')}><Range v={v.windStrength} max={2} step={0.05} on={(windStrength) => set({ windStrength })} label={t('set.windStrength')} /></Row>

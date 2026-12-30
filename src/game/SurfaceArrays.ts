@@ -340,9 +340,11 @@ export function createTerrainArrays(maxAniso: number): TerrainArrays {
   const size = 256;
   const grass: SurfaceFn = (u, v) => {
     const a = fbm(u * 10, v * 10, 4, 21, 10);
-    const blades = valueNoise(u * 64, v * 22, 22, 0) * smoothstep(0, 0.05, v) * smoothstep(0, 0.05, 1 - v);
-    const t = clamp01(a * 0.75 + blades * 0.3);
-    return { h: t, rough: 0.9 + a * 0.1, ao: 0.6 + t * 0.4, rgb: tone([0.3, 0.32, 0.15], [0.54, 0.54, 0.28], t) };
+    // Tufts without a grain of their own: a one-way weave looks like motion blur from above
+    const tuft = fbm(u * 34, v * 34, 3, 22, 34);
+    const fleck = valueNoise(u * 96, v * 96, 23, 96);
+    const t = clamp01((a - 0.5) * 0.7 + (tuft - 0.5) * 1.15 + (fleck - 0.5) * 0.4 + 0.5);
+    return { h: t, rough: 0.9 + a * 0.1, ao: 0.55 + t * 0.45, rgb: tone(tone([0.24, 0.27, 0.13], [0.47, 0.49, 0.25], t), [0.58, 0.52, 0.31], smoothstep(0.62, 0.9, fleck) * 0.28) };
   };
   const dirt: SurfaceFn = (u, v) => {
     const a = fbm(u * 7, v * 7, 5, 31, 7);

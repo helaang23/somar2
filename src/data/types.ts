@@ -882,6 +882,8 @@ export interface MobileHudElementConfig {
 export interface GameSettings {
   quality: QualityPreset;
   fpsTarget: 30 | 60;
+  /** 1 = as painted; the player may lift or lower the whole picture. */
+  brightness: number;
   timeMood: TimeMood;
   autoTimeCycle: boolean;
   masterVolume: number;

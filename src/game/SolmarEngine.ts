@@ -67,6 +67,8 @@ import { bakeOcclusion, createSunShafts, setSurfaceProfile } from './SurfaceFx';
 import { FoliageLibrary, mergeStatic, scatter, type Placement } from './Foliage';
 import type { GlbLibrary } from './GlbAssets';
 import { GrassSystem, MAX_BENDERS, type GrassBender, type GrassField } from './GrassSystem';
+import { music } from '../audio/musicEngine';
+import { FramePacer } from './FramePacer';
 import { IS_SOFTWARE_GL, SceneLighting, isMobileViewport, resolveGraphics, type QualitySpec } from './lighting';
 import { worldUniforms } from './materials';
 import {
@@ -489,6 +491,9 @@ export class SolmarEngine {
   private readonly sides: Record<Side, BattleUnit[]> = { ally: [], enemy: [] };
   private readonly nearest: BattleUnit[] = [];
   private readonly warmQueue: (() => void)[] = [];
+  /** Soldiers whose close-up body has been built, and the time of the last build during play. */
+  private readonly warmed = new Set<string>();
+  private warmAt = 0;
   private frustum = new THREE.Frustum();
   private rankTimer = 0;
   private frameNo = 0;
@@ -632,7 +637,8 @@ export class SolmarEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.setTone();
-    this.renderer.setPixelRatio(this.spec.dpr);
+    this.pacer = new FramePacer(settings.fpsTarget, this.spec.dpr, this.spec.dprFloor);
+    this.renderer.setPixelRatio(this.pacer.ratio);
     this.renderer.shadowMap.enabled = !IS_SOFTWARE_GL;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setSize(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
@@ -655,6 +661,7 @@ export class SolmarEngine {
     this.kit.setNormalMaps(this.spec.fx.normalMaps);
     this.foliage = new FoliageLibrary(this.textures);
     this.lighting = new SceneLighting(this.renderer, this.scene, this.camera);
+    this.setTone();
     this.particles = new CombatParticles(this.scene);
     this.particles.setBudget(this.spec.air.particles);
     this.rigs = new CharacterRigManager(
@@ -676,7 +683,7 @@ export class SolmarEngine {
     this.onWheelB = (e) => this.handleWheel(e);
     this.onContextMenuB = (e) => { e.preventDefault(); };
     this.onContextLostB = (e) => { e.preventDefault(); this.contextLost = true; };
-    this.onContextRestoredB = () => { this.contextLost = false; };
+    this.onContextRestoredB = () => { this.contextLost = false; this.wakeUp(); };
 
     const dom = this.renderer.domElement;
     dom.style.touchAction = 'none';
@@ -717,7 +724,9 @@ export class SolmarEngine {
     const moodChanged = settings.timeMood !== this.settings.timeMood;
     this.settings = settings;
     this.spec = resolveGraphics(settings);
-    this.renderer.setPixelRatio(this.spec.dpr);
+    this.pacer.configure(settings.fpsTarget, this.spec.dpr, this.spec.dprFloor);
+    this.renderer.setPixelRatio(this.pacer.ratio);
+    this.shedLoad();
     this.setTone();
     setSurfaceProfile(this.spec.fx);
     this.kit.setNormalMaps(this.spec.fx.normalMaps);
@@ -757,13 +766,47 @@ export class SolmarEngine {
   }
 
   // ==================== GRAPHICS CONFIGURATION ====================
+  private readonly pacer: FramePacer;
+  private shadowTick = 0;
+  private paceDue = false;
+  /** The frame rate asked for a softer or sharper picture, or for less to draw. */
+  private applyPace(): void {
+    if (this.renderer.getPixelRatio() !== this.pacer.ratio) this.renderer.setPixelRatio(this.pacer.ratio);
+    if (this.shedLoad()) { this.configureShadows(); this.rebuildGrass(); }
+  }
+  /** Trims the preset by what the pacer had to give up; true when something changed. */
+  private shedLoad(): boolean {
+    const base = resolveGraphics(this.settings);
+    const k = this.pacer.shed;
+    const before = `${this.spec.grassBlades}|${this.spec.shadowSize}|${this.spec.maxActiveUnits}|${this.spec.shadowEvery}`;
+    this.spec = !k ? base : {
+      ...base, grassBlades: Math.round(base.grassBlades * (k > 2 ? 0.25 : k > 1 ? 0.45 : 0.7)), maxActiveUnits: Math.max(6, Math.round(base.maxActiveUnits * (k > 1 ? 0.5 : 0.75))),
+      shadowEvery: base.shadowEvery + k, shadowSize: k > 1 ? Math.min(1024, base.shadowSize) : base.shadowSize, cascades: k > 2 ? Math.min(1, base.cascades) : base.cascades,
+    };
+    return before !== `${this.spec.grassBlades}|${this.spec.shadowSize}|${this.spec.maxActiveUnits}|${this.spec.shadowEvery}`;
+  }
+  /** Android takes the graphics memory of an app in the background; whatever was only drawn, never loaded, has to be drawn again. */
+  private wakeUp(): void {
+    this.lighting.sky.forget();
+    const inside = this.scene.background;
+    const { environmentIntensity } = this.scene;
+    const { hemi } = this.lighting;
+    const fill = [hemi.color.getHex(), hemi.groundColor.getHex(), hemi.intensity];
+    this.setMood(this.sceneMood, this.fogScale);
+    [hemi.intensity] = [fill[2]]; hemi.color.setHex(fill[0]); hemi.groundColor.setHex(fill[1]);
+    if (inside) { this.lighting.useInterior((inside as THREE.Color).getHex(), (this.scene.fog as THREE.FogExp2).density, 1); this.scene.environmentIntensity = environmentIntensity; };
+    this.renderer.shadowMap.needsUpdate = true;
+    this.lastTime = performance.now();
+  }
+
   private rigOptions(): { physical: boolean; nearDistance: number; forceProcedural: boolean } {
     return { physical: this.spec.physical, nearDistance: NEAR_DISTANCE[this.spec.tier], forceProcedural: this.settings.forceProcedural };
   }
 
   /** One tone curve at a time; the final pass of the HDR chain follows the same choice. */
   private setTone(): void {
-    this.renderer.toneMapping = this.settings.toneCurve === 'filmic' ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+    this.lighting?.sky.setDetail(this.spec.pocket ? 3 : 5);
+    this.renderer.toneMapping = this.spec.pocket ? THREE.CineonToneMapping : this.settings.toneCurve === 'filmic' ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
   }
 
   private configurePost(): void {
@@ -778,13 +821,14 @@ export class SolmarEngine {
 
   private configureShadows(): void {
     // The map is seen from above at one distance: the extra near slices would redraw every town for nothing
-    this.lighting.configure(this.mode === 'campaign' ? Math.min(2, this.spec.cascades) : this.spec.cascades, this.spec.shadowSize, this.spec.shadowFar * this.shadowReach);
+    this.lighting.configure(this.mode === 'campaign' ? Math.min(2, this.spec.cascades) : this.spec.cascades, this.spec.shadowSize, this.spec.shadowFar * (this.spec.pocket ? Math.min(1.1, this.shadowReach) : this.shadowReach));
   }
 
   private setMood(mood: TimeMood, fogScale: number): void {
     this.sceneMood = mood;
     this.fogScale = fogScale;
     this.lighting.applyMood(mood, this.renderer, this.spec.fogDensity * fogScale, this.spec.air.scatter);
+    this.renderer.toneMappingExposure *= this.settings.brightness;
     this.setLamps(mood);
     this.placeShafts();
   }
@@ -838,6 +882,8 @@ export class SolmarEngine {
     this.fallen.clear();
     this.battleUnits = [];
     this.strays = [];
+    this.warmed.clear();
+    this.warmAt = 0;
     this.benched.length = this.nearest.length = this.warmQueue.length = this.sides.ally.length = this.sides.enemy.length = 0;
     this.crowd?.dispose();
     this.crowd = null;
@@ -1004,7 +1050,7 @@ export class SolmarEngine {
         out[2] = smoothstep(22, 44, d) * 0.75;
         out[3] = z > -17 ? path(x, z) : 0;
       }),
-      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.27 })
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, pocket: this.spec.pocket, snowLine: 900, tile: 0.27 })
     );
     ground.receiveShadow = true;
     this.modeRoot.add(ground);
@@ -1176,7 +1222,7 @@ export class SolmarEngine {
       this.setMood('golden', 1);
       this.lighting.useInterior(0x201a15, 0.05, 0.6);
       this.lighting.setSun(0xffd292, 3.7, [-8, 10, 11]);
-      this.lighting.hemi.intensity = 0.5;
+      this.lighting.hemi.intensity = 0.95;
       this.lighting.rim.color.setHex(0xffc48a);
       this.lighting.rim.intensity = 1.3;
       this.lighting.rim.position.set(9, 7, -9);
@@ -1274,7 +1320,7 @@ export class SolmarEngine {
       this.setMood(cell ? 'night' : 'golden', 1);
       this.lighting.useInterior(cell ? 0x0d0c0e : 0x1a120c, cell ? 0.035 : 0.015, cell ? 0.4 : 0.62);
       this.lighting.setSun(cell ? 0x8fa2c4 : 0xffc98a, cell ? 0.5 : 1.1, [4, 12, 7]);
-      this.lighting.hemi.intensity = cell ? 0.75 : 1.15;
+      this.lighting.hemi.intensity = cell ? 1.2 : 1.8;
       this.lighting.rim.intensity = 0.5;
     } else {
       // Haze deep enough to swallow the rim of the ground, whatever the tier's own density
@@ -1297,7 +1343,7 @@ export class SolmarEngine {
           out[2] = 0;
           out[3] = trod(x, z);
         }),
-        createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.3, grassTint: look.tint })
+        createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, pocket: this.spec.pocket, snowLine: 900, tile: 0.3, grassTint: look.tint })
       );
       ground.receiveShadow = true;
       this.modeRoot.add(ground);
@@ -1487,7 +1533,7 @@ export class SolmarEngine {
     this.lighting.setSun(0xdce8ff, 2.4, [9, 10, 8]);
     this.lighting.hemi.color.setHex(0x524034);
     this.lighting.hemi.groundColor.setHex(0x3b1d0e);
-    this.lighting.hemi.intensity = 0.65;
+    this.lighting.hemi.intensity = 1.05;
     this.lighting.rim.color.setHex(0xff7b2c);
     this.lighting.rim.intensity = 1.5;
     this.lighting.rim.position.set(-4, -3, -8);
@@ -1532,7 +1578,7 @@ export class SolmarEngine {
 
     // Splat-mapped continent
     const terrain = new THREE.Mesh(
-      buildTerrainGeometry(WORLD_HALF_SIZE, this.spec.richTerrain ? 280 : 180, 1, getCampaignHeight, (x, z, y, out) => {
+      buildTerrainGeometry(WORLD_HALF_SIZE, this.spec.pocket ? 210 : this.spec.richTerrain ? 280 : 180, 1, getCampaignHeight, (x, z, y, out) => {
         const biome = getCampaignBiome(x, z);
         const road = Math.abs(Math.sin(x * 0.045 + z * 0.02)) < 0.09 || Math.abs(Math.cos(z * 0.05 - x * 0.015)) < 0.08;
         const ford = y < SEA_LEVEL + 0.12 && biome !== 'sea';
@@ -1541,10 +1587,10 @@ export class SolmarEngine {
         out[2] = biome === 'forest' ? 1 : 0;
         out[3] = biome === 'meadow' && road ? 0.9 : biome === 'mountain' ? 0.35 + (y > 5 ? 0.1 : 0) : 0;
       }),
-      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 7.6, tile: 0.16 })
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, pocket: this.spec.pocket, snowLine: 7.6, tile: 0.16 })
     );
     terrain.receiveShadow = true;
-    terrain.castShadow = true;
+    terrain.castShadow = !this.spec.pocket;
     terrain.name = 'campaignGround';
     this.campaignGroundMesh = terrain;
     this.modeRoot.add(terrain);
@@ -2009,7 +2055,7 @@ export class SolmarEngine {
         out[2] = biome === 'forest' ? 0.85 : smoothstep(40, 70, Math.hypot(x, z)) * (biome === 'meadow' ? 0.6 : 0.2);
         out[3] = Math.max(path(x, z), biome === 'mountain' ? 0.3 : 0, siege && z > -16 && z < -4 && Math.abs(x) < 36 ? 0.75 : 0);
       }),
-      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.27, grassTint: look.tint })
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, pocket: this.spec.pocket, snowLine: 900, tile: 0.27, grassTint: look.tint })
     );
     ground.receiveShadow = true;
     this.modeRoot.add(ground);
@@ -2052,7 +2098,7 @@ export class SolmarEngine {
     const hall = buildGreatHall(this.kit, { pattern: 'halved', primaryColor: colour, secondaryColor: '#2A1C18', emblem: 'sun', emblemColor: '#C9A25A', motto: '' }, HALL);
     this.modeRoot.add(hall.root);
     this.lighting.useInterior(0x140e0a, 0.02, 0.5);
-    this.lighting.hemi.intensity = 1.1;
+    this.lighting.hemi.intensity = 1.7;
     this.addFlames(hall.torches, 16);
   }
 
@@ -2068,7 +2114,7 @@ export class SolmarEngine {
         out[2] = 0;
         out[3] = lair ? 1 - smoothstep(9, 20, Math.hypot(x, z)) * 0.8 : 1;
       }),
-      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.3, grassTint: look.tint })
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, pocket: this.spec.pocket, snowLine: 900, tile: 0.3, grassTint: look.tint })
     );
     floor.receiveShadow = true;
     this.modeRoot.add(floor);
@@ -2101,7 +2147,7 @@ export class SolmarEngine {
         out[2] = 0;
         out[3] = 0.25 + 0.35 * smoothstep(14, 4, Math.hypot(x, z));
       }),
-      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, snowLine: 900, tile: 0.3 })
+      createTerrainMaterial(this.terrainArrays, { rich: this.spec.richTerrain, pocket: this.spec.pocket, snowLine: 900, tile: 0.3 })
     );
     sand.receiveShadow = true;
     this.modeRoot.add(sand);
@@ -2244,6 +2290,7 @@ export class SolmarEngine {
       const key = `${def.id}|${side}|${skin}|${look.weaponKind}|${look.hasShield}`;
       if (seen.has(key)) return;
       seen.add(key);
+      this.warmed.add(key);
       this.warmQueue.push(() => { this.rigs.warm(look); });
     };
     const mounted = this.battleSetup?.type === 'field';
@@ -2251,6 +2298,8 @@ export class SolmarEngine {
     const onField = this.battleUnits.filter((u) => u.def);
     onField.forEach((u) => { need(u.def!, u.side, u.look.skinToneIdx ?? 0); kinds.set(`${u.def!.id}|${u.side}`, { def: u.def!, side: u.side }); });
     const first = Math.min(this.warmQueue.length, 48);
+    // A phone cannot build a body in the middle of a fight without stumbling: there the rest wait until they are needed
+    if (this.spec.pocket) { kinds.forEach(({ def }) => this.crowd?.warm(def, def.mounted && mounted)); this.warmQueue.splice(0).forEach((run) => run()); return; }
     (['ally', 'enemy'] as const).forEach((side) => this.waves.sides[side].queue.forEach((m) => kinds.set(`${m.def.id}|${side}`, { def: m.def, side })));
     kinds.forEach(({ def, side }) => {
       this.crowd?.warm(def, def.mounted && mounted);
@@ -2269,6 +2318,16 @@ export class SolmarEngine {
     this.modeRoot.add(u.rig.root);
     if (this.blobMen) u.rig.setShadows(false);
     this.lighting.adopt(u.rig.root);
+  }
+  /** On a phone a man whose body is not built yet stays in the ranks for a moment instead of holding up the frame. */
+  private bodyReady(u: BattleUnit): boolean {
+    if (!this.spec.pocket || !u.def || this.frameNo < 2) return true;
+    const key = `${u.def.id}|${u.side}|${u.look.skinToneIdx ?? 0}|${u.look.weaponKind}|${u.look.hasShield}`;
+    if (this.warmed.has(key)) return true;
+    if (this.elapsed - this.warmAt < 0.6) return false;
+    this.warmAt = this.elapsed;
+    this.warmed.add(key);
+    return true;
   }
   /** Hands full rigs to the men nearest the lens, a few per frame so the change never costs a hitch. */
   private pickRigs(dt: number): void {
@@ -2293,7 +2352,7 @@ export class SolmarEngine {
     for (let i = cap; i < near.length; i++) { const u = near[i]; if (u.rig) { u.rig.dispose(); u.rig = null; } }
     for (let i = 0; i < Math.min(cap, near.length); i++) {
       const u = near[i];
-      if (!u.rig && budget > 0 && u.rank < RIG_RANGE) { budget--; this.raise(u); }
+      if (!u.rig && budget > 0 && u.rank < RIG_RANGE) { if (!this.bodyReady(u)) continue; budget--; this.raise(u); }
       else if (u.rig && u.rank > RIG_RANGE + 3) { u.rig.dispose(); u.rig = null; }
     }
   }
@@ -2347,7 +2406,8 @@ export class SolmarEngine {
       }
       s.order = order;
     });
-    audio.playHorn();
+    audio.playHorn(order === 'charge' || order === 'advance' ? 'charge' : 'halt');
+    if (order === 'charge') this.shout('ally', 0.8);
     this.battleUnits.forEach((u) => { if (u.side === 'ally') u.pass = null; });
     this.pushTelemetry('tel.order', { squad: `@squad.${this.selectedSquad}`, order: `@order.${order}` }, 'gold');
     this.emitBattleSnapshot();
@@ -2386,7 +2446,7 @@ export class SolmarEngine {
     const on = list.some((q) => !this.delegated.has(q));
     list.forEach((q) => { if (on) this.delegated.add(q); else { this.delegated.delete(q); this.squads.ally[q].order = 'stop'; } });
     this.commandTimer = 0;
-    audio.playHorn();
+    audio.playHorn(on ? 'charge' : 'halt');
     this.pushTelemetry(on ? 'tel.delegate' : 'tel.order', on ? { squad: `@squad.${this.selectedSquad}` } : { squad: `@squad.${this.selectedSquad}`, order: '@order.stop' }, 'gold');
     this.emitBattleSnapshot();
   }
@@ -2577,7 +2637,7 @@ export class SolmarEngine {
   private shock(s: Shot, x: number, z: number): void {
     const r = s.splash ?? 2;
     this.particles.puff(x, this.sampleBattleY(x, z) + 0.3, z, 1.8, 10);
-    audio.playGateThud();
+    audio.playGateThud(x, z);
     const me = this.playerUnit();
     if (me && Math.hypot(me.x - x, me.z - z) < 14) this.battleShake = Math.max(this.battleShake, 0.25);
     const struck: BattleUnit[] = [];
@@ -2698,7 +2758,7 @@ export class SolmarEngine {
     this.emitBattleSnapshot();
   }
   private deckVolley(from: THREE.Object3D, to: THREE.Object3D, side: Side): void {
-    audio.playBowTwang();
+    [0, 0.07, 0.16].forEach((delay) => audio.fx('bow', { vol: 0.5, x: from.position.x, z: from.position.z, delay }));
     for (let i = 0; i < 5; i++) {
       this.launch({ owner: null, side, x: from.position.x + (i - 2) * 0.6, y: 3.2, z: from.position.z, tx: to.position.x + (Math.random() - 0.5) * 4, ty: 1.9, tz: to.position.z + (Math.random() - 0.5) * 5, speed: 30, raw: 26, type: 'pierce', kind: 'crossbow', weapon: '@hud.ballista', headBonus: 0, shieldBonus: 1 });
     }
@@ -2833,7 +2893,7 @@ export class SolmarEngine {
     this.battleOutcome = outcome;
     this.input.setMode('none');
     if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
-    if (outcome === 'victory') audio.playVictoryFanfare();
+    if (outcome === 'victory') audio.playVictoryFanfare(); else audio.playHorn('far');
     this.emitBattleSnapshot();
   }
 
@@ -2901,7 +2961,7 @@ export class SolmarEngine {
       owner: u, side: u.side, x: u.x + Math.sin(along) * 0.6, y: u.y + (u.mounted ? 2.35 : 1.5), z: u.z + Math.cos(along) * 0.6, tx: tx + Math.cos(along) * across, ty: ty + g() * sigma * dist * 0.7, tz: tz - Math.sin(along) * across,
       speed: speed * boost, raw: w.raw, type: w.type, kind: w.kind, weapon: this.weaponName(u, w), headBonus: w.kind === 'bow' && u.isHero ? this.battleStart?.perk('bow_head') ?? 0 : 0, shieldBonus: w.shieldBonus,
     });
-    audio.playBowTwang();
+    if (w.kind !== 'bow' && w.kind !== 'crossbow') audio.playSwordSwing(false, u.x, u.z); else audio.playBowTwang(u.x, u.z, w.kind === 'crossbow');
   }
 
   private tickProjectiles(dt: number): void {
@@ -2923,7 +2983,7 @@ export class SolmarEngine {
       p.z += p.vz * dt;
       if (p.y < this.sampleBattleY(p.x, p.z) - (this.battleSetup?.type === 'naval' ? 1.35 : 0) || p.life <= 0) {
         p.active = false;
-        if (p.life > 0) { if (s.splash) this.shock(s, p.x, p.z); else this.particles.puff(p.x, p.y + 0.1, p.z, 0.25); }
+        if (p.life > 0) { if (s.splash) this.shock(s, p.x, p.z); else { this.particles.puff(p.x, p.y + 0.1, p.z, 0.25); audio.fx('stick', { vol: 0.3, x: p.x, z: p.z }); } }
         return;
       }
       const sx = p.x - ox;
@@ -3165,6 +3225,9 @@ export class SolmarEngine {
       return;
     }
     const now = performance.now();
+    if (this.pacer.early(now - this.lastTime)) { this.scheduleNextTick(); return; }
+    // Resizing wipes the canvas, so it is done just before the next picture and never after one
+    if (this.paceDue) { this.paceDue = false; this.applyPace(); }
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
     const dt = Math.min(rawDt, 0.05);
@@ -3221,7 +3284,9 @@ export class SolmarEngine {
 
     this.tickActors(dt);
     this.renderFrame(dt, visualDt);
-    if (this.mode === 'battle') this.tickBadges(dt);
+    if (this.mode === 'battle') { this.tickBadges(dt); if (this.battleRunning && !this.paused) this.tickSounds(dt); }
+    else if (this.mode !== 'campaign') { const e = this.camera.matrixWorld.elements; audio.listen(this.camera.position.x, this.camera.position.z, e[0], e[2]); }
+    if (!IS_SOFTWARE_GL && this.pacer.note(rawDt * 1000, performance.now() - now, now)) this.paceDue = true;
     this.scheduleNextTick();
   }
 
@@ -3275,6 +3340,11 @@ export class SolmarEngine {
     const h = this.renderer.getDrawingBufferSize(_size).y;
     this.particles.update(visualDt, h, cam.fov);
     if (this.motes) (this.motes.material as THREE.ShaderMaterial).uniforms.uScale.value = h / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)));
+
+    // On phones the sun shadow is redrawn every few frames; the light only moves in whole steps anyway
+    const lazy = this.spec.shadowEvery > 1;
+    this.renderer.shadowMap.autoUpdate = !lazy;
+    if (lazy && (this.shadowTick++ % this.spec.shadowEvery === 0 || this.frameNo < 3)) this.renderer.shadowMap.needsUpdate = true;
 
     if (this.post) {
       this.post.render(
@@ -3518,7 +3588,8 @@ export class SolmarEngine {
     this.heart[side] = Math.min(16, this.heart[side] + 7);
     const was = this.wave && this.wave.until > this.elapsed && this.wave.phase === this.waves.phase ? this.wave : null;
     this.wave = { phase: this.waves.phase, ally: (was?.ally ?? 0) + (side === 'ally' ? men.length : 0), enemy: (was?.enemy ?? 0) + (side === 'enemy' ? men.length : 0), until: this.elapsed + 5 };
-    audio.playHorn();
+    audio.playHorn(side === 'ally' ? 'charge' : 'far');
+    this.shout(side, 0.7);
     this.pushTelemetry(side === 'ally' ? 'tel.reinforce' : 'tel.foeWave', { n: men.length }, side === 'ally' ? 'positive' : 'negative');
   }
 
@@ -3593,7 +3664,9 @@ export class SolmarEngine {
     this.camFrom.q.copy(this.camera.quaternion);
     this.camBlend = 0;
     this.battleUnits.forEach((u) => { u.vx = u.vz = 0; });
-    audio.playHorn();
+    audio.playHorn('charge');
+    this.shout('ally', 1);
+    this.shout('enemy', 0.8, 1.6);
     this.pushTelemetry('tel.begin', undefined, 'gold');
     this.emitBattleSnapshot();
   }
@@ -3938,7 +4011,7 @@ export class SolmarEngine {
     this.lastAttackDir = dir;
     this.lastAttackTimer = 0.5;
     this.onBattleAction?.('swing', dir);
-    audio.playSwordSwing();
+    audio.playSwordSwing(w.speed < 80);
     const riposte = this.elapsed < this.riposteUntil ? 1.25 : 1;
     this.riposteUntil = 0;
     // The crosshair picks the height: look up for the helm, down for the legs
@@ -4372,14 +4445,15 @@ export class SolmarEngine {
   private clash(t: BattleUnit, a: BattleUnit): void {
     t.guardTimer = 0.4;
     t.rig?.jolt(0.35);
-    audio.playMetalClang(0.7);
+    if (t.isPlayer || a.isPlayer) audio.fx('parry', { vol: 0.42, x: t.x, z: t.z });
+    audio.playMetalClang(0.9, t.x, t.z);
     this.particles.sparks((t.x + a.x) / 2, t.y + (t.mounted ? 2 : 1.4), (t.z + a.z) / 2, 9);
   }
   private shieldTakes(t: BattleUnit, force: number, from: BattleUnit | null, clean: boolean): void {
     this.lastContact = this.battleTime;
     t.guardTimer = 0.55;
     t.rig?.jolt(0.4);
-    audio.playShieldBlock();
+    audio.playShieldBlock(t.x, t.z);
     const k = from ? 0.3 : 0;
     this.particles.shieldFlash(t.x + ((from?.x ?? t.x) - t.x) * k, t.y + (t.mounted ? 2 : 1.3), t.z + ((from?.z ?? t.z) - t.z) * k);
     if (clean) return;
@@ -4388,7 +4462,7 @@ export class SolmarEngine {
     if (t.isPlayer) this.pushTelemetry('tel.shield', { n: Math.round(n), left: Math.round(t.shieldHp) }, 'neutral');
     if (t.shieldHp > 0) return;
     this.particles.puff(t.x, t.y + 1.1, t.z, 0.7, 5);
-    audio.playGateThud();
+    audio.fx('crash', { vol: 0.5, rate: 1.7, x: t.x, z: t.z });
     this.dress(t);
     if (t.isPlayer || from?.isPlayer) this.pushTelemetry(t.isPlayer ? 'tel.shieldLost' : 'tel.shieldBroke', { name: t.name }, t.isPlayer ? 'negative' : 'positive');
   }
@@ -4431,7 +4505,7 @@ export class SolmarEngine {
     const dealt = this.eased(r.damage, t);
     t.hp = Math.max(0, t.hp - dealt);
     if (t.isHero) this.heroHp = t.hp;
-    audio.playMetalClang(r.glancing ? 0.5 : 0.8);
+    this.blowSound(t, armor, r.glancing, b.heavy, !!a?.isPlayer || t.isPlayer);
     const d = Math.max(0.1, Math.hypot(fromX, fromZ));
     const fx = fromX / d;
     const fz = fromZ / d;
@@ -4530,7 +4604,72 @@ export class SolmarEngine {
       }
     }
   }
+  /** What a blow sounds like depends on what it lands on. */
+  private blowSound(t: BattleUnit, armor: number, glancing: boolean, heavy: boolean, mine: boolean): void {
+    const at = { x: t.x, z: t.z };
+    const k = mine ? 1 : 0.72;
+    if (glancing) audio.playMetalClang(0.6 * k, t.x, t.z);
+    else audio.fx(armor >= 26 ? 'plate' : armor >= 11 ? 'mail' : 'cloth', { ...at, vol: 0.8 * k, rate: heavy ? 0.82 : 1 });
+    if (!glancing && Math.random() < (mine ? 0.5 : 0.22)) audio.fx('grunt', { ...at, vol: 0.4 * k, delay: 0.05 });
+  }
+  /** A host raises its voice; the more men, the deeper the roar. */
+  private shout(side: Side, vol: number, delay = 0.7): void {
+    const men = this.battleUnits.filter((u) => u.alive && u.side === side);
+    if (men.length < 5) return;
+    const x = men.reduce((n, u) => n + u.x, 0) / men.length;
+    const z = men.reduce((n, u) => n + u.z, 0) / men.length;
+    const size = Math.min(1, men.length / 70);
+    // Heard over the whole field, so the distance is only hinted at
+    const { x: cx, z: cz } = this.camera.position;
+    audio.fx('cry', { vol: vol * (0.45 + size * 0.5), rate: 1.06 - size * 0.2, x: cx + (x - cx) * 0.22, z: cz + (z - cz) * 0.22, delay });
+  }
+
+  private soundAt = 0;
+  private strideLeft = 0;
+  private beatAt = 0;
+  private roarAt = 0;
+  /** Hooves, steps, a racing heart, and how hot the fight is, which the music follows. */
+  private tickSounds(dt: number): void {
+    const e = this.camera.matrixWorld.elements;
+    audio.listen(this.camera.position.x, this.camera.position.z, e[0], e[2]);
+    const me = this.playerUnit();
+    if (me?.alive) {
+      const v = Math.hypot(me.vx, me.vz);
+      this.strideLeft -= v * dt;
+      if (v > 0.8 && this.strideLeft <= 0) {
+        if (me.mounted) {
+          this.strideLeft = v > 6 ? 4.6 : 2.2;
+          (v > 6 ? [0, 0.1, 0.2] : [0, 0.2]).forEach((delay) => audio.fx('hoof', { vol: 0.34, delay }));
+        } else { this.strideLeft = v > 4 ? 2.1 : 1.35; audio.fx('step', { vol: 0.24 }); }
+      }
+      if (me.hp < me.maxHp * 0.28 && this.elapsed > this.beatAt) { this.beatAt = this.elapsed + 0.75 + (me.hp / me.maxHp) * 1.4; audio.fx('heart', { vol: 0.7 }); }
+    }
+    if (this.elapsed < this.soundAt) return;
+    this.soundAt = this.elapsed + 0.3;
+    let near = 0;
+    let busy = 0;
+    let riders = 0;
+    const { x, z } = me ?? this.camera.position;
+    for (const u of this.battleUnits) {
+      if (!u.alive) continue;
+      const d = Math.hypot(u.x - x, u.z - z);
+      if (u.target?.alive && Math.hypot(u.target.x - u.x, u.target.z - u.z) < 4) { busy++; if (d < 16) near++; }
+      if (u.mounted && !u.isPlayer && d < 30 && riders < 4 && Math.hypot(u.vx, u.vz) > 3) { riders++; audio.fx('hoof', { vol: 0.34, x: u.x, z: u.z, delay: riders * 0.055 }); audio.fx('hoof', { vol: 0.28, x: u.x, z: u.z, delay: 0.12 + riders * 0.055 }); }
+    }
+    const fresh = Math.max(0, 1 - (this.battleTime - this.lastContact) / 7);
+    const fear = me?.alive ? Math.max(0, 1 - me.hp / me.maxHp / 0.45) * 0.25 : 0;
+    const heat = this.deploying ? 0.1 : Math.min(1, 0.16 + fresh * 0.26 + Math.min(0.42, near * 0.09) + Math.min(0.2, busy / 90) + riders * 0.03 + fear);
+    music.heat = heat;
+    audio.setDin(Math.min(1, busy / 40) * (0.35 + fresh * 0.65));
+    // Now and then a line in the thick of it roars
+    if (busy > 14 && this.elapsed > this.roarAt) { this.roarAt = this.elapsed + 11 + Math.random() * 14; this.shout(Math.random() < 0.5 ? 'ally' : 'enemy', 0.42, 0); }
+  }
+
   private feed(a: BattleUnit | null, t: BattleUnit, weapon: string, outcome: BattleKillFeedItem['outcome']): void {
+    if (outcome !== 'unhorsed') {
+      audio.fx('grunt', { vol: 0.5, rate: 0.86, x: t.x, z: t.z });
+      if (t.isHero && !t.isPlayer) { music.sting(t.side === 'enemy'); this.shout(t.side === 'enemy' ? 'ally' : 'enemy', 0.8, 0.5); }
+    } else audio.fx('hoof', { vol: 0.7, rate: 0.6, x: t.x, z: t.z });
     this.battleKillFeed.unshift({ id: this.nextEventId++, attacker: a?.name ?? '@hud.ballista', victim: t.name, weapon, side: t.side === 'enemy' ? 'ally' : 'enemy', outcome, byPlayer: !!a?.isPlayer });
     if (this.battleKillFeed.length > 6) this.battleKillFeed.pop();
   }
@@ -4708,7 +4847,8 @@ export class SolmarEngine {
     if (outer) this.siegeGateHp = left;
     else this.innerHp = left;
     this.battleShake = Math.max(this.battleShake, n > 20 ? 0.3 : 0.05);
-    audio.playGateThud();
+    audio.playGateThud(0, z);
+    if (!left) music.sting(this.home.ally > 0);
     this.particles.sparks(0, 2.2, z, n > 20 ? 10 : 3);
     if (left > 0) return;
     if (outer) this.siegeGateMesh.visible = false;
