@@ -203,6 +203,12 @@ export type OrderType =
   | 'move'
   | 'follow'
   | 'charge'
+  /** Everyone at the enemy division the commander points out. */
+  | 'focus'
+  /** A ring of men around the commander, wherever he goes. */
+  | 'guard'
+  /** Wide around the enemy's side, then in. */
+  | 'flank'
   | 'advance'
   | 'fallback'
   | 'stop'
@@ -1069,6 +1075,8 @@ export interface BattleSnapshot {
   /** Seconds until the engine the hero is serving can shoot again; undefined away from one. */
   serving?: number;
   currentOrder: string;
+  /** What each division that still has men is doing. */
+  orders?: Partial<Record<Exclude<SquadGroup, 'all'>, OrderType>>;
   currentFormation: FormationType;
   slowMo: boolean;
   commanding: boolean;

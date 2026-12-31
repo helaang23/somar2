@@ -1,4 +1,4 @@
-import { ArrowUp, Camera, ChevronsDown, Crosshair as Lock, Eye, FastForward, Flag, Footprints, Hand, ListOrdered, Pause, Repeat, Shield, Sword, Swords, Target, Users, Wind } from 'lucide-react';
+import { Anchor, ArrowUp, ArrowUpRight, Camera, ChevronsDown, ChevronsUp, Crosshair as Lock, Eye, FastForward, Flag, Footprints, Hand, ListOrdered, MapPin, MoreHorizontal, Pause, Redo2, Repeat, Shield, Sword, Swords, Target, Users, Wind } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { TROOPS } from '../../data/troops';
 import type { AttackDir, BannerConfig, BattleSnapshot, FormationType, GameSettings, HitZone, OrderType, SquadGroup } from '../../data/types';
@@ -8,11 +8,39 @@ import { Btn, HelpButton } from '../kit';
 import { BadgeLayer } from '../ui/BadgeLayer';
 import { TroopBadge } from '../ui/Marks';
 
-export const ORDERS: OrderType[] = ['move', 'follow', 'charge', 'advance', 'fallback', 'stop', 'retreat'];
+export const ORDERS: OrderType[] = ['charge', 'focus', 'follow', 'guard', 'stop', 'move', 'advance', 'fallback', 'flank', 'retreat'];
 export const FORMS: FormationType[] = ['line', 'shield_wall', 'loose', 'circle', 'square', 'skein', 'column', 'scatter'];
 type Division = Exclude<SquadGroup, 'all'>;
 const DIVISIONS: Division[] = ['infantry', 'archers', 'cavalry', 'horse_archers', 'skirmishers', 'guard', 'left', 'right'];
 const FACING = ['foe', 'look'] as const;
+const ORDER_ICONS: Partial<Record<OrderType, (n: number) => React.ReactNode>> = {
+  charge: (n) => <Swords size={n} />, focus: (n) => <Target size={n} />, follow: (n) => <Users size={n} />, guard: (n) => <Shield size={n} />, stop: (n) => <Anchor size={n} />,
+  move: (n) => <MapPin size={n} />, advance: (n) => <ChevronsUp size={n} />, fallback: (n) => <ChevronsDown size={n} />, flank: (n) => <Redo2 size={n} />, retreat: (n) => <Flag size={n} />,
+};
+/** The orders within a thumb's reach; the rest wait in the drawer. */
+const QUICK: OrderType[] = ['charge', 'focus', 'follow', 'guard', 'stop', 'advance', 'fallback'];
+
+/** One tap, one order, without stopping the fight. The first button walks through the divisions. */
+const QuickOrders: React.FC<{ b: BattleSnapshot; engine: SolmarEngine; setMenu: (m: CommandMenu) => void }> = ({ b, engine, setMenu }) => {
+  const there = DIVISIONS.filter((q) => (b.squadSize[q] ?? 0) > 0);
+  const one = b.picked.length === 1 ? b.picked[0] : null;
+  const cycle = (): void => { const i = one ? there.indexOf(one) + 1 : 0; engine.selectSquad(there.length > 1 && there[i] ? there[i] : 'all'); };
+  const men = there.filter((q) => !b.picked.length || b.picked.includes(q));
+  const count = men.reduce((v, q) => v + (b.squadSize[q] ?? 0), 0);
+  // Lit only when everyone spoken to is doing it
+  const doing = men.length && men.every((q) => b.orders?.[q] === b.orders?.[men[0]] && !b.delegated.includes(q)) ? b.orders?.[men[0]] : null;
+  const key = 'btn-solmar pointer-events-auto flex h-[38px] w-[clamp(31px,8.3vw-24px,42px)] flex-col items-center justify-center gap-0.5 rounded px-0 text-[clamp(7.5px,1.18vw,9.5px)] leading-none';
+  const face = { fontFamily: 'var(--font-sans)', textTransform: 'none', letterSpacing: 0 } as const;
+  if (!there.length) return null;
+  return (
+    <div className="flex items-end gap-[3px]" data-quick>
+      <button style={face} className={`${key} !w-[clamp(50px,9vw-10px,62px)]`} data-quick-squad onClick={cycle} aria-label={t('cmd.group')}><span className="text-xs font-bold tabular-nums text-gold">{count}</span><span className="max-w-full truncate px-0.5">{b.picked.length > 1 ? t('cmd.several', { n: b.picked.length }) : t(`squad.${one ?? 'all'}`)}</span></button>
+      {QUICK.map((o) => <button style={face} key={o} className={`${key} ${doing === o ? 'bg-on' : ''}`} data-quick-order={o} aria-pressed={doing === o} aria-label={t(`order.${o}`)} onClick={() => engine.issueOrder(o)}>{ORDER_ICONS[o]?.(15)}<span className="max-w-full truncate">{t(`quick.${o}`)}</span></button>)}
+      <button style={face} className={`${key} ${b.holdFire ? 'bg-on' : ''}`} data-quick-fire aria-pressed={!!b.holdFire} aria-label={t(b.holdFire ? 'order.fire_at_will' : 'order.hold_fire')} onClick={() => engine.setHoldFire()}><ArrowUpRight size={15} className={b.holdFire ? 'opacity-40' : ''} /><span>{t(b.holdFire ? 'quick.held' : 'quick.fire')}</span></button>
+      <button style={face} className={key} data-orders aria-label={t('bhud.orders')} onClick={() => setMenu('order')}><MoreHorizontal size={15} /><span>{t('quick.more')}</span></button>
+    </div>
+  );
+};
 const RANGED = new Set(['bow', 'crossbow', 'sling', 'javelin', 'throwing_axe', 'throwing_knife', 'stones']);
 const DIRS: AttackDir[] = ['up', 'left', 'right', 'down'];
 /** Where the first few men of each formation stand, drawn as the button's face. */
@@ -88,8 +116,8 @@ export const BattleHUD: React.FC<{ b: BattleSnapshot; engine: SolmarEngine; menu
       {/* Commands */}
       {!duel && !naval && !menu && (
         <div className={`absolute left-1/2 flex -translate-x-1/2 gap-1 ${touch ? 'bottom-1' : 'bottom-2'}`} data-commands>
-          <button className={btn} data-orders onClick={() => setMenu('order')}>{touch ? <Swords size={14} /> : <b className="text-gold">F1</b>}{t('bhud.orders')}</button>
-          <button className={btn} data-forms onClick={() => setMenu('formation')} aria-label={t('bhud.forms')}>{!touch && <b className="text-gold">F2</b>}<FormIcon f={b.currentFormation} size={18} /></button>
+          {touch ? <QuickOrders b={b} engine={engine} setMenu={setMenu} /> : <button className={btn} data-orders onClick={() => setMenu('order')}><b className="text-gold">F1</b>{t('bhud.orders')}</button>}
+          {!touch && <button className={btn} data-forms onClick={() => setMenu('formation')} aria-label={t('bhud.forms')}><b className="text-gold">F2</b><FormIcon f={b.currentFormation} size={18} /></button>}
           {!touch && <><button className={btn} aria-pressed={!!b.holdFire} onClick={() => engine.setHoldFire()}><b className="text-gold">F3</b><span className="short:hidden">{t(b.holdFire ? 'order.hold_fire' : 'order.fire_at_will')}</span></button><button className={btn} aria-label={t('bhud.horse')} onClick={() => engine.toggleDismount()}><b className="text-gold">F4</b><span className="short:hidden">{t('bhud.horse')}</span></button></>}
         </div>
       )}
@@ -182,8 +210,8 @@ const CommandDrawer: React.FC<{ menu: Exclude<CommandMenu, null>; setMenu: (m: C
       {/* The wheel sits aside so the ground in front stays free for drawing the line */}
       <div className="absolute right-3 top-[54%] -translate-y-1/2 short:right-1 short:top-[59%]" style={{ width: R * 2 + 82, height: R * 2 + 44 }}>
         {items.map((x, i) => { const a = (i / items.length) * Math.PI * 2 - Math.PI / 2; return (
-          <button key={x.key} data-cmd={x.key} onPointerEnter={() => x.icon && engine.previewFormation(x.icon)} onPointerLeave={() => engine.previewFormation(null)} onClick={() => { pickCommand(engine, menu, i); setMenu(null); }} className={`btn-solmar pointer-events-auto absolute flex h-[54px] w-[88px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded px-0.5 text-center text-[11px] leading-tight short:h-10 short:w-[76px] short:text-[10px] ${x.on ? 'plate-on' : ''}`} style={{ left: R + 41 + Math.cos(a) * R, top: R + 22 + Math.sin(a) * R * 0.95 }}>
-            <span className="absolute left-1 top-0.5 text-[10px] text-gold">{i + 1}</span>{x.icon && <FormIcon f={x.icon} size={low ? 18 : 24} />}{x.text}{x.n !== undefined && <b className="tabular-nums">{x.n}</b>}</button>); })}
+          <button key={x.key} data-cmd={x.key} onPointerEnter={() => x.icon && engine.previewFormation(x.icon)} onPointerLeave={() => engine.previewFormation(null)} onClick={() => { pickCommand(engine, menu, i); setMenu(null); }} className={`btn-solmar pointer-events-auto absolute flex h-[54px] w-[88px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded px-0.5 text-center text-[11px] leading-tight short:h-10 short:w-[76px] short:text-[10px] ${x.on ? 'plate-on' : ''}`} style={items.length > 8 ? { left: R + 41 + (i % 2 ? 1 : -1) * (low ? 41 : 48) + (low ? 60 : 40), top: R + 22 + (Math.floor(i / 2) - (Math.ceil(items.length / 2) - 1) / 2) * (low ? 45 : 60) } : { left: R + 41 + Math.cos(a) * R, top: R + 22 + Math.sin(a) * R * 0.95 }}>
+            {i < 9 && <span className="absolute left-1 top-0.5 text-[10px] text-gold">{i + 1}</span>}{menu === 'order' && !low && ORDER_ICONS[x.key as OrderType]?.(16)}{x.icon && <FormIcon f={x.icon} size={low ? 18 : 24} />}{x.text}{x.n !== undefined && <b className="tabular-nums">{x.n}</b>}</button>); })}
       </div>
       <p className="shade absolute bottom-3 left-1/2 max-w-[52vw] -translate-x-1/2 rounded bg-black/50 px-3 py-1 text-center text-xs text-main short:bottom-1 short:max-w-[40vw] short:text-[10px]">{menu === 'transfer' ? t('cmd.transfer.d', { from }) : menu === 'facing' ? t('cmd.multi') : t('bhud.drag')}</p>
     </div>

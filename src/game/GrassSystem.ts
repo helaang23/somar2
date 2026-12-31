@@ -3,7 +3,6 @@ import { mulberry32 } from './noise';
 import { KEEP_NORMAL, bindWorldUniforms, patchMaterial } from './materials';
 
 export const MAX_BENDERS = 8;
-const TILE = 7;
 const MAP_SIZE = 256;
 
 export interface GrassField {
@@ -64,7 +63,9 @@ export class GrassSystem {
     uBendPower: { value: Array.from({ length: MAX_BENDERS }, () => new THREE.Vector2(0.001, 0)) },
   };
 
-  constructor(field: GrassField, blades: number, radius: number) {
+  /** `span` is the side of one tile in metres: bigger tiles mean fewer draw calls. */
+  constructor(field: GrassField, blades: number, radius: number, private readonly span = 7) {
+    const TILE = span;
     this.field = field;
     this.radius = radius;
     this.group.name = 'grass';
@@ -294,6 +295,7 @@ export class GrassSystem {
   }
 
   public update(dt: number, camera: THREE.Camera, focus: THREE.Vector3, benders: readonly GrassBender[]): void {
+    const TILE = this.span;
     // Bias the patch ahead of the lens: blades behind the camera are wasted
     const e = camera.matrixWorld.elements;
     const fx = -e[8];

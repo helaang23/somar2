@@ -5,6 +5,7 @@ import { voice } from './audio/voiceEngine';
 import { GameContext, RESCUE_CRIME, type FightKind, type Game, type HelpTopic, type Panel } from './components/game';
 import { Btn, HeroPortrait, Modal } from './components/kit';
 import { BattleHUD, pickCommand, type CommandMenu } from './components/screens/BattleHUD';
+import { BattleFeed, useBattle } from './components/battleFeed';
 import { OUTLAW } from './components/ui/BadgeLayer';
 import { EncounterDialog, MeetingDialog, SiegeCamp } from './components/screens/WarScreens';
 import { CampaignHUD, Markers, TutorialTracker } from './components/screens/CampaignHUD';
@@ -80,6 +81,12 @@ const Fault: React.FC<{ title: string; body: string; action: string; on: () => v
   <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/80 p-4" role="alert"><div className="bronze-frame-solid max-w-md rounded p-5 text-center"><h2 className="font-serif-display mb-2 text-lg font-bold text-main">{title}</h2><p className="mb-4 break-words text-sm text-soft">{body}</p><Btn primary onClick={on}>{action}</Btn></div></div>
 );
 
+/** The only part of the app that redraws as a battle goes on. */
+const LiveBattle: React.FC<{ feed: BattleFeed } & Omit<React.ComponentProps<typeof BattleHUD>, 'b'>> = ({ feed, ...rest }) => {
+  const b = useBattle(feed);
+  return b && <BattleHUD b={b} {...rest} />;
+};
+
 export default function App(): React.ReactElement {
   const mount = useRef<HTMLDivElement>(null);
   const [engine, setEngine] = useState<SolmarEngine | null>(null);
@@ -97,7 +104,9 @@ export default function App(): React.ReactElement {
   const trail = useRef<[Panel, string | null][]>([]);
   const [talkState, setTalk] = useState<DialogueState | null>(null);
   const [fight, setFight] = useState<Fight | null>(null);
-  const [snap, setSnap] = useState<BattleSnapshot | null>(null);
+  /** The few turns of a battle the rest of the app cares about; everything else goes straight to the battle screen. */
+  const [snap, setSnap] = useState<{ outcome: BattleSnapshot['outcome']; phase: BattleSnapshot['phase']; losing: boolean } | null>(null);
+  const feed = useRef(new BattleFeed()).current;
   const [menu, setMenu] = useState<CommandMenu>(null);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const [system, setSystem] = useState(false);
@@ -227,6 +236,7 @@ export default function App(): React.ReactElement {
     voice.stop();
     setTalk(null);
     setSnap(null);
+    feed.push(null);
     setMenu(null);
     fightRef.current = f;
     setFight(f);
@@ -257,7 +267,7 @@ export default function App(): React.ReactElement {
     if (kind === 'tournament') act((d) => { d.hero.gold -= bet; d.tournaments[d.currentSettlementId!] = absDay(d.clock); });
     launch({ setup, kind, heroId: extra?.heroId, bet, odds: kind === 'tournament' ? arenaOdds(profilePower(heroFighter(c)), setup.arenaRound ?? 1) : 1, round: kind === 'tournament' ? setup.arenaRound ?? 1 : 0, pot: bet });
   }, [act, engine, launch, say]);
-  const closeFight = useCallback(() => { fightRef.current = null; setFight(null); setSnap(null); setVerdict(null); setMenu(null); }, []);
+  const closeFight = useCallback(() => { fightRef.current = null; setFight(null); setSnap(null); feed.push(null); setVerdict(null); setMenu(null); }, [feed]);
   const settle = useCallback((outcome: BattleSnapshot['outcome']) => {
     const f = fightRef.current;
     if (!f || !engine) return;
@@ -385,7 +395,12 @@ export default function App(): React.ReactElement {
       },
       onCampaignPartyEngage: (id) => { destination.current = { party: id }; act((d) => { d.waitingUntil = 0; if (!d.clock.speed) d.clock.speed = 1; }); },
       onBattleSnapshot: (b) => {
-        setSnap(b);
+        feed.push(b);
+        // The music turns only on a clear lead, or an even fight would restart it every few seconds
+        setSnap((was) => {
+          const losing = b.allyPower < b.enemyPower * 0.72 ? true : b.allyPower > b.enemyPower * 0.95 ? false : !!was?.losing;
+          return was && was.outcome === b.outcome && was.phase === b.phase && was.losing === losing ? was : { outcome: b.outcome, phase: b.phase, losing };
+        });
         if (b.outcome === 'ongoing') { ended = false; return; }
         if (ended) return;
         ended = true;
@@ -401,7 +416,7 @@ export default function App(): React.ReactElement {
       },
       onMarkers: (m) => markerFeed.current?.(m),
     });
-  }, [act, engine, say, tut]);
+  }, [act, engine, feed, say, tut]);
 
   // ---- The living map --------------------------------------------------------------------
   const destination = useRef<{ place?: string; party?: string; battle?: string } | null>(null);
@@ -414,6 +429,7 @@ export default function App(): React.ReactElement {
     engine.input.setMode('map');
     let last = performance.now();
     let saved = last;
+    let drawn = 0;
     const id = window.setInterval(() => {
       const now = performance.now();
       const dt = Math.min(0.25, (now - last) / 1000);
@@ -459,7 +475,9 @@ export default function App(): React.ReactElement {
       stateRef.current = next;
       engine.syncCampaignState(next);
       if (now - saved > FULL_SAVE_EVERY) { saved = now; saveCampaignSlot(AUTO_SLOT, next); }
-      draw();
+      // The engine glides between steps by itself; the panels only need to keep up with a reader
+      const news = next.encounter !== c.encounter || next.meeting !== c.meeting || next.clock.speed !== c.clock.speed || next.partyOnShip !== c.partyOnShip || (next.partyTargetX === null) !== (c.partyTargetX === null) || next.waitingUntil !== c.waitingUntil;
+      if (news || now - drawn >= 380) { drawn = now; draw(); }
     }, 100);
     return () => { window.clearInterval(id); if (!fightRef.current) engine.input.setMode('none'); };
   }, [onMap, engine, passDay, draw, enterPlace]);
@@ -484,12 +502,7 @@ export default function App(): React.ReactElement {
   const tune: MusicState = view === 'menu' ? 'MAIN_MENU' : view === 'create' ? 'CHARACTER_CREATION'
     : fight ? (snap && snap.outcome !== 'ongoing' ? (snap.outcome === 'victory' ? 'VICTORY_OUTRO' : 'DEFEAT_OUTRO') : fight.setup.type === 'arena' ? 'TOURNAMENT_ARENA' : fight.setup.type === 'siege' && snap?.phase !== 'setup' ? 'SIEGE_ASSAULT' : snap?.phase === 'clash' ? 'BATTLE_PHASE_1_CLASH' : snap?.phase === 'standoff' ? 'BATTLE_PHASE_2_STANDOFF' : snap?.phase === 'dominance' ? 'BATTLE_PHASE_3_DOMINANCE' : 'BATTLE_PHASE_0_SETUP')
       : talkState ? (talkState.mood === 'court' ? 'DIALOGUE_COURT' : talkState.mood === 'hostile' ? 'DIALOGUE_HOSTILE' : 'DIALOGUE_PEACE') : s.encounter?.hostile ? 'BANDIT_AMBUSH' : panel === 'tavern' ? 'TAVERN_SOCIAL' : place ? 'SETTLEMENT_TOWN' : 'OVERWORLD_EXPLORATION';
-  // Turns only on a clear lead, or an even fight would restart the music every few seconds
-  const badly = useRef(false);
-  if (!snap) badly.current = false;
-  else if (snap.allyPower < snap.enemyPower * 0.72) badly.current = true;
-  else if (snap.allyPower > snap.enemyPower * 0.95) badly.current = false;
-  const losing = badly.current;
+  const losing = !!snap?.losing;
   const people = place?.originalCulture ?? s.hero.culture;
   useEffect(() => { music.play(tune, people, losing); setBadge(tune); }, [tune, people, losing]);
 
@@ -604,7 +617,7 @@ export default function App(): React.ReactElement {
           {live && !fight && !talkState && !report && s.meeting && !s.encounter && <MeetingDialog />}
           {live && !fight && !panel && !talkState && !report && !s.encounter && !s.meeting && s.siegePrep && <SiegeCamp onHours={siegeHours} />}
           {report && <ReportScreen r={report} />}
-          {fight && snap && engine && <BattleHUD b={snap} engine={engine} menu={menu} setMenu={setMenu} captains={fight.kind === 'yard' ? [] : activeCompanions(s).map((c) => ({ id: c.id, name: c.name }))} arms={{ ally: s.hero.banner, enemy: s.kingdoms.find((k) => k.id === fight.setup.enemyKingdom || (fight.kind === 'quick' && fight.setup.enemyName === `@culture.${k.culture}`))?.banner ?? OUTLAW }} settings={settings} onPause={() => setSystem(true)} touch={touch} />}
+          {fight && snap && engine && <LiveBattle feed={feed} engine={engine} menu={menu} setMenu={setMenu} captains={fight.kind === 'yard' ? [] : activeCompanions(s).map((c) => ({ id: c.id, name: c.name }))} arms={{ ally: s.hero.banner, enemy: s.kingdoms.find((k) => k.id === fight.setup.enemyKingdom || (fight.kind === 'quick' && fight.setup.enemyName === `@culture.${k.culture}`))?.banner ?? OUTLAW }} settings={settings} onPause={() => setSystem(true)} touch={touch} />}
           {fight && curtain && <BattleCurtain s={s} setup={fight.setup} leaving={curtain === 'leaving'} />}
           {live && fight?.kind !== 'quick' && !talkState && !report && !system && <TutorialTracker low={!!panel || !!fight} />}
           {verdict && <Modal title={verdict.title} name="verdict" foot={<><Btn data-verdict-end primary={!verdict.next} onClick={verdict.then}>{t(fight?.kind === 'tournament' && verdict.next ? 'verdict.cashOut' : 'ui.continue')}</Btn>{verdict.next && <Btn primary data-verdict-next onClick={() => { const n = verdict.next!; setVerdict(null); n(); }}>{t(fight?.kind === 'tournament' ? 'verdict.nextRound' : 'verdict.again')}</Btn>}</>}><p className="text-sm leading-relaxed text-main">{verdict.body}</p></Modal>}

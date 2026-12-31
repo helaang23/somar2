@@ -34,26 +34,34 @@ function settle(list: ProjectedMarker[], panels: DOMRect[], small: boolean): Pro
   });
   return out;
 }
+const place = (m: ProjectedMarker): string => `translate(${m.x}px, ${m.y}px) translate(-50%,-100%)`;
 /** Plates over towns and hosts, moved straight on the DOM so the map stays smooth. */
 export const Markers: React.FC<{ feed: React.RefObject<((m: ProjectedMarker[]) => void) | null>; onPlace: (id: string) => void; onParty: (id: string) => void; onBattle: (id: string) => void }> = ({ feed, onPlace, onParty, onBattle }) => {
   const g = useGame();
   const { s } = g;
   const [list, setList] = useState<ProjectedMarker[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  const shown = useRef('');
   const panels = useRef<{ at: number; rects: DOMRect[] }>({ at: 0, rects: [] });
   useEffect(() => {
     feed.current = (m) => {
       const now = performance.now();
       if (now - panels.current.at > 400) panels.current = { at: now, rects: [...document.querySelectorAll('[data-screen=map] .bronze-frame, [data-tutorial], [data-tut=enter-near]:not([data-marker]), [data-corner]')].map((e) => e.getBoundingClientRect()) };
-      setList(settle(m, panels.current.rects, window.innerHeight < 500));
+      const next = settle(m, panels.current.rects, window.innerHeight < 500);
+      // The same plates as before only move: no need to draw them again
+      const key = next.map((x) => `${x.kind}${x.id}|${x.label ?? ''}|${x.count ?? ''}|${x.kingdom ?? ''}|${x.siege ? 1 : 0}${x.raided ? 1 : 0}${x.isEnemy ? 1 : 0}`).join('\n');
+      const plates = root.current?.children;
+      if (key === shown.current && plates?.length === next.length) next.forEach((x, i) => { (plates[i] as HTMLElement).style.transform = place(x); });
+      else { shown.current = key; setList(next); }
     };
     return () => { feed.current = null; };
   }, [feed]);
   const color = (k?: string): string => (k === 'player' ? s.hero.banner.primaryColor : s.kingdoms.find((x) => x.id === k)?.banner.primaryColor ?? '#5A4030');
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+    <div ref={root} className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
       {list.map((m) => {
         if (m.kind === 'battle' || m.kind === 'quest') return (
-          <button key={`${m.kind}${m.id}`} data-marker={m.id} data-kind={m.kind} title={m.kind === 'battle' ? t('hud.battle', { n: m.count ?? 0 }) : t(s.quests.find((q) => q.id === m.id)?.title.k ?? 'nav.quests', s.quests.find((q) => q.id === m.id)?.title.p)} onClick={() => (m.kind === 'battle' ? onBattle(m.id) : g.open('quests'))} className="pointer-events-auto absolute left-0 top-0" style={{ transform: `translate(${m.x}px, ${m.y}px) translate(-50%,-100%)` }}>
+          <button key={`${m.kind}${m.id}`} data-marker={m.id} data-kind={m.kind} title={m.kind === 'battle' ? t('hud.battle', { n: m.count ?? 0 }) : t(s.quests.find((q) => q.id === m.id)?.title.k ?? 'nav.quests', s.quests.find((q) => q.id === m.id)?.title.p)} onClick={() => (m.kind === 'battle' ? onBattle(m.id) : g.open('quests'))} className="pointer-events-auto absolute left-0 top-0" style={{ transform: place(m) }}>
             {m.kind === 'battle' ? <span className="flex animate-pulse items-center gap-1 rounded-sm border border-foe bg-[#46160F]/90 px-2 py-1 text-xs font-bold text-gold"><Swords size={14} />{m.count}</span> : <span className={`flex h-6 w-6 items-center justify-center rounded-full border-2 text-sm font-bold ${m.isEnemy ? 'border-gold bg-ink text-gold' : 'border-ally bg-[#1C2A15] text-pos'}`}>{m.isEnemy ? '!' : '✓'}</span>}
           </button>
         );
@@ -64,7 +72,7 @@ export const Markers: React.FC<{ feed: React.RefObject<((m: ProjectedMarker[]) =
         const tut = party ? (foe && near && p!.kind === 'bandit' && p!.size <= 4 ? 'attack-party' : undefined) : (() => { const f = townById(s, m.id); return f && Math.hypot(f.x - s.partyX, f.z - s.partyZ) < 14 ? 'enter-near' : undefined; })();
         const old = party ? undefined : townById(s, m.id)?.formerNames;
         return (
-          <button key={m.id} title={old?.length ? t('hud.former', { name: m.label ?? '', old: old.join(', ') }) : undefined} data-tut={tut} data-marker={m.id} onClick={() => (party ? onParty(m.id) : onPlace(m.id))} className="pointer-events-auto absolute left-0 top-0 whitespace-nowrap" style={{ transform: `translate(${m.x}px, ${m.y}px) translate(-50%,-100%)` }}>
+          <button key={m.id} title={old?.length ? t('hud.former', { name: m.label ?? '', old: old.join(', ') }) : undefined} data-tut={tut} data-marker={m.id} onClick={() => (party ? onParty(m.id) : onPlace(m.id))} className="pointer-events-auto absolute left-0 top-0 whitespace-nowrap" style={{ transform: place(m) }}>
             {party ? (
               <span className="flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[11px] leading-tight shade" style={{ borderColor: foe ? '#C95D47' : '#6B522D', background: foe ? 'rgba(70,22,18,.82)' : 'rgba(28,21,15,.78)' }}><i className="h-2 w-2 rounded-full" style={{ background: color(m.kingdom) }} />{label(m.label ?? '')} <b className="tabular-nums">{m.count}</b></span>
             ) : (

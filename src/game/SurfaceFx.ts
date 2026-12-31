@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FOG_FALLOFF, IS_SOFTWARE_GL, type SurfaceProfile } from './GraphicsProfile';
-import { bindWorldUniforms, patchMaterial } from './materials';
+import { bindWorldUniforms, lean, matte, patchMaterial } from './materials';
 import { NOISE_GLSL } from './noise';
 
 /** Live strengths, shared by every patched material: a change of tier needs no rebuild of the scene. */
@@ -68,8 +68,10 @@ const KIND: Record<Kind, number> = { stone: 0, wood: 1, roof: 2, plaster: 3, met
  */
 export function weathered(mat: THREE.MeshStandardMaterial, kind: Kind, height?: THREE.Texture): THREE.MeshStandardMaterial {
   if (IS_SOFTWARE_GL) return mat;
-  const relief = !!height && !!mat.map;
-  return patchMaterial(mat, `weather-${kind}${relief ? '-relief' : ''}`, (shader) => {
+  const relief = !!height && !!mat.map && !lean.on;
+  // On phones one octave of grain instead of three
+  const noise = lean.on ? 'nValue' : 'nFbm';
+  return patchMaterial(kind === 'metal' ? mat : matte(mat), `weather-${kind}${relief ? '-relief' : ''}`, (shader) => {
     Object.assign(shader.uniforms, fx, height ? { tHeight: { value: height } } : {});
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aBake;\nvarying float vBake;\nvarying vec3 vFxPos, vFxNrm;')
@@ -136,7 +138,7 @@ export function weathered(mat: THREE.MeshStandardMaterial, kind: Kind, height?: 
           vec3 wn = normalize(vFxNrm);
           vec2 side = abs(wn.x) > abs(wn.z) ? vFxPos.zy : vFxPos.xy;
           vec2 q = wn.y > 0.7 ? vFxPos.xz : side;
-          float broad = nFbm(q * 0.42 + 3.7), fine = nFbm(q * 2.3 + 9.1);
+          float broad = ${noise}(q * 0.42 + 3.7), fine = ${noise}(q * 2.3 + 9.1);
           float upright = 1.0 - smoothstep(0.35, 0.8, abs(wn.y));
           float foot = upright * smoothstep(1.3, 0.0, vFxPos.y + (fine - 0.5) * 0.9) * step(-0.6, vFxPos.y);
           float streak = upright * smoothstep(0.52, 0.8, nValue(vec2(side.x * 2.6, side.y * 0.22))) * smoothstep(0.35, 0.65, broad);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { fbm, mulberry32 } from './noise';
-import { KEEP_NORMAL, TRANSLUCENCY, bindWorldUniforms, patchMaterial } from './materials';
+import { bindWorldUniforms, KEEP_NORMAL, lean, matte, patchMaterial, TRANSLUCENCY } from './materials';
 import type { ProceduralTextureSet } from './textures';
 
 export type TreeKind = 'pine' | 'oak';
@@ -206,7 +206,7 @@ function buildRock(seed: number): THREE.BufferGeometry {
 
 function createLeafMaterial(map: THREE.Texture, sway: number, height: number): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.88, metalness: 0 });
-  return patchMaterial(mat, `leaf-${sway}-${height}`, (shader) => {
+  return patchMaterial(matte(mat), `leaf-${sway}-${height}`, (shader) => {
     bindWorldUniforms(shader);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uTime, uWind;\nuniform vec2 uWindDir;')
@@ -259,7 +259,9 @@ function instanced(geo: THREE.BufferGeometry, mat: THREE.Material, items: readon
 }
 
 /** Splits placements into world cells so off-screen groves are frustum culled as a unit. */
-function cells(items: readonly Placement[], size: number): Placement[][] {
+function cells(items: readonly Placement[], span: number): Placement[][] {
+  // Every cell is a draw call or two; phones would rather push a few more trees than ask more often
+  const size = lean.on ? span * 2.2 : span;
   const map = new Map<string, Placement[]>();
   items.forEach((it) => {
     const k = `${Math.floor(it.x / size)}|${Math.floor(it.z / size)}`;
@@ -312,7 +314,7 @@ export class FoliageLibrary {
     }
     const trunkGeo = buildTrunk(kind);
     const crownGeo = buildCrown(kind);
-    const trunkMat = new THREE.MeshStandardMaterial({ map: this.tex.oakMap, normalMap: this.tex.oakNormal, roughness: 0.95, metalness: 0, color: kind === 'pine' ? 0x9a7c62 : 0x8c7a66 });
+    const trunkMat = matte(new THREE.MeshStandardMaterial({ map: this.tex.oakMap, normalMap: lean.on ? null : this.tex.oakNormal, roughness: 0.95, metalness: 0, color: kind === 'pine' ? 0x9a7c62 : 0x8c7a66 }));
     const leafMat = createLeafMaterial(this.leaves[kind], kind === 'pine' ? 0.32 : 0.4, 6);
     const base = opts.snow ? 0xaebcc0 : kind === 'pine' ? 0x54693e : 0x7f8a48;
     cells(items, cell).forEach((c) => {
@@ -346,7 +348,7 @@ export class FoliageLibrary {
 
   public addRocks(parent: THREE.Object3D, items: Placement[], color: THREE.ColorRepresentation): void {
     if (items.length === 0) return;
-    const mat = new THREE.MeshStandardMaterial({ map: this.tex.leatherRough, normalMap: this.tex.leatherNormal, normalScale: new THREE.Vector2(1.6, 1.6), roughness: 0.93, metalness: 0 });
+    const mat = matte(new THREE.MeshStandardMaterial({ map: this.tex.leatherRough, normalMap: this.tex.leatherNormal, normalScale: new THREE.Vector2(1.6, 1.6), roughness: 0.93, metalness: 0 }));
     for (let v = 0; v < 3; v++) {
       const mine = items.filter((_, i) => i % 3 === v);
       if (mine.length === 0) continue;

@@ -16,6 +16,7 @@ import {
 import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, wearsOver, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
 import type { CharacterSurfaces } from './SurfaceArrays';
 import { createCharacterMaterial, type Tint } from './CharacterMaterial';
+import { lean } from './materials';
 import { RIDER_ROOT, boneInverses, createBones, type RigKind } from './CharacterSkeleton';
 import type { GlbLibrary, GlbRig } from './GlbAssets';
 import type { FormSet } from '../data/styleGuides';
@@ -666,7 +667,7 @@ export class CharacterRig {
   public update(frameDt: number, m: Motion): void {
     // Distant bodies animate at a lower rate; elapsed time is carried over, never dropped
     this.pendingDt += frameDt;
-    const every = m.distance > 70 ? 4 : m.distance > 38 ? 2 : 1;
+    const every = lean.on ? (m.distance > 30 ? 2 : m.distance > 14 ? 3 : m.distance > 7 ? 2 : 1) : m.distance > 70 ? 4 : m.distance > 38 ? 2 : 1;
     if (every > 1 && ++this.tick % every !== 0) return;
     const dt = Math.min(this.pendingDt, 0.1);
     this.pendingDt = 0;

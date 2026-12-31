@@ -31,6 +31,31 @@ export function patchMaterial<T extends THREE.Material>(material: T, key: string
   return material;
 }
 
+/** Set once at start-up on phones: things that do not shine are then lit without the parts nobody would see. */
+export const lean = { on: false };
+
+/**
+ * Earth, leaves, plaster and rough stone reflect next to nothing, yet the stock lighting works out a
+ * highlight for every light and two more lookups for the sky. This keeps the diffuse half only, at the
+ * same brightness; what is no longer read is dropped by the shader compiler.
+ */
+export function matte<T extends THREE.Material>(material: T): T {
+  if (!lean.on) return material;
+  const args = 'const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight';
+  return patchMaterial(material, 'matte', (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_pars_fragment>', /* glsl */ `#include <lights_physical_pars_fragment>
+      void matteDirect(const in IncidentLight directLight, ${args}) { reflectedLight.directDiffuse += saturate(dot(geometryNormal, directLight.direction)) * directLight.color * BRDF_Lambert(material.diffuseContribution); }
+      void matteSky(const in vec3 irradiance, ${args}) { reflectedLight.indirectDiffuse += irradiance * BRDF_Lambert(material.diffuseContribution); }
+      void matteGloss(const in vec3 radiance, const in vec3 clearcoatRadiance, ${args}) {}
+      #undef RE_Direct
+      #undef RE_IndirectDiffuse
+      #undef RE_IndirectSpecular
+      #define RE_Direct matteDirect
+      #define RE_IndirectDiffuse matteSky
+      #define RE_IndirectSpecular matteGloss`);
+  });
+}
+
 /** Foliage and cloth are lit the same from both sides, so undo the back-face normal flip. */
 export const KEEP_NORMAL = /* glsl */ `
   #include <normal_fragment_begin>
@@ -128,7 +153,7 @@ export function createClothMaterial(
  */
 export function createPavingMaterial(tex: ProceduralTextureSet): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({ map: tex.paveMap, normalMap: tex.paveNormal, normalScale: new THREE.Vector2(0.9, 0.9), roughnessMap: tex.paveMask, roughness: 1, metalness: 0, vertexColors: true });
-  return patchMaterial(mat, 'paving', (shader) => {
+  return patchMaterial(matte(mat), 'paving', (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 aWear;\nvarying vec2 vWear, vPave;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWear = aWear;\nvPave = (modelMatrix * vec4(position, 1.0)).xz;');

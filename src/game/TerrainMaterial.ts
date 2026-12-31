@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { TerrainArrays } from './SurfaceArrays';
 import { IS_SOFTWARE_GL } from './lighting';
-import { bindWorldUniforms, patchMaterial } from './materials';
+import { bindWorldUniforms, matte, patchMaterial } from './materials';
 import { NOISE_GLSL } from './noise';
 import { fx } from './SurfaceFx';
 
@@ -14,7 +14,7 @@ export function createTerrainMaterial(
   opts: { rich: boolean; pocket?: boolean; snowLine: number; tile: number; grassTint?: THREE.ColorRepresentation }
 ): THREE.Material {
   if (IS_SOFTWARE_GL) return createFlatTerrainMaterial(arrays, opts);
-  const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+  const mat = matte(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 }));
   const uniforms = {
     tAlbedo: { value: arrays.albedo },
     tDetail: { value: arrays.detail },
@@ -50,18 +50,13 @@ export function createTerrainMaterial(
         ${NOISE_GLSL}
 
         struct Ground { vec4 albedo; vec4 detail; };
-        #ifdef POCKET
-          // One mip level worked out per pixel: far cheaper on phones than explicit gradients, and crisper
-          float tLod;
-          #define GRAB(tex, uv, layer, gx, gy) textureLod(tex, vec3(uv, layer), tLod)
-        #else
-          #define GRAB(tex, uv, layer, gx, gy) textureGrad(tex, vec3(uv, layer), gx, gy)
-        #endif
+        // One mip level worked out per pixel: far cheaper on phones than explicit gradients, and crisper
+        float tLod;
         // Explicit gradients keep mip selection valid inside the weight branches
         Ground planar(float layer, vec2 uv, vec2 gx, vec2 gy) {
           Ground g;
-          g.albedo = GRAB(tAlbedo, uv, layer, gx, gy);
-          g.detail = GRAB(tDetail, uv, layer, gx, gy);
+          g.albedo = textureGrad(tAlbedo, vec3(uv, layer), gx, gy);
+          g.detail = textureGrad(tDetail, vec3(uv, layer), gx, gy);
           #ifdef RICH_TERRAIN
             // A second, rotated and larger scale hides the repeat
             const mat2 R = mat2(0.342, -0.940, 0.940, 0.342);
@@ -117,6 +112,35 @@ export function createTerrainMaterial(
 
         vec4 acc = vec4(0.0);
         vec3 det = vec3(0.0);
+        vec3 bump = vec3(0.0);
+        #ifdef POCKET
+          // The two strongest layers carry the picture. Each counts for what it has over the third, so
+          // they change places without a seam; the ground costs three lookups wherever one stands.
+          float kk[6] = float[6](kGrass, kPath, kRock, kMoss, kSand, kSnow);
+          const float scale[6] = float[6](1.0, 1.0, 0.55, 1.0, 0.6, 0.5);
+          int top = 0, next = 0;
+          float a1 = -1.0, a2 = -1.0, a3 = 0.0;
+          for (int i = 0; i < 6; i++) {
+            float k = kk[i];
+            if (k > a1) { a3 = a2; a2 = a1; next = top; a1 = k; top = i; } else if (k > a2) { a3 = a2; a2 = k; next = i; } else if (k > a3) a3 = k;
+          }
+          a3 = max(a3, 0.0);
+          float second = max(a2 - a3, 0.0) / max(a1 + a2 - 2.0 * a3, 1e-3);
+          // Cliffs are read along the face they show most of
+          vec3 an = abs(wN);
+          vec2 face = an.y > 0.72 ? vWPos.xz : an.x > an.z ? vWPos.zy : vWPos.xy;
+          vec2 uv1 = (top == 2 ? face * uTile : gUv) * scale[top];
+          acc = textureLod(tAlbedo, vec3(uv1, float(top)), tLod);
+          vec4 d1 = textureLod(tDetail, vec3(uv1, float(top)), tLod);
+          if (top == 0) acc.rgb *= uGrassTint;
+          if (second > 0.02) {
+            vec4 more = textureLod(tAlbedo, vec3((next == 2 ? face * uTile : gUv) * scale[next], float(next)), tLod);
+            if (next == 0) more.rgb *= uGrassTint;
+            acc = mix(acc, more, second);
+          }
+          det = vec3(d1.zw, 0.0);
+          bump = vec3(d1.x * 2.0 - 1.0, 0.0, 1.0 - d1.y * 2.0) * (1.0 - second * 0.5);
+        #else
         vec2 nrm = vec2(0.0);
         Ground g;
         if (kGrass > 0.01) { g = planar(0.0, gUv, gX, gY); g.albedo.rgb *= uGrassTint; acc += g.albedo * kGrass; nrm += (g.detail.xy * 2.0 - 1.0) * kGrass; det += vec3(g.detail.zw, 0.0) * kGrass; }
@@ -125,7 +149,7 @@ export function createTerrainMaterial(
         if (kSand > 0.01) { g = planar(4.0, gUv * 0.6, gX * 0.6, gY * 0.6); acc += g.albedo * kSand; nrm += (g.detail.xy * 2.0 - 1.0) * kSand; det += vec3(g.detail.zw, 0.0) * kSand; }
         if (kSnow > 0.01) { g = planar(5.0, gUv * 0.5, gX * 0.5, gY * 0.5); acc += g.albedo * kSnow; nrm += (g.detail.xy * 2.0 - 1.0) * kSnow; det += vec3(g.detail.zw, 0.0) * kSnow; }
 
-        vec3 bump = vec3(nrm.x, 0.0, -nrm.y);
+        bump = vec3(nrm.x, 0.0, -nrm.y);
         if (kRock > 0.01) {
           #ifdef RICH_TERRAIN
             // Triplanar projection: cliffs sample along their own face, so nothing stretches
@@ -147,18 +171,12 @@ export function createTerrainMaterial(
                     + vec3(dZ.x * 2.0 - 1.0, dZ.y * 2.0 - 1.0, 0.0) * tw.z;
             acc += rA * kRock; bump += rN * kRock * 1.2;
             det += vec3((dX.zw * tw.x + dY.zw * tw.y + dZ.zw * tw.z), 0.0) * kRock;
-          #elif defined(POCKET)
-            // Cliffs along their own face, each side one lookup
-            vec3 tw = pow(abs(wN), vec3(6.0)); tw /= tw.x + tw.y + tw.z;
-            vec3 p = vWPos * uTile * 0.55;
-            vec4 rA = textureLod(tAlbedo, vec3(p.zy, 2.0), tLod) * tw.x + textureLod(tAlbedo, vec3(p.xz, 2.0), tLod) * tw.y + textureLod(tAlbedo, vec3(p.xy, 2.0), tLod) * tw.z;
-            acc += rA * kRock; det += vec3(0.9, 0.55 + 0.45 * rA.a, 0.0) * kRock;
-            bump += (rA.a - 0.5) * wN.zyx * kRock * 0.5;
           #else
             g = planar(2.0, gUv * 0.55, gX * 0.55, gY * 0.55); acc += g.albedo * kRock; det += vec3(g.detail.zw, 0.0) * kRock;
             bump += vec3(g.detail.x * 2.0 - 1.0, 0.0, 1.0 - g.detail.y * 2.0) * kRock;
           #endif
         }
+        #endif
 
         // Metres-wide light and dark drifts keep large fields from looking printed
         acc.rgb *= 0.8 + 0.4 * broad;
@@ -280,4 +298,40 @@ export function buildTerrainGeometry(
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeBoundingSphere();
   return geo;
+}
+
+/**
+ * Cuts one big grid into `n` by `n` pieces that share its vertices, so whatever lies outside the view is
+ * never sent through the vertex shader. The original stays, unseen, for picking.
+ */
+export function tileMesh(mesh: THREE.Mesh, n: number, parent: THREE.Object3D): void {
+  const g = mesh.geometry;
+  const p = g.attributes.position;
+  const src = g.index!.array;
+  g.computeBoundingBox();
+  const { min, max } = g.boundingBox!;
+  const at = (v: number, lo: number, hi: number): number => Math.min(n - 1, Math.max(0, Math.floor(((v - lo) / Math.max(1e-6, hi - lo)) * n)));
+  const lists: number[][] = Array.from({ length: n * n }, () => []);
+  for (let i = 0; i < src.length; i += 3) {
+    const a = src[i];
+    lists[at(p.getZ(a), min.z, max.z) * n + at(p.getX(a), min.x, max.x)].push(a, src[i + 1], src[i + 2]);
+  }
+  const v = new THREE.Vector3();
+  lists.forEach((l) => {
+    if (!l.length) return;
+    const part = new THREE.BufferGeometry();
+    Object.entries(g.attributes).forEach(([k, x]) => part.setAttribute(k, x));
+    part.setIndex(l);
+    const box = new THREE.Box3();
+    l.forEach((k) => box.expandByPoint(v.fromBufferAttribute(p, k)));
+    part.boundingBox = box;
+    part.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    const m = new THREE.Mesh(part, mesh.material);
+    m.receiveShadow = mesh.receiveShadow;
+    m.castShadow = mesh.castShadow;
+    m.renderOrder = mesh.renderOrder;
+    m.name = mesh.name;
+    parent.add(m);
+  });
+  mesh.visible = false;
 }

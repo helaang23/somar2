@@ -1,6 +1,7 @@
 /** Battle scale, waves, war reactions, keep fights and board games, with the game's own rules. Run: npx tsx scripts/verify-battle.mts */
 import { MAX_TOTAL_ACTORS, WaveEngine, allocate, muster, type Camp, type ReserveMan } from '../src/game/battleScaleEngine';
 import { FALL, FallenField, fallenY, lifeOf } from '../src/game/Fallen';
+import { fightsFreely, flankStep, guardOffset, strayCost } from '../src/game/battleTactics';
 import { seeded } from '../src/game/battleSim';
 import { createInitialHero, createNewCampaign } from '../src/core/setup';
 import { RULE_PRESETS } from '../src/core/rules';
@@ -146,6 +147,18 @@ const walk = (d: string): void => readdirSync(d).forEach((n) => { const p = `${d
 walk('src');
 const gore = files.flatMap((p) => { const m = readFileSync(p, 'utf8').match(/\b(blood(y|ied|stain\w*)|gore|gory|dismember\w*|decapitat\w*|entrails|berdarah|usus|mutilasi)\b/gi); return m ? [`${p}: ${[...new Set(m)].join(',')}`] : []; });
 check('clean combat', !gore.length, gore.slice(0, 6).join(' | ') || `${files.length} files, no gore words`);
+
+// Orders
+{
+  const ring = (n: number, r: number): number[] => Array.from({ length: n }, (_, i) => { const o = guardOffset(i, n, false, r); return Math.hypot(o.side, o.ahead); });
+  check('guard ring', Math.min(...ring(4, 0)) > 3 && Math.min(...ring(20, 1)) > Math.max(...ring(20, 0)) + 1, 'room for the commander, one ring outside another');
+  const mark = { x: 10, z: 0, alive: true };
+  check('attack my target', fightsFreely('focus') && !fightsFreely('stop') && strayCost(mark, 12, 3) === 0 && strayCost(mark, -20, 0) > 20 && strayCost(null, 0, 0) === 0, 'the marked division comes first');
+  const at = { x: 0, z: 30 };
+  let steps = 0;
+  for (; steps < 60; steps++) { const to = flankStep(at, { x: 0, z: -30 }, Math.PI, 1, 90); if (to.ready) break; const d = Math.hypot(to.x - at.x, to.z - at.z); at.x += ((to.x - at.x) / d) * 3; at.z += ((to.z - at.z) / d) * 3; }
+  check('flank', steps < 40 && Math.abs(at.x) > 18, `beside the enemy after ${steps * 3} m, ${Math.abs(at.x).toFixed(0)} m wide`);
+}
 
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED');
 process.exit(bad ? 1 : 0);

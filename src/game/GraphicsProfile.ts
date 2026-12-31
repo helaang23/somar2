@@ -77,6 +77,8 @@ export interface QualitySpec {
   /** Sharpest pixel ratio, and how far it may fall when the frame rate needs help. */
   dpr: number;
   dprFloor: number;
+  /** Where a device nothing is known about begins; it climbs from there if it can. */
+  dprStart?: number;
   /**
    * Built for a phone's tile-based GPU: one pass straight to the screen with the grade folded into
    * the tone curve, cheap texture lookups, and a sun shadow that is not redrawn every frame.
@@ -158,9 +160,9 @@ export function getQualitySpec(preset: QualityPreset): QualitySpec {
   }
   if (mobile && tier !== 'ultra') {
     spec = {
-      ...spec, pocket: true, dprFloor: Math.min(spec.dpr, 1.2), shadowEvery: tier === 'high' ? 2 : 3, post: false, msaa: 0, raySteps: 0, reflectionScale: 0, physical: false,
+      ...spec, pocket: true, dprFloor: Math.min(spec.dpr, 1.2), dprStart: Math.min(spec.dpr, tier === 'high' ? 2 : 1.6), shadowEvery: tier === 'high' ? 2 : 3, post: false, msaa: 0, raySteps: 0, reflectionScale: 0, physical: false,
       cascades: 1, shadowSize: tier === 'low' ? 1024 : 1536, shadowFar: tier === 'high' ? 80 : 62, fogDensity: spec.fogDensity * 0.82,
-      maxActiveUnits: tier === 'high' ? 24 : tier === 'medium' ? 16 : 10, maxFallen: 6, grassBlades: tier === 'high' ? 14000 : tier === 'medium' ? 9000 : 3500,
+      maxActiveUnits: tier === 'high' ? 22 : tier === 'medium' ? 13 : 9, maxFallen: 6, grassBlades: tier === 'high' ? 14000 : tier === 'medium' ? 8000 : 3500,
       treeCount: Math.min(spec.treeCount, 0.8), fx: { ...spec.fx, parallax: FX.low.parallax }, air: { ...spec.air, ssao: AIR.low.ssao, shafts: 0, rayScale: 0 },
     };
   }

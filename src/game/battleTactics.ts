@@ -15,6 +15,35 @@ export interface SquadState {
   holdFire: boolean;
   /** Front in metres drawn by the commander; unset lets the formation choose. */
   width?: number;
+  /** The enemy pointed out by a `focus` order. */
+  mark?: Mark | null;
+  /** Which way round a `flank` order goes: 1 = the enemy's left as we see it. */
+  wing?: 1 | -1;
+}
+export interface Mark { x: number; z: number; alive: boolean }
+
+/** Orders under which every man picks his own fight instead of keeping his place. */
+export const fightsFreely = (o: OrderType): boolean => o === 'charge' || o === 'focus';
+
+/** Extra distance a man under `focus` imagines to anyone who does not stand near the marked enemy. */
+export const strayCost = (mark: Mark | null | undefined, x: number, z: number): number => (mark && Math.hypot(x - mark.x, z - mark.z) > 9 ? 30 : 0);
+
+/** Place in the ring around a guarded man; `ring` keeps several divisions from standing in one another. */
+export function guardOffset(i: number, n: number, mounted: boolean, ring: number): { side: number; ahead: number } {
+  const o = slotOffset('circle', i, n, mounted);
+  const r = Math.max(0.01, Math.hypot(o.side, o.ahead));
+  const k = (Math.max(3.2, r) + ring * 2.6) / r;
+  return { side: o.side * k, ahead: o.ahead * k };
+}
+
+/** Where a flanking division heads next, and whether it stands beside the enemy and may go in. */
+export function flankStep(from: { x: number; z: number }, foe: { x: number; z: number }, facing: number, wing: 1 | -1, half: number): { x: number; z: number; ready: boolean } {
+  const wide = Math.min(30, half * 0.5);
+  const keep = (v: number): number => Math.max(-half + 6, Math.min(half - 6, v));
+  const side = slotAt({ x: foe.x, z: foe.z, yaw: facing }, { side: wing * wide, ahead: 0 });
+  const x = keep(side.x);
+  const z = keep(side.z);
+  return { x, z, ready: Math.hypot(x - from.x, z - from.z) < 9 };
 }
 
 export interface FormationRule {

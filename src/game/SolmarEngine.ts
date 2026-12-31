@@ -51,8 +51,7 @@ import {
 } from '../data/world';
 import { voice } from '../audio/voiceEngine';
 import {
-  FORMATION_RULES, ROUT_AT, SQUADS, captainDrill, commanderPlan, hostMorale, slotAt, slotOffset, type Squad, type SquadState,
-} from './battleTactics';
+  FORMATION_RULES, ROUT_AT, SQUADS, captainDrill, commanderPlan, hostMorale, slotAt, slotOffset, type Squad, type SquadState, fightsFreely, flankStep, guardOffset, strayCost } from './battleTactics';
 import { heroLook, npcLook } from './characterEquipmentSync';
 import { HEADS, hashSeed, soldierScale } from '../three/faceDna';
 import { BACKSTAB,
@@ -71,9 +70,9 @@ import { FoliageLibrary, mergeStatic, scatter, type Placement } from './Foliage'
 import type { GlbLibrary } from './GlbAssets';
 import { GrassSystem, MAX_BENDERS, type GrassBender, type GrassField } from './GrassSystem';
 import { music } from '../audio/musicEngine';
-import { FramePacer } from './FramePacer';
+import { FramePacer, type Pace } from './FramePacer';
 import { IS_SOFTWARE_GL, SceneLighting, isMobileViewport, resolveGraphics, type QualitySpec } from './lighting';
-import { worldUniforms } from './materials';
+import { worldUniforms, lean } from './materials';
 import {
   PropKit,
   buildArenaStands,
@@ -94,7 +93,7 @@ import { CombatParticles, createDustMotes } from './Particles';
 import { PostPipeline } from './PostPipeline';
 import { createCharacterSurfaces, createTerrainArrays, type CharacterSurfaces, type TerrainArrays } from './SurfaceArrays';
 import { buildFooting } from './footing';
-import { buildTerrainGeometry, createTerrainMaterial } from './TerrainMaterial';
+import { buildTerrainGeometry, createTerrainMaterial, tileMesh } from './TerrainMaterial';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { WaterSurface } from './WaterSurface';
 
@@ -636,6 +635,7 @@ export class SolmarEngine {
     this.settings = settings;
     this.input = new InputManager();
     this.spec = resolveGraphics(settings);
+    lean.on = this.spec.pocket;
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !IS_SOFTWARE_GL,
@@ -643,7 +643,7 @@ export class SolmarEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.setTone();
-    this.pacer = new FramePacer(settings.fpsTarget, this.spec.dpr, this.spec.dprFloor);
+    this.pacer = new FramePacer(settings.fpsTarget, this.spec.dpr, this.spec.dprFloor, this.spec.dprStart);
     this.renderer.setPixelRatio(this.pacer.ratio);
     this.renderer.shadowMap.enabled = !IS_SOFTWARE_GL;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -731,7 +731,7 @@ export class SolmarEngine {
     const moodChanged = settings.timeMood !== this.settings.timeMood;
     this.settings = settings;
     this.spec = resolveGraphics(settings);
-    this.pacer.configure(settings.fpsTarget, this.spec.dpr, this.spec.dprFloor);
+    if (this.pacer.configure(settings.fpsTarget, this.spec.dpr, this.spec.dprFloor)) this.resumePace();
     this.renderer.setPixelRatio(this.pacer.ratio);
     this.shedLoad();
     this.setTone();
@@ -776,8 +776,27 @@ export class SolmarEngine {
   private readonly pacer: FramePacer;
   private shadowTick = 0;
   private paceDue = false;
+  /** Frames drawn since the scene was built. */
+  private sceneFrame = 0;
+  /** What this device managed in each kind of scene, so the next visit starts there instead of stuttering its way down again. */
+  private paces: Record<string, Pace> = {};
+  private get paceKey(): string { return `${this.settings.quality}|${this.settings.fpsTarget}|${this.spec.dpr}`; }
+  private resumePace(): void {
+    if (!this.spec.pocket) return;
+    try {
+      const kept = JSON.parse(localStorage.getItem('solmar_pace') ?? 'null') as { key: string; paces: Record<string, Pace> } | null;
+      this.paces = kept?.key === this.paceKey ? kept.paces : {};
+    } catch { this.paces = {}; }
+    this.pacer.resume(this.paces[this.mode]);
+  }
+  private keepPace(): void {
+    if (!this.spec.pocket) return;
+    this.paces[this.mode] = this.pacer.pace;
+    try { localStorage.setItem('solmar_pace', JSON.stringify({ key: this.paceKey, paces: this.paces })); } catch { /* a full store only means learning it again */ }
+  }
   /** The frame rate asked for a softer or sharper picture, or for less to draw. */
   private applyPace(): void {
+    this.keepPace();
     if (this.renderer.getPixelRatio() !== this.pacer.ratio) this.renderer.setPixelRatio(this.pacer.ratio);
     if (this.shedLoad()) { this.configureShadows(); this.rebuildGrass(); }
   }
@@ -950,6 +969,14 @@ export class SolmarEngine {
     this.clearModeScene();
     this.outdoor = outdoor;
     this.shadowReach = shadowReach;
+    this.sceneFrame = 0;
+    if (mode === 'battle') this.frameNo = 0;
+    if (this.spec.pocket) {
+      this.resumePace();
+      this.paceDue = false;
+      if (this.renderer.getPixelRatio() !== this.pacer.ratio) this.renderer.setPixelRatio(this.pacer.ratio);
+      this.shedLoad();
+    }
     this.configureShadows();
   }
 
@@ -994,7 +1021,7 @@ export class SolmarEngine {
     this.grass?.dispose();
     this.grass = null;
     if (grassBlades < 100) return;
-    this.grass = new GrassSystem(this.grassField, grassBlades, grassRadius);
+    this.grass = new GrassSystem(this.grassField, grassBlades, grassRadius, this.spec.pocket ? 14 : 7);
     this.scene.add(this.grass.group);
     this.lighting.adopt(this.grass.group);
   }
@@ -1604,12 +1631,13 @@ export class SolmarEngine {
     terrain.name = 'campaignGround';
     this.campaignGroundMesh = terrain;
     this.modeRoot.add(terrain);
+    if (this.spec.pocket) tileMesh(terrain, 6, this.modeRoot);
     this.modeRoot.add(buildFooting(state.settlements.map((f) => (f.type === 'village' ? { x: f.x, z: f.z, r: 2.5 } : { x: f.x, z: f.z, w: 6.4 * (f.type === 'castle' ? 0.82 : f.type === 'port' ? 1.2 : 1.1), d: 6.4 * (f.type === 'castle' ? 0.82 : f.type === 'port' ? 1.2 : 1.1) })), (x, z) => Math.max(SEA_LEVEL + 0.12, getCampaignHeight(x, z)), { reach: 1.5, strength: 0.5, lift: 0.05 }));
 
     this.water = new WaterSurface({
       rings: false,
       half: WORLD_HALF_SIZE * 1.5,
-      segments: 200,
+      segments: this.spec.pocket ? 110 : 200,
       level: SEA_LEVEL,
       normalMap: this.textures.waterNormal,
       ripple: 0.2,
@@ -1688,7 +1716,7 @@ export class SolmarEngine {
     const s = this.campaignState;
     const far = this.farTowns;
     if (!s || !far) return;
-    const R = this.spec.tier === 'low' ? 62 : 86;
+    const R = this.spec.pocket ? 60 : this.spec.tier === 'low' ? 62 : 86;
     const { x: cx, z: cz } = this.campaignCamFocus;
     const near = s.settlements.map((f) => ({ f, d: Math.hypot(f.x - cx, f.z - cz) })).filter((x) => x.d < R).sort((a, b) => a.d - b.d);
     const keep = new Set(near.map((x) => x.f.id));
@@ -1710,6 +1738,13 @@ export class SolmarEngine {
       const mini = buildSettlementMiniature(this.kit, f, s.kingdoms.find((k) => k.id === f.ownerKingdom)?.banner ?? s.hero.banner);
       mini.position.set(f.x, Math.max(SEA_LEVEL + 0.15, getCampaignHeight(f.x, f.z)), f.z);
       mini.userData = { settlementId: f.id, owner: f.ownerKingdom };
+      mini.traverse((o) => {
+        o.updateMatrix();
+        o.matrixAutoUpdate = false;
+        // Doors, windows and flags throw no shadow anyone would miss from up here
+        const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+        if (this.spec.pocket && m && (m === this.kit.glow || m === this.kit.mats.oak || m === this.kit.mats.darkOak || o.name === 'floatingBanner')) o.castShadow = false;
+      });
       this.campaignSettlementGroups.set(f.id, mini);
       this.modeRoot.add(mini);
       this.lighting.adopt(mini);
@@ -2073,6 +2108,7 @@ export class SolmarEngine {
     );
     ground.receiveShadow = true;
     this.modeRoot.add(ground);
+    if (this.spec.pocket) tileMesh(ground, 5, this.modeRoot);
     this.setGrass({
       half: Math.max(90, this.half + 20),
       height,
@@ -2399,6 +2435,8 @@ export class SolmarEngine {
     if (!this.battleRunning) return;
     if (order === 'hold_fire' || order === 'fire_at_will') { this.setHoldFire(order === 'hold_fire'); return; }
     const player = this.playerUnit();
+    const mark = order === 'focus' ? this.pointedAt() : null;
+    if (order === 'focus' && !mark) { this.pushTelemetry('tel.noMark', undefined, 'neutral'); return; }
     this.commanded().forEach((q) => {
       const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q);
       const s = this.squads.ally[q];
@@ -2407,13 +2445,16 @@ export class SolmarEngine {
         men.forEach((u) => { if (order === 'dismount' ? u.mounted : !u.mounted && u.mountHp > 0) this.setMounted(u, order === 'mount'); });
         return;
       }
-      if (order === 'face') { s.yaw = this.battleCamYaw; if (s.order === 'charge') s.order = 'stop'; return; }
+      if (order === 'face') { s.yaw = this.battleCamYaw; if (fightsFreely(s.order)) s.order = 'stop'; return; }
       if (men.length) {
         s.x = men.reduce((v, u) => v + u.x, 0) / men.length;
         s.z = men.reduce((v, u) => v + u.z, 0) / men.length;
       }
       s.yaw = this.battleCamYaw;
-      if (order === 'charge' || order === 'follow') s.width = undefined;
+      if (fightsFreely(order) || order === 'follow' || order === 'guard' || order === 'flank') s.width = undefined;
+      s.mark = mark;
+      // Each division goes round the side it already stands on; footmen between two wings split themselves
+      if (order === 'flank') { const side = player ? (s.x - player.x) * -Math.cos(s.yaw) + (s.z - player.z) * Math.sin(s.yaw) : 0; s.wing = q === 'left' ? -1 : q === 'right' ? 1 : Math.abs(side) > 2 ? (side > 0 ? 1 : -1) : q === 'horse_archers' ? -1 : 1; }
       if (order === 'move' && player) {
         // To the ground the commander is looking at
         const lane = q === 'cavalry' ? 9 : q === 'horse_archers' ? -9 : 0;
@@ -2423,11 +2464,29 @@ export class SolmarEngine {
       }
       s.order = order;
     });
-    audio.playHorn(order === 'charge' || order === 'advance' ? 'charge' : 'halt');
-    if (order === 'charge') this.shout('ally', 0.8);
+    audio.playHorn(fightsFreely(order) || order === 'advance' || order === 'flank' ? 'charge' : 'halt');
+    if (fightsFreely(order)) this.shout('ally', 0.8);
     this.battleUnits.forEach((u) => { if (u.side === 'ally') u.pass = null; });
     this.pushTelemetry('tel.order', { squad: `@squad.${this.selectedSquad}`, order: `@order.${order}` }, 'gold');
     this.emitBattleSnapshot();
+  }
+
+  /** The enemy the commander means: the one he watches, else whoever stands nearest the middle of his view. */
+  private pointedAt(): BattleUnit | null {
+    const held = this.lockId === null ? null : this.battleUnits.find((u) => u.id === this.lockId && u.alive);
+    if (held) return held;
+    const from = this.playerUnit() ?? { x: this.camera.position.x, z: this.camera.position.z };
+    let best: BattleUnit | null = null;
+    let low = Infinity;
+    for (const f of this.battleUnits) {
+      if (f.side !== 'enemy' || !f.alive || f.fleeing) continue;
+      const d = Math.hypot(f.x - from.x, f.z - from.z);
+      const a = Math.atan2(f.x - from.x, f.z - from.z) - this.battleCamYaw;
+      const off = Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
+      const c = off * 60 + d * 0.35;
+      if (c < low) { low = c; best = f; }
+    }
+    return best;
   }
 
   public issueFormation(form: FormationType): void {
@@ -2436,7 +2495,7 @@ export class SolmarEngine {
       const s = this.squads.ally[q];
       s.formation = form;
       const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q);
-      if (s.order === 'charge' && men.length) {
+      if ((fightsFreely(s.order) || s.order === 'guard') && men.length) {
         // A formation is something men stand in: they draw up where they are
         s.x = men.reduce((v, u) => v + u.x, 0) / men.length;
         s.z = men.reduce((v, u) => v + u.z, 0) / men.length;
@@ -2730,7 +2789,7 @@ export class SolmarEngine {
     if (!foes.length) return;
     const x = foes.reduce((v, u) => v + u.x, 0) / foes.length;
     const z = foes.reduce((v, u) => v + u.z, 0) / foes.length;
-    this.commanded().forEach((q) => { const s = this.squads.ally[q]; this.delegated.delete(q); s.yaw = Math.atan2(x - s.x, z - s.z); if (s.order === 'charge') s.order = 'stop'; });
+    this.commanded().forEach((q) => { const s = this.squads.ally[q]; this.delegated.delete(q); s.yaw = Math.atan2(x - s.x, z - s.z); if (fightsFreely(s.order)) s.order = 'stop'; });
     this.pushTelemetry('tel.order', { squad: `@squad.${this.selectedSquad}`, order: '@cmd.faceFoe' }, 'gold');
     this.emitBattleSnapshot();
   }
@@ -2891,7 +2950,7 @@ export class SolmarEngine {
       const men = this.battleUnits.filter((u) => u.side === 'ally' && u.alive && !u.isPlayer && u.squad === q);
       if (!men.length) return;
       const s = this.squads.ally[q];
-      const at = drawn?.[q] ?? (s.order === 'charge' ? { x: men.reduce((v, u) => v + u.x, 0) / men.length, z: men.reduce((v, u) => v + u.z, 0) / men.length, yaw: this.battleCamYaw, width: s.width } : s);
+      const at = drawn?.[q] ?? (fightsFreely(s.order) ? { x: men.reduce((v, u) => v + u.x, 0) / men.length, z: men.reduce((v, u) => v + u.z, 0) / men.length, yaw: this.battleCamYaw, width: s.width } : s);
       const form = this.previewForm ?? s.formation;
       men.forEach((u, i) => { const o = slotAt(at, slotOffset(form, i, men.length, u.mounted, at.width)); mark(o.x, o.z, at.yaw, u.mounted ? 1.7 : 1); });
       for (let i = 0; i < 6; i++) { const o = slotAt(at, { side: ((i % 3) - 1) * 0.55 * (i < 3 ? 0.5 : 1), ahead: 3.2 - Math.abs((i % 3) - 1) * 0.7 - (i < 3 ? 0 : 0.6) }); mark(o.x, o.z, at.yaw, 0.38); }
@@ -3416,7 +3475,10 @@ export class SolmarEngine {
     // On phones the sun shadow is redrawn every few frames; the light only moves in whole steps anyway
     const lazy = this.spec.shadowEvery > 1;
     this.renderer.shadowMap.autoUpdate = !lazy;
-    if (lazy && (this.shadowTick++ % this.spec.shadowEvery === 0 || this.frameNo < 3)) this.renderer.shadowMap.needsUpdate = true;
+    // Nothing on the map moves fast enough to need more than a dozen a second
+    const every = this.spec.shadowEvery + (this.mode === 'campaign' ? 2 : 0);
+    if (lazy && (this.shadowTick++ % every === 0 || this.sceneFrame < 3)) this.renderer.shadowMap.needsUpdate = true;
+    this.sceneFrame++;
 
     if (this.post) {
       this.post.render(
@@ -3878,6 +3940,7 @@ export class SolmarEngine {
     const by: Record<Squad, BattleUnit[]> = { infantry: [], archers: [], cavalry: [], horse_archers: [], skirmishers: [], guard: [], left: [], right: [] };
     units.forEach((u) => { if (!u.isPlayer) by[u.squad].push(u); });
     let foe: { x: number; z: number } | null | undefined;
+    let ring = 0;
     const middle = (list: BattleUnit[]): { x: number; z: number } => { let x = 0; let z = 0; for (const u of list) { x += u.x; z += u.z; } return { x: x / list.length, z: z / list.length }; };
     SQUADS.forEach((q) => {
       const s = this.squads[side][q];
@@ -3887,9 +3950,28 @@ export class SolmarEngine {
         const at = slotAt({ x: player.x, z: player.z, yaw: this.battleCamYaw }, { side: q === 'cavalry' ? 8 : q === 'horse_archers' ? -8 : 0, ahead: q === 'archers' ? -8 : q === 'skirmishers' ? -6 : -4 });
         s.x = at.x; s.z = at.z; s.yaw = this.battleCamYaw;
       }
-      if (s.order === 'advance' || s.order === 'fallback') {
+      let guarding = -1;
+      if (side === 'ally' && s.order === 'guard' && player) {
+        s.x = player.x; s.z = player.z; s.yaw = this.battleCamYaw;
+        guarding = ring++;
+      }
+      if (s.mark && !s.mark.alive) {
+        // He is down: on to whoever stands nearest to where he fell, and once that division is spent every man fights as he likes
+        const { x, z } = s.mark;
+        s.mark = this.grids[side === 'ally' ? 'enemy' : 'ally'].best(x, z, 16, 0, (f) => (f.alive ? Math.hypot(f.x - x, f.z - z) : Infinity));
+        if (s.mark && Math.hypot(s.mark.x - x, s.mark.z - z) > 14) s.mark = null;
+        if (!s.mark && s.order === 'focus') s.order = 'charge';
+      }
+      if (s.order === 'advance' || s.order === 'fallback' || s.order === 'flank') {
         if (foe === undefined) { const f = this.battleUnits.filter((u) => u.alive && u.side !== side); foe = f.length ? middle(f) : null; }
-        if (foe) {
+        if (foe && s.order === 'flank') {
+          const c = middle(men);
+          // The enemy faces us: his flank lies square to the line between the hosts
+          const to = flankStep(c, foe, this.home[side] > 0 ? Math.PI : 0, (s.wing ?? 1), this.half);
+          s.x = to.x; s.z = to.z;
+          s.yaw = Math.atan2(to.x - c.x, to.z - c.z);
+          if (to.ready || men.some((u) => u.target?.alive && Math.hypot(u.target.x - u.x, u.target.z - u.z) < 5)) { s.order = 'charge'; s.mark = null; }
+        } else if (foe) {
           const c = middle(men);
           const d = Math.max(1, Math.hypot(foe.x - c.x, foe.z - c.z));
           const step = s.order === 'advance' ? Math.min(4, d) : -4;
@@ -3909,10 +3991,10 @@ export class SolmarEngine {
       const rule = FORMATION_RULES[s.formation];
       const n = hold.n;
       men.forEach((u) => {
-        const at = slotAt(s, slotOffset(s.formation, Math.min(u.seat, n - 1), n, u.mounted, s.width));
+        const at = slotAt(s, guarding >= 0 ? guardOffset(Math.min(u.seat, n - 1), n, u.mounted, guarding) : slotOffset(s.formation, Math.min(u.seat, n - 1), n, u.mounted, s.width));
         u.slotX = THREE.MathUtils.clamp(at.x, -this.half + 2, this.half - 2);
         u.slotZ = THREE.MathUtils.clamp(at.z, -this.half + 2, this.half - 2);
-        u.slotYaw = rule.outward ? Math.atan2(at.x - s.x, at.z - s.z) : s.yaw;
+        u.slotYaw = rule.outward || guarding >= 0 ? Math.atan2(at.x - s.x, at.z - s.z) : s.yaw;
       });
     });
   }
@@ -4289,11 +4371,11 @@ export class SolmarEngine {
       u.thinkAt = this.battleTime + 0.45 + Math.random() * 0.3;
       const flank = this.flanking && u.side === 'enemy' && u.squad === 'cavalry';
       const level = this.walls && u.lift > 4;
-      u.target = others.best(u.x, u.z, this.half * 2.9, flank ? 16 : 2, (f) => Math.hypot(f.x - u.x, f.z - u.z) + f.crowd * 0.9 + (f === u.target ? -2 : 0) + (f.fleeing ? 6 : 0) - (flank && f.profile.weapons[0].ranged ? 14 : 0) + (this.walls && !u.profile.weapons[0].ranged && Math.abs(f.lift - u.lift) > 4 && !level ? 12 : 0));
+      u.target = others.best(u.x, u.z, this.half * 2.9, flank ? 16 : 2, (f) => Math.hypot(f.x - u.x, f.z - u.z) + f.crowd * 0.9 + (f === u.target ? -2 : 0) + (squad.mark ? strayCost(squad.mark, f.x, f.z) : 0) + (f.fleeing ? 6 : 0) - (flank && f.profile.weapons[0].ranged ? 14 : 0) + (this.walls && !u.profile.weapons[0].ranged && Math.abs(f.lift - u.lift) > 4 && !level ? 12 : 0));
     }
     const foe = u.target;
     if (!foe) {
-      if (squad.order === 'charge') slow(5);
+      if (fightsFreely(squad.order)) slow(5);
       else { go(u.slotX, u.slotZ, 0.6); turn(u.slotYaw, 4); }
       return;
     }
@@ -4312,7 +4394,7 @@ export class SolmarEngine {
     const slot = wantsBow ? missiles : melee >= 0 ? melee : 0;
     if (slot !== u.weapon && !u.pending) this.drawWeapon(u, slot);
     const w = this.weaponOf(u);
-    const free = squad.order === 'charge' || this.battleSetup?.type === 'arena';
+    const free = fightsFreely(squad.order) || this.battleSetup?.type === 'arena';
     const heldAtSea = this.battleSetup?.type === 'naval' && !this.shipsLocked();
     // The first wall between this man and his mark, if any
     const outside = this.home[u.side] > 0;
@@ -5185,7 +5267,7 @@ export class SolmarEngine {
       playerHp: player?.hp ?? 0, playerMaxHp: player?.maxHp ?? 100, mountHp: player?.mountHp ?? 0, mountMaxHp: player?.mountMaxHp ?? 0, isMounted: !!player?.mounted, shieldHp: player?.shieldHp ?? 0, shieldMaxHp: player?.shieldMaxHp ?? 0,
       ammo: player ? player.ammo[player.weapon] ?? 0 : 0, maxAmmo: w?.ammo ?? 0, activeWeaponSlot: player?.weapon ?? 0, activeWeaponName: player && w ? this.weaponName(player, w) : '', weaponMode: w?.twoHanded ? '2h' : '1h',
       cameraMode: this.battleCamMode, selectedSquad: this.selectedSquad, currentOrder: lead?.order ?? 'charge', currentFormation: lead?.formation ?? 'line', slowMo: this.slowMo, wind: { x: this.windX, z: this.windZ }, commanding: this.commanding, paused: this.paused,
-      picked: [...this.picked], delegated: [...this.delegated], squadSize: this.squadSizes(), mode: player ? this.gripOf(player) : 'swing', modes: player ? this.grips(player).length : 1, locked: this.lockId !== null, walking: this.walking, crouching: this.crouching, sheathed: this.sheathed, fast: this.fast,
+      orders: Object.fromEntries(SQUADS.map((q) => [q, this.squads.ally[q].order])), picked: [...this.picked], delegated: [...this.delegated], squadSize: this.squadSizes(), mode: player ? this.gripOf(player) : 'swing', modes: player ? this.grips(player).length : 1, locked: this.lockId !== null, walking: this.walking, crouching: this.crouching, sheathed: this.sheathed, fast: this.fast,
       names: this.showNames, use: player?.alive ? this.useOf(player)?.what ?? null : null, serving: this.serving ? Math.max(0, this.serving.ready - this.battleTime) : undefined,
       playerDown: this.heroDown, spectatingName: player?.name ?? '', holdFire: this.fireHeld,
       gateHp: siege ? Math.round(this.siegeGateHp) : undefined, gateMaxHp: siege ? this.siegeGateMaxHp : undefined,
