@@ -68,7 +68,7 @@ export const CharacterScreen: React.FC = () => {
                       const free = k.perks.some((p) => v.level >= p.levelReq && !v.unlockedPerks.some((u) => k.perks.find((q) => q.id === u)?.levelReq === p.levelReq));
                       return (
                         <button key={k.id} data-skill={k.id} aria-pressed={pick === k.id} aria-label={`${t(`skill.${k.id}`)} ${v.level}`} title={t(`skill.${k.id}`)} onClick={() => setPick(k.id)} className={`plate plate-hover skill-tile relative min-w-0 overflow-hidden ${pick === k.id ? 'plate-on' : ''}`}>
-                          <span className="absolute inset-0 flex items-center justify-center pb-0.5 opacity-70 min-[1200px]:pb-4"><SkillGeometricIcon icon={k.icon} size={30} color={pick === k.id ? '#d8a449' : '#9a8a6c'} /></span>
+                          <span className="absolute inset-0 flex items-center justify-center pb-0.5 opacity-70 min-[1200px]:pb-4"><SkillGeometricIcon icon={k.icon} size={30} color={pick === k.id ? '#d98a3d' : '#9a8a6c'} /></span>
                           <b className="absolute right-1 top-0.5 text-[13px] leading-none tabular-nums">{v.level}</b>
                           <span className="absolute bottom-1 left-1 flex gap-[2px] min-[1200px]:bottom-auto min-[1200px]:top-1" aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={`h-2.5 w-[3px] ${i < v.focus ? 'bg-gold' : 'bg-white/12'}`} />)}</span>
                           {free && <Sparkles size={11} className="absolute bottom-0.5 right-0.5 text-lit" />}

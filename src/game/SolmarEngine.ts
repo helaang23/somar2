@@ -49,7 +49,6 @@ import {
   getCampaignBiome,
   getCampaignHeight,
 } from '../data/world';
-import { voice } from '../audio/voiceEngine';
 import {
   FORMATION_RULES, ROUT_AT, SQUADS, captainDrill, commanderPlan, hostMorale, slotAt, slotOffset, type Squad, type SquadState, fightsFreely, flankStep, guardOffset, strayCost } from './battleTactics';
 import { heroLook, npcLook } from './characterEquipmentSync';
@@ -530,7 +529,7 @@ export class SolmarEngine {
   private blunted = 0;
   private heroHp = 100;
   private heroDown = false;
-  private allyCloth = '#7A2D2A';
+  private allyCloth = '#55305F';
   private allyTrim = '#D2A552';
   private enemyCloth = OUTLAW_CLOTH;
   private strays: Stray[] = [];
@@ -1114,7 +1113,7 @@ export class SolmarEngine {
     // Fractured-sun imperial banner beside the commander
     const sunBanner: BannerConfig = {
       pattern: 'sunburst',
-      primaryColor: '#7A2D2A',
+      primaryColor: '#55305F',
       secondaryColor: '#3C1614',
       emblem: 'sun',
       emblemColor: '#EBC266',
@@ -1125,7 +1124,7 @@ export class SolmarEngine {
     this.modeRoot.add(standard);
 
     const at = (o: SoldierOptions, x: number, z: number, yaw: number): void => { this.addActor({ ...o, detailedPortrait: true }, x, menuGround(x, z), z, yaw); };
-    at({ culture: 'aurelia', helmetStyle: 'winged', weaponKind: 'sword_1h', armorTier: 5, clothColor: '#7A2D2A', skinToneIdx: 1 }, 1.2, -1.8, -0.35);
+    at({ culture: 'aurelia', helmetStyle: 'winged', weaponKind: 'sword_1h', armorTier: 5, clothColor: '#55305F', skinToneIdx: 1 }, 1.2, -1.8, -0.35);
     at({ culture: 'brevand', helmetStyle: 'great', weaponKind: 'lance', mounted: true, armorTier: 5, clothColor: '#8C2D23', skinToneIdx: 0 }, -2.6, -4.6, 0.45);
     at({ culture: 'aurelia', helmetStyle: 'spangen', weaponKind: 'spear', armorTier: 4, clothColor: '#6E2A2A', skinToneIdx: 2 }, 4.5, -3.5, -0.5);
 
@@ -1285,16 +1284,15 @@ export class SolmarEngine {
     this.speakerMood = mood;
   }
 
-  /** Lips follow the voice, the brow follows the mood, and the eyes wander a little like anybody's. */
+  /** The brow follows the mood, and the eyes wander a little like anybody's. */
   private tickDialogue(dt: number): void {
     const a = this.speaker;
     if (!a) return;
-    const jaw = voice.jaw();
     const face: Record<FaceMood, [smile: number, frown: number, brow: number]> = { neutral: [0.08, 0, 0], smile: [0.75, 0, 0.25], angry: [0, 0.75, -0.9], stern: [0, 0.35, -0.5], suspicious: [0.1, 0.2, 0.7] };
     const [smile, frown, brow] = face[this.speakerMood];
-    a.rig.express({ jaw, smile: smile * (1 - jaw * 0.4), frown, brow: brow + jaw * 0.18 });
+    a.rig.express({ jaw: 0, smile, frown, brow });
     const t = this.elapsed;
-    a.rig.gaze = { yaw: Math.sin(t * 0.43) * 0.07 + this.dialogueSway * 0.25, pitch: Math.sin(t * 0.61 + 1) * 0.035 + jaw * 0.045 };
+    a.rig.gaze = { yaw: Math.sin(t * 0.43) * 0.07 + this.dialogueSway * 0.25, pitch: Math.sin(t * 0.61 + 1) * 0.035 };
     const k = a.rig.root.scale.y;
     const y = this.dialogueGround + 1.55 * k + (a.rig.mounted ? 0.95 : 0);
     const sway = this.dialogueSway;

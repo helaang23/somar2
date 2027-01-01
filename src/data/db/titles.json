@@ -2,8 +2,8 @@
  "aurelia": {
   "surname": "Wangsa {n}",
   "ruler": [
-   "Emperor",
-   "Empress"
+   "Kaisar",
+   "Kaisarina"
   ],
   "consort": [
    "Sebastokrator",
@@ -40,93 +40,11 @@
   "navy": "Navarch",
   "captain": "Kapitanos"
  },
- "aurelia_north": {
-  "surname": "Wangsa {n}",
-  "ruler": [
-   "First Senator",
-   "First Senator"
-  ],
-  "consort": [
-   "Augustus",
-   "Augusta"
-  ],
-  "heir": [
-   "Proconsul",
-   "Proconsul"
-  ],
-  "land": [
-   [
-    "Doux",
-    "Doukissa"
-   ],
-   [
-    "Archon",
-    "Archontissa"
-   ],
-   [
-    "Komes",
-    "Komitissa"
-   ],
-   [
-    "Kyrios",
-    "Kyria"
-   ]
-  ],
-  "military": [
-   "Strategos",
-   "Tagmatarch",
-   "Centurion",
-   "Decanus"
-  ],
-  "navy": "Navarch",
-  "captain": "Kapitanos"
- },
- "aurelia_west": {
-  "surname": "Wangsa {n}",
-  "ruler": [
-   "Imperator-Marshal",
-   "Imperatrix-Marshal"
-  ],
-  "consort": [
-   "Dominus",
-   "Domina"
-  ],
-  "heir": [
-   "Tribunus",
-   "Tribuna"
-  ],
-  "land": [
-   [
-    "Doux",
-    "Doukissa"
-   ],
-   [
-    "Archon",
-    "Archontissa"
-   ],
-   [
-    "Komes",
-    "Komitissa"
-   ],
-   [
-    "Kyrios",
-    "Kyria"
-   ]
-  ],
-  "military": [
-   "Strategos",
-   "Tagmatarch",
-   "Centurion",
-   "Decanus"
-  ],
-  "navy": "Navarch",
-  "captain": "Kapitanos"
- },
  "brevand": {
   "surname": "House {n}",
   "ruler": [
-   "High King",
-   "High Queen"
+   "King",
+   "Queen"
   ],
   "consort": [
    "Prince Consort",
@@ -166,12 +84,12 @@
  "qazari": {
   "surname": "{n}",
   "ruler": [
-   "Sultan",
-   "Sultana"
+   "Emir",
+   "Emirah"
   ],
   "consort": [
    "Emir Consort",
-   "Sultana Consort"
+   "Emirah Consort"
   ],
   "heir": [
    "Amir-ul-Ahd",
@@ -179,8 +97,8 @@
   ],
   "land": [
    [
-    "Emir",
-    "Emirah"
+    "Shaykh",
+    "Shaykhah"
    ],
    [
     "Wali",
@@ -289,7 +207,7 @@
  "khorgan": {
   "surname": "Ordu {n}",
   "ruler": [
-   "Great Khan",
+   "Khagan",
    "Khatun"
   ],
   "consort": [
@@ -330,12 +248,12 @@
  "skarheim": {
   "surname": "Wangsa {n}",
   "ruler": [
-   "Sea-King",
-   "Dróttning"
+   "Great Jarl",
+   "Great Jarl"
   ],
   "consort": [
    "Consort",
-   "Dróttning"
+   "Frú"
   ],
   "heir": [
    "Konungsson",

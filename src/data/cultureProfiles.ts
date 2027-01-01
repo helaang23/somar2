@@ -47,7 +47,7 @@ const bell = (mean: number, stdDev: number, min: number, max: number): Bell => (
 
 export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
   qazari: {
-    id: 'qazari', displayName: ['Qazari Sultanate', 'Kesultanan Qazari'], inspirationRegion: ['Medieval Arabia, the Levant and North Africa', 'Arab, Levant, dan Afrika Utara abad pertengahan'], climate: 'arid',
+    id: 'qazari', displayName: ['Emirate of Sahrani', 'Emirat Sahrani'], inspirationRegion: ['Medieval Arabia, the Levant and North Africa', 'Arab, Levant, dan Afrika Utara abad pertengahan'], climate: 'arid',
     heightRangeCm: { male: bell(170, 5.6, 158, 186), female: bell(157, 5, 146, 170) },
     buildWeights: { lean: 0.42, athletic: 0.43, sturdy: 0.15 },
     skinTonePalette: [{ tone: 12, undertone: 'olive', weight: 9 }, { tone: 13, undertone: 'olive', weight: 18 }, { tone: 14, undertone: 'olive', weight: 22 }, { tone: 15, undertone: 'olive', weight: 18 }, { tone: 16, undertone: 'warm', weight: 14 }, { tone: 8, undertone: 'neutral', weight: 8 }, { tone: 17, undertone: 'warm', weight: 7 }, { tone: 18, undertone: 'warm', weight: 4 }],
@@ -58,10 +58,10 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
       beards: [['short', 30], ['full', 26], ['goatee', 12], ['moustache', 12], ['stubble', 14], ['none', 6]], brows: [['arched', 26], ['thick', 28], ['straight', 24], ['bushy', 10], ['furrowed', 12]], markings: [['none', 90], ['scar_brow', 5], ['scar_cheek', 5]],
       headwear: { male: [['wrap', 40], ['veil', 28], ['none', 32]], female: [['veil', 48], ['none', 52]] }, longRobes: 0.72,
     },
-    namingPool: { male: ['Tariq', 'Salim', 'Kamil', 'Nasir', 'Omar', 'Farid', 'Zayd', 'Hakim', 'Idris', 'Yusuf', 'Rashid', 'Jabir', 'Munir', 'Khalil', 'Suhayl', 'Harith'], female: ['Layla', 'Yasmin', 'Soraya', 'Nadia', 'Amina', 'Zara', 'Hana', 'Samira', 'Safiya', 'Maryam', 'Rayya', 'Zubayda', 'Salma', 'Nura', 'Widad', 'Ghada'], familyRule: ['bin / bint + the father\'s name', 'bin / bint + nama ayah'] },
+    namingPool: { male: ['Zafar', 'Harun', 'Idris', 'Salim', 'Tariq', 'Nadir', 'Qasim', 'Rashad', 'Jabir', 'Farid', 'Munir', 'Samir', 'Yazid', 'Hakim'], female: ['Layla', 'Zahra', 'Amira', 'Nadira', 'Samira', 'Yasmin', 'Safiya', 'Farida', 'Huda', 'Rania', 'Salma', 'Dalia', 'Noura', 'Zaina'], familyRule: ['bin / bint + the father\'s name', 'bin / bint + nama ayah'] },
   },
   aurelia: {
-    id: 'aurelia', displayName: ['Realms of Aurelia', 'Tiga Kekaisaran Aurelia'], inspirationRegion: ['The late Roman and Byzantine Mediterranean', 'Mediterania Romawi akhir dan Bizantium'], climate: 'temperate',
+    id: 'aurelia', displayName: ['Valtara Empire', 'Kekaisaran Valtara'], inspirationRegion: ['The late Roman and Byzantine Mediterranean', 'Mediterania Romawi akhir dan Bizantium'], climate: 'temperate',
     heightRangeCm: { male: bell(171, 5.8, 157, 188), female: bell(159, 5.2, 146, 173) },
     buildWeights: { lean: 0.28, athletic: 0.5, sturdy: 0.22 },
     skinTonePalette: [{ tone: 1, undertone: 'warm', weight: 10 }, { tone: 12, undertone: 'olive', weight: 18 }, { tone: 2, undertone: 'neutral', weight: 16 }, { tone: 13, undertone: 'olive', weight: 20 }, { tone: 3, undertone: 'warm', weight: 13 }, { tone: 14, undertone: 'olive', weight: 13 }, { tone: 5, undertone: 'warm', weight: 7 }, { tone: 17, undertone: 'warm', weight: 3 }],
@@ -72,10 +72,10 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
       beards: [['none', 40], ['stubble', 22], ['short', 24], ['full', 9], ['goatee', 5]], brows: [['straight', 34], ['arched', 26], ['thick', 20], ['furrowed', 12], ['thin', 8]], markings: [['none', 91], ['scar_brow', 4], ['scar_cheek', 3], ['scar_nose', 2]],
       headwear: { male: [['none', 82], ['cap', 10], ['hood', 8]], female: [['none', 78], ['veil', 14], ['hood', 8]] }, longRobes: 0.34,
     },
-    namingPool: { male: ['Cassian', 'Marcus', 'Lucius', 'Tiber', 'Sextus', 'Darius', 'Octav', 'Gaius', 'Valens', 'Severin', 'Quintus', 'Corvin', 'Leontius', 'Aurelio', 'Fabian', 'Petron'], female: ['Helena', 'Livia', 'Octavia', 'Sabina', 'Aurelia', 'Flavia', 'Camilla', 'Valeria', 'Domitia', 'Theodra', 'Junia', 'Serena', 'Cassia', 'Aemilia', 'Pulcheria', 'Vita'], familyRule: ['Latin house names in -us / -ia', 'Nama keluarga Latin berakhiran -us / -ia'] },
+    namingPool: { male: ['Marcello', 'Lucan', 'Octar', 'Varro', 'Casian', 'Drusel', 'Aurelio', 'Silvan', 'Tibero', 'Neron', 'Cornel', 'Fabren', 'Galen', 'Hadrin'], female: ['Livena', 'Octara', 'Silvia', 'Valtara', 'Casia', 'Drusena', 'Marcia', 'Valera', 'Corina', 'Fabia', 'Junia', 'Serena', 'Helvia', 'Tulia'], familyRule: ['Latin house names in -us / -ia', 'Nama keluarga Latin berakhiran -us / -ia'] },
   },
   brevand: {
-    id: 'brevand', displayName: ['Kingdom of Brevand', 'Kerajaan Brevand'], inspirationRegion: ['Feudal France, Normandy and the Rhineland', 'Prancis feodal, Normandia, dan Rhineland'], climate: 'temperate',
+    id: 'brevand', displayName: ['Kingdom of Aurelmont', 'Kerajaan Aurelmont'], inspirationRegion: ['Feudal France, Normandy and the Rhineland', 'Prancis feodal, Normandia, dan Rhineland'], climate: 'temperate',
     heightRangeCm: { male: bell(174, 6, 159, 192), female: bell(162, 5.4, 149, 177) },
     buildWeights: { lean: 0.2, athletic: 0.48, sturdy: 0.32 },
     skinTonePalette: [{ tone: 0, undertone: 'neutral', weight: 16 }, { tone: 19, undertone: 'cool', weight: 14 }, { tone: 20, undertone: 'cool', weight: 18 }, { tone: 1, undertone: 'warm', weight: 22 }, { tone: 2, undertone: 'neutral', weight: 15 }, { tone: 12, undertone: 'olive', weight: 8 }, { tone: 3, undertone: 'warm', weight: 7 }],
@@ -86,10 +86,10 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
       beards: [['none', 32], ['stubble', 20], ['short', 20], ['moustache', 10], ['full', 14], ['sideburns', 4]], brows: [['straight', 34], ['arched', 20], ['thick', 20], ['furrowed', 14], ['thin', 12]], markings: [['none', 91], ['scar_brow', 3], ['scar_cheek', 4], ['scar_nose', 2]],
       headwear: { male: [['none', 56], ['cap', 24], ['coif', 12], ['hood', 8]], female: [['none', 58], ['veil', 26], ['hood', 16]] }, longRobes: 0.18,
     },
-    namingPool: { male: ['Alaric', 'Roland', 'Gawain', 'Bertrand', 'Henri', 'Cedric', 'Geoff', 'Lothar', 'Aubrey', 'Thibault', 'Renaud', 'Guiscard', 'Emeric', 'Odo', 'Gilles', 'Armand'], female: ['Isolde', 'Elise', 'Blanche', 'Margot', 'Claire', 'Adeline', 'Giselle', 'Odette', 'Mathilde', 'Rosamund', 'Heloise', 'Aveline', 'Yvette', 'Clemence', 'Jehanne', 'Sibylle'], familyRule: ['de / du / of + an estate', 'de / du / of + nama tanah'] },
+    namingPool: { male: ['Alaric', 'Guiscard', 'Raoul', 'Thibaut', 'Roland', 'Hugues', 'Aymeric', 'Gautier', 'Renaud', 'Bertran', 'Godric', 'Lothar', 'Armand', 'Perrin'], female: ['Isabeau', 'Aveline', 'Mathilde', 'Clarisse', 'Eloise', 'Beatrix', 'Rosamund', 'Yolande', 'Maelle', 'Adelais', 'Jeanne', 'Odette', 'Cecile', 'Margot'], familyRule: ['de / du / of + an estate', 'de / du / of + nama tanah'] },
   },
   gaeloc: {
-    id: 'gaeloc', displayName: ['Gaeloc Clans', 'Klan Gaeloc'], inspirationRegion: ['The Gaelic and Brythonic highlands', 'Dataran tinggi Gael dan Briton'], climate: 'highland',
+    id: 'gaeloc', displayName: ['Clans of Brennoc', 'Klan-klan Brennoc'], inspirationRegion: ['The Gaelic and Brythonic highlands', 'Dataran tinggi Gael dan Briton'], climate: 'highland',
     heightRangeCm: { male: bell(174, 6.2, 158, 192), female: bell(162, 5.5, 148, 177) },
     buildWeights: { lean: 0.32, athletic: 0.46, sturdy: 0.22 },
     skinTonePalette: [{ tone: 19, undertone: 'cool', weight: 24 }, { tone: 0, undertone: 'neutral', weight: 24 }, { tone: 20, undertone: 'cool', weight: 22 }, { tone: 1, undertone: 'warm', weight: 16 }, { tone: 2, undertone: 'neutral', weight: 9 }, { tone: 3, undertone: 'warm', weight: 5 }],
@@ -100,10 +100,10 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
       beards: [['none', 24], ['stubble', 20], ['short', 18], ['full', 18], ['moustache', 14], ['braided', 6]], brows: [['bushy', 18], ['thick', 24], ['straight', 24], ['arched', 22], ['furrowed', 12]], markings: [['none', 80], ['tattoo_spiral', 8], ['scar_brow', 4], ['scar_cheek', 4], ['paint_band', 4]],
       headwear: { male: [['none', 62], ['hood', 26], ['cap', 12]], female: [['none', 72], ['hood', 28]] }, longRobes: 0.1,
     },
-    namingPool: { male: ['Caelan', 'Torin', 'Ronan', 'Bran', 'Callum', 'Ewan', 'Niall', 'Fionn', 'Diarmad', 'Lorcan', 'Oisin', 'Artair', 'Cormac', 'Donal', 'Tadhg', 'Aodhan'], female: ['Maeve', 'Siobhan', 'Brigid', 'Fiona', 'Aisling', 'Niamh', 'Rowan', 'Sorcha', 'Eilidh', 'Grainne', 'Muirne', 'Catrin', 'Isla', 'Orla', 'Deirdre', 'Bronach'], familyRule: ['mac / nic + an ancestor', 'mac / nic + nama leluhur'] },
+    namingPool: { male: ['Brennan', 'Fael', 'Cormag', 'Dugan', 'Ewan', 'Lorcan', 'Morrag', 'Niall', 'Ruadh', 'Taran', 'Uilleam', 'Conall', 'Bran', 'Fergan'], female: ['Aine', 'Brigha', 'Caitrin', 'Deirdra', 'Eithne', 'Fiona', 'Maeva', 'Niamh', 'Orlaith', 'Rowena', 'Sorcha', 'Una', 'Mairead', 'Isla'], familyRule: ['mac / nic + an ancestor', 'mac / nic + nama leluhur'] },
   },
   volgrad: {
-    id: 'volgrad', displayName: ['Principality of Volgrad', 'Kepangeranan Volgrad'], inspirationRegion: ['Kievan Rus and the northern river towns', 'Rus Kiev dan kota-kota sungai utara'], climate: 'snow',
+    id: 'volgrad', displayName: ['Jernhand Clans', 'Klan Jernhand'], inspirationRegion: ['Kievan Rus and the northern river towns', 'Rus Kiev dan kota-kota sungai utara'], climate: 'snow',
     heightRangeCm: { male: bell(175, 6, 160, 194), female: bell(163, 5.4, 150, 178) },
     buildWeights: { lean: 0.16, athletic: 0.46, sturdy: 0.38 },
     skinTonePalette: [{ tone: 0, undertone: 'neutral', weight: 24 }, { tone: 19, undertone: 'cool', weight: 20 }, { tone: 20, undertone: 'cool', weight: 20 }, { tone: 1, undertone: 'warm', weight: 18 }, { tone: 2, undertone: 'neutral', weight: 11 }, { tone: 3, undertone: 'warm', weight: 7 }],
@@ -117,7 +117,7 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
     namingPool: { male: ['Dmitri', 'Yuri', 'Bogdan', 'Soren', 'Ilya', 'Marek', 'Vasili', 'Oleg', 'Radomir', 'Svyat', 'Borislav', 'Gleb', 'Mstivoy', 'Yaropolk', 'Danilo', 'Vsevar'], female: ['Katya', 'Svetla', 'Anastas', 'Milena', 'Daria', 'Vespera', 'Irina', 'Yana', 'Lyudmila', 'Zorya', 'Vasilisa', 'Predslava', 'Olga', 'Dobrava', 'Yelena', 'Militsa'], familyRule: ['patronymics in -ovich / -ovna', 'Patronimik berakhiran -ovich / -ovna'] },
   },
   khorgan: {
-    id: 'khorgan', displayName: ['Khorgan Khaganate', 'Kekhanan Khorgan'], inspirationRegion: ['The Mongolian and Turkic steppe', 'Stepa Mongolia dan Turk'], climate: 'steppe',
+    id: 'khorgan', displayName: ['Orghun Khaganate', 'Khaganat Orghun'], inspirationRegion: ['The Mongolian and Turkic steppe', 'Stepa Mongolia dan Turk'], climate: 'steppe',
     heightRangeCm: { male: bell(169, 5.6, 156, 185), female: bell(157, 5, 145, 170) },
     buildWeights: { lean: 0.26, athletic: 0.46, sturdy: 0.28 },
     skinTonePalette: [{ tone: 1, undertone: 'warm', weight: 12 }, { tone: 2, undertone: 'neutral', weight: 17 }, { tone: 13, undertone: 'olive', weight: 17 }, { tone: 3, undertone: 'warm', weight: 20 }, { tone: 4, undertone: 'neutral', weight: 14 }, { tone: 14, undertone: 'olive', weight: 10 }, { tone: 5, undertone: 'warm', weight: 7 }, { tone: 16, undertone: 'warm', weight: 3 }],
@@ -128,10 +128,10 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
       beards: [['moustache', 26], ['none', 26], ['stubble', 18], ['goatee', 20], ['short', 10]], brows: [['straight', 36], ['arched', 24], ['thin', 18], ['furrowed', 12], ['thick', 10]], markings: [['none', 90], ['scar_brow', 4], ['scar_cheek', 6]],
       headwear: { male: [['furhat', 46], ['none', 42], ['cap', 12]], female: [['furhat', 30], ['none', 70]] }, longRobes: 0.55,
     },
-    namingPool: { male: ['Temur', 'Batu', 'Altan', 'Chagan', 'Qadan', 'Noyan', 'Subut', 'Kesar', 'Arslan', 'Toghan', 'Bayan', 'Jochar', 'Ogedei', 'Munkh', 'Tarkhan', 'Kitan'], female: ['Alana', 'Sorkha', 'Manduk', 'Borte', 'Yesui', 'Torena', 'Altani', 'Khori', 'Saran', 'Oyun', 'Checheg', 'Tuya', 'Khulan', 'Aybike', 'Naran', 'Erdene'], familyRule: ['tribe names in -tai / -un', 'Nama suku berakhiran -tai / -un'] },
+    namingPool: { male: ['Temur', 'Arslan', 'Batukh', 'Orghen', 'Kharan', 'Togrul', 'Bayan', 'Subar', 'Altan', 'Chagan', 'Yesun', 'Mongke', 'Dorji', 'Naran'], female: ['Altani', 'Sarnai', 'Khulan', 'Oyuna', 'Borte', 'Narana', 'Tsetseg', 'Saran', 'Yisui', 'Erdene', 'Solonga', 'Mandukh', 'Temulun', 'Uranch'], familyRule: ['tribe names in -tai / -un', 'Nama suku berakhiran -tai / -un'] },
   },
   skarheim: {
-    id: 'skarheim', displayName: ['Skarheim Sea-Realm', 'Kerajaan Laut Skarheim'], inspirationRegion: ['Viking-age Scandinavia', 'Skandinavia zaman Viking'], climate: 'snow',
+    id: 'skarheim', displayName: ['Jarldom of Hravnir', 'Jarldom Hravnir'], inspirationRegion: ['Viking-age Scandinavia', 'Skandinavia zaman Viking'], climate: 'snow',
     heightRangeCm: { male: bell(176, 6.2, 160, 195), female: bell(164, 5.6, 150, 180) },
     buildWeights: { lean: 0.2, athletic: 0.48, sturdy: 0.32 },
     skinTonePalette: [{ tone: 19, undertone: 'cool', weight: 26 }, { tone: 0, undertone: 'neutral', weight: 25 }, { tone: 20, undertone: 'cool', weight: 21 }, { tone: 1, undertone: 'warm', weight: 16 }, { tone: 2, undertone: 'neutral', weight: 8 }, { tone: 3, undertone: 'warm', weight: 4 }],
@@ -142,7 +142,7 @@ export const CULTURE_PROFILES: Record<CultureId, CultureProfile> = {
       beards: [['full', 28], ['braided', 12], ['forked', 10], ['short', 20], ['stubble', 14], ['none', 12], ['moustache', 4]], brows: [['straight', 28], ['thick', 24], ['bushy', 14], ['furrowed', 18], ['arched', 16]], markings: [['none', 83], ['tattoo_lines', 8], ['scar_brow', 4], ['scar_cheek', 5]],
       headwear: { male: [['none', 58], ['hood', 20], ['furhat', 22]], female: [['none', 66], ['hood', 22], ['veil', 12]] }, longRobes: 0.12,
     },
-    namingPool: { male: ['Haldor', 'Bjorn', 'Soren', 'Eirik', 'Torvald', 'Leif', 'Ivar', 'Knut', 'Asmund', 'Ketil', 'Hrafn', 'Sigurd', 'Orm', 'Gunnar', 'Skarde', 'Vagn'], female: ['Freya', 'Astrid', 'Sigrid', 'Ingrid', 'Lagertha', 'Thyra', 'Solveig', 'Runa', 'Gudrun', 'Ylva', 'Ragna', 'Hild', 'Signy', 'Alva', 'Jorunn', 'Dagny'], familyRule: ['the father\'s name + -son / -dottir', 'Nama ayah + -son / -dottir'] },
+    namingPool: { male: ['Hrafn', 'Eirik', 'Bjarni', 'Sigurd', 'Torsten', 'Ulfar', 'Leif', 'Gunnar', 'Halvor', 'Ragnvald', 'Ketil', 'Orm', 'Styrbjorn', 'Vigge'], female: ['Astrid', 'Freydis', 'Sigrun', 'Ingrid', 'Hilda', 'Ragnhild', 'Solveig', 'Thyra', 'Gudrun', 'Eira', 'Yrsa', 'Alva', 'Runa', 'Signe'], familyRule: ['the father\'s name + -son / -dottir', 'Nama ayah + -son / -dottir'] },
   },
 };
 

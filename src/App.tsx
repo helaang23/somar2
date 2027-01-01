@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BattleCurtain } from './components/BattleCurtain';
 import { music, type MusicState } from './audio/musicEngine';
-import { voice } from './audio/voiceEngine';
 import { GameContext, RESCUE_CRIME, type FightKind, type Game, type HelpTopic, type Panel } from './components/game';
 import { Btn, HeroPortrait, Modal } from './components/kit';
 import { BattleHUD, pickCommand, type CommandMenu } from './components/screens/BattleHUD';
@@ -177,7 +176,7 @@ export default function App(): React.ReactElement {
     return () => { gone = true; made?.dispose(); };
   }, [act]);
   useEffect(() => { engine?.updateSettings(settings); }, [engine, settings]);
-  useEffect(() => { audio.setVolumes({ master: settings.masterVolume, sfx: settings.sfxVolume, music: settings.musicVolume, ambience: settings.ambienceVolume, voice: settings.voiceVolume, muted: settings.muted }); voice.enabled = settings.npcVoice; }, [settings]);
+  useEffect(() => { audio.setVolumes({ master: settings.masterVolume, sfx: settings.sfxVolume, music: settings.musicVolume, ambience: settings.ambienceVolume, muted: settings.muted }); }, [settings]);
   useEffect(() => {
     const wake = (e: PointerEvent): void => { audio.unlock(); setTouched(e.pointerType === 'touch'); };
     const click = (e: MouseEvent): void => { if ((e.target as HTMLElement).closest('button')) audio.playClick(); };
@@ -188,7 +187,6 @@ export default function App(): React.ReactElement {
 
   // ---- Navigation ------------------------------------------------------------------------
   const open = useCallback((p: Panel | null, a?: string) => {
-    voice.stop();
     setTalk(null);
     if (p === null) { trail.current = []; setPanel(null); setArg(null); if (stateRef.current.currentSettlementId) act(leave); return; }
     if (p === 'town' && a) { trail.current = []; setPanel('town'); setArg(a); return; }
@@ -233,7 +231,6 @@ export default function App(): React.ReactElement {
   const launch = useCallback((f: Fight, hero = stateRef.current.hero) => {
     const c = stateRef.current;
     if (!engine) return;
-    voice.stop();
     setTalk(null);
     setSnap(null);
     feed.push(null);
@@ -544,7 +541,6 @@ export default function App(): React.ReactElement {
     draw();
     if (step.toast) say(step.toast);
     if (step.dialogue) { setTalk({ ...step.dialogue }); return; }
-    voice.stop();
     setTalk(null);
     if (step.effect === 'recruit' || step.effect === 'market') { open(step.effect === 'recruit' ? 'notables' : 'market'); return; }
     if (step.effect === 'duel') { startFight({ ...arenaSetup(d, 3, d.currentSettlementId ?? undefined), title: { k: 'battle.duel' }, enemyName: heroById(d, heroId)?.name ?? '' }, 'duel', { heroId }); return; }

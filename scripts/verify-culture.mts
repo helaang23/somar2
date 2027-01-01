@@ -33,7 +33,7 @@ ids.forEach((c) => {
 ok('same seed, same face', ids.every((c) => JSON.stringify(faceFromSeed(99, c, 'female', 40)) === JSON.stringify(faceFromSeed(99, c, 'female', 40))));
 ok('no twins in 3000', ids.every((c) => new Set(crowds.get(c)!.map((d) => JSON.stringify(d))).size === N));
 // Peoples share most of their range: no feature may split two of them cleanly
-const worst = Object.values(FACE_SLIDERS).flat().filter((k) => !['age', 'height', 'markingOpacity', 'voicePitch'].includes(k)).map((k) => { const m = ids.map((c) => mean(crowds.get(c)!.map((d) => d[k]))); return { k, gap: (Math.max(...m) - Math.min(...m)) / mean(ids.map((c) => sd(crowds.get(c)!.map((d) => d[k])))) }; }).sort((a, b) => b.gap - a.gap)[0];
+const worst = Object.values(FACE_SLIDERS).flat().filter((k) => !['age', 'height', 'markingOpacity'].includes(k)).map((k) => { const m = ids.map((c) => mean(crowds.get(c)!.map((d) => d[k]))); return { k, gap: (Math.max(...m) - Math.min(...m)) / mean(ids.map((c) => sd(crowds.get(c)!.map((d) => d[k])))) }; }).sort((a, b) => b.gap - a.gap)[0];
 ok('features overlap between peoples', worst.gap < 1.6, `widest gap ${worst.gap.toFixed(2)} sd (${worst.k})`);
 const old = Array.from({ length: 2000 }, (_, i) => faceFromSeed(i, 'qazari', 'male', 68)).filter((d) => d.hairColor >= 9 && d.hairColor <= 10).length / 2000;
 const young = Array.from({ length: 2000 }, (_, i) => faceFromSeed(i, 'qazari', 'male', 28)).filter((d) => d.hairColor >= 9 && d.hairColor <= 10).length;

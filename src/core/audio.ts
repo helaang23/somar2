@@ -1,4 +1,4 @@
-// Sound of Sunsplit: Realms of Solmar. Blows and surroundings are recordings (src/assets/audio), instruments are worked out by src/audio/synth.ts.
+// Sound of Solmar. Blows and surroundings are recordings (src/assets/audio), instruments are worked out by src/audio/synth.ts.
 import BankWorker from '../audio/bank.worker?worker&inline';
 import field from '../assets/audio/field.json';
 import fieldUrl from '../assets/audio/field.ogg?url';
@@ -32,13 +32,11 @@ class SolmarAudio {
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private ambienceGain: GainNode | null = null;
-  private voiceGain: GainNode | null = null;
   private hall: ConvolverNode | null = null;
   private hallSend: GainNode | null = null;
   private ambientTimer: number | null = null;
   private ambientMode: AmbientMode = 'none';
   private ambienceVol = 0.6;
-  private voiceVol = 0.9;
   private ducked = false;
   private readonly unlockHooks: (() => void)[] = [];
   private muted = false;
@@ -65,7 +63,6 @@ class SolmarAudio {
         this.sfxGain = ctx.createGain();
         this.musicGain = ctx.createGain();
         this.ambienceGain = ctx.createGain();
-        this.voiceGain = ctx.createGain();
         // Holds back the peaks when blows, drums and brass land together
         const glue = ctx.createDynamicsCompressor();
         glue.threshold.value = -16;
@@ -73,7 +70,7 @@ class SolmarAudio {
         glue.ratio.value = 5;
         glue.attack.value = 0.004;
         glue.release.value = 0.2;
-        [this.ambienceGain, this.voiceGain, this.sfxGain].forEach((g) => g.connect(this.masterGain!));
+        [this.ambienceGain, this.sfxGain].forEach((g) => g.connect(this.masterGain!));
         // Small loudspeakers: more edge to the instruments, and no power spent on what they cannot sound
         const edge = ctx.createBiquadFilter();
         edge.type = 'highshelf';
@@ -222,10 +219,10 @@ class SolmarAudio {
     return conv;
   }
 
-  /** Audio graph for the music and voice engines; null until the first gesture unlocks sound. */
-  public graph(): { ctx: AudioContext; music: GainNode; ambience: GainNode; voice: GainNode; noise: AudioBuffer } | null {
-    if (!this.ctx || !this.musicGain || !this.ambienceGain || !this.voiceGain || !this.noiseBuffer) return null;
-    return { ctx: this.ctx, music: this.musicGain, ambience: this.ambienceGain, voice: this.voiceGain, noise: this.noiseBuffer };
+  /** Audio graph for the music engine; null until the first gesture unlocks sound. */
+  public graph(): { ctx: AudioContext; music: GainNode; ambience: GainNode; noise: AudioBuffer } | null {
+    if (!this.ctx || !this.musicGain || !this.ambienceGain || !this.noiseBuffer) return null;
+    return { ctx: this.ctx, music: this.musicGain, ambience: this.ambienceGain, noise: this.noiseBuffer };
   }
 
   /** Runs once sound is available, straight away if it already is. */
@@ -234,38 +231,22 @@ class SolmarAudio {
     else this.unlockHooks.push(f);
   }
 
-  public setVolumes(v: { master: number; sfx: number; music: number; ambience: number; voice: number; muted: boolean }): void {
+  public setVolumes(v: { master: number; sfx: number; music: number; ambience: number; muted: boolean }): void {
     this.masterVol = v.master;
     this.sfxVol = v.sfx;
     this.musicVol = v.music;
     this.ambienceVol = v.ambience;
-    this.voiceVol = v.voice;
     this.muted = v.muted;
     this.applyVolumes();
   }
 
-  /** Loudness for speech synthesis, which bypasses the audio graph. */
-  public get speechVolume(): number {
-    return this.muted ? 0 : Math.min(1, this.masterVol * this.voiceVol * 1.3);
-  }
-
-  /** Lowers music and ambience under a speaking voice. */
-  public duck(on: boolean): void {
-    if (this.ducked === on) return;
-    this.ducked = on;
-    this.applyVolumes(0.18);
-  }
-  public get isDucked(): boolean { return this.ducked; }
-
   private applyVolumes(ease = 0.04): void {
-    if (!this.ctx || !this.masterGain || !this.sfxGain || !this.musicGain || !this.ambienceGain || !this.voiceGain) return;
+    if (!this.ctx || !this.masterGain || !this.sfxGain || !this.musicGain || !this.ambienceGain) return;
     const now = this.ctx.currentTime;
-    const k = this.ducked ? DUCK_LEVEL : 1;
     this.masterGain.gain.setTargetAtTime(this.muted ? 0 : this.masterVol, now, 0.04);
     this.sfxGain.gain.setTargetAtTime(this.sfxVol * SFX_LIFT, now, 0.04);
-    this.musicGain.gain.setTargetAtTime(this.musicVol * k * (this.ambientMode === 'battle' ? UNDER_BATTLE : 1), now, ease);
-    this.ambienceGain.gain.setTargetAtTime(this.ambienceVol * k, now, ease);
-    this.voiceGain.gain.setTargetAtTime(this.voiceVol, now, 0.04);
+    this.musicGain.gain.setTargetAtTime(this.musicVol * (this.ambientMode === 'battle' ? UNDER_BATTLE : 1), now, ease);
+    this.ambienceGain.gain.setTargetAtTime(this.ambienceVol, now, ease);
   }
 
   private createNoiseBuffer(): AudioBuffer | null {

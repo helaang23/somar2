@@ -2,7 +2,7 @@ import type { Table } from './core';
 
 /** Text for the war dialogs, the siege camp, the order of battle and the map bar. */
 export const WAR_TEXT: Table = {
-  'arena.board': ['Champions of Solmar', 'Juara-juara Solmar'], 'arena.boardEmpty': ['No name on the board yet. Yours could be the first.', 'Papan masih kosong. Namamu bisa jadi yang pertama.'], 'arena.wins': ['{n} wins', '{n} kemenangan'],
+  'arena.board': ['Champions of Arsantara', 'Juara-juara Arsantara'], 'arena.boardEmpty': ['No name on the board yet. Yours could be the first.', 'Papan masih kosong. Namamu bisa jadi yang pertama.'], 'arena.wins': ['{n} wins', '{n} kemenangan'],
   'clan.relation': ['Relation', 'Relasi'], 'hud.crime': ['Crime rating', 'Tingkat kejahatan'], 'err.gold': ['Not enough denars', 'Denar tidak cukup'], 'log.champion': ['{who} won the tournament in {place}.', '{who} menjuarai turnamen di {place}.'],
   'crime.coast': ['Raid from the sea', 'Jarah dari laut'], 'crime.coast.d': ['Land on the beach before the watch can gather.', 'Mendarat di pantai sebelum penjaga berkumpul.'], 'crime.siege': ['Lay siege', 'Kepung tempat ini'], 'crime.siege.d': ['Ride out, close the roads and take this place by force.', 'Keluar, tutup jalan, dan rebut tempat ini dengan paksa.'],
   'enc.join': ['+{n} from {who}', '+{n} dari {who}'], 'enc.strike': ['Attack', 'Serang'],

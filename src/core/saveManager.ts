@@ -4,6 +4,7 @@ import { ITEMS } from '../data/items';
 import { LEGACY_TROOPS, TROOPS } from '../data/troops';
 import type { CampaignState, CharacterAppearance, CompanionDef, CultureId, GameSettings, HeroCharacter, SkillId } from '../data/types';
 import { appearanceOf, defaultFace } from '../three/faceDna';
+import { START_YEAR } from './clock';
 import { addItem } from './economy';
 import { refresh } from './gameState';
 import { RULE_PRESETS } from './rules';
@@ -27,8 +28,8 @@ export const DEFAULT_HUD_ELEMENTS: GameSettings['hudElements'] = {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   quality: 'auto', fpsTarget: 60, brightness: 1, timeMood: 'golden', autoTimeCycle: true,
-  masterVolume: 0.75, sfxVolume: 0.85, musicVolume: 0.5, ambienceVolume: 0.6, voiceVolume: 0.9, muted: false,
-  npcVoice: true, autoAdvance: true, showMusicBadge: false,
+  masterVolume: 0.75, sfxVolume: 0.85, musicVolume: 0.5, ambienceVolume: 0.6, muted: false,
+  showMusicBadge: false,
   forceMobileHud: false, leftHanded: false, lookSensitivity: 1, simpleTapAttack: true, showSquadBanners: true, showTelemetry: true, warSailsNaval: true,
   csmShadows: true, grassDensity: 1, windStrength: 1, dustMotes: true, forceProcedural: false, planarReflections: true, toneCurve: 'aces', bloom: true, volumetricLight: true, colorGrading: true,
   battleSize: 0, waveRule: 'unlimited', spawnPriority: 'balanced', orderOfBattle: true,
@@ -92,7 +93,7 @@ export function saveCampaignSlot(slot: number, state: CampaignState): boolean {
   }
 }
 
-/** Versions 1 and 2 kept smaller worlds. Hero, purse, men, pack, companions and renown move into a fresh realm; walls and wars start anew. */
+/** Versions 1 to 3 were played on other maps. Hero, purse, men, pack, companions and renown move into a fresh realm; walls and wars start anew. */
 function migrateOld(old: Record<string, any>): CampaignState | null {
   const h = old.hero;
   if (!h?.name || !h.culture) return null;
@@ -110,14 +111,16 @@ function migrateOld(old: Record<string, any>): CampaignState | null {
   hero.renown = Math.max(0, h.renown ?? 0);
   hero.influence = Math.max(0, h.influence ?? 0);
   hero.level = Math.max(1, h.level ?? 1);
-  if (old.version === 2) {
+  if (old.version >= 2) {
     Object.assign(hero, { attributes: { ...hero.attributes, ...h.attributes }, traits: { ...hero.traits, ...h.traits }, attributePoints: h.attributePoints ?? 0, focusPoints: h.focusPoints ?? 0, xp: h.xp ?? 0 });
     // Bonds of blood stay; a spouse from a house of the old world is remembered as family only
     if (Array.isArray(h.family)) hero.family = h.family.map((m: HeroCharacter['family'][number]) => ({ ...m, governorOf: undefined, role: m.role === 'governor' ? 'idle' : m.role }));
     if (h.loadouts) (Object.keys(hero.loadouts) as (keyof typeof hero.loadouts)[]).forEach((k) => { const l = h.loadouts[k]; if (l) hero.loadouts[k] = Object.fromEntries(Object.entries(l).filter(([, id]) => typeof id === 'string' && ITEMS[id])) as typeof hero.loadouts[typeof k]; });
   }
-  const s = createNewCampaign(hero, { ...RULE_PRESETS.warrior, ...(old.version === 2 ? old.rules : {}) }, { tutorial: false });
+  const s = createNewCampaign(hero, { ...RULE_PRESETS.warrior, ...(old.version >= 2 ? old.rules : {}) }, { tutorial: false });
   s.clock = { ...s.clock, ...(old.clock ?? {}), speed: 0 };
+  // The calendar of Arsantara starts in 412; older worlds began in 1084
+  if (s.clock.year >= 1084) s.clock.year -= 1084 - START_YEAR;
   if (old.clanName) s.clanName = old.clanName;
   s.troops = ((old.troops ?? []) as { troopId: string; count: number; wounded: number }[])
     .map((t) => ({ ...t, troopId: LEGACY_TROOPS[t.troopId] ?? t.troopId, xp: 0 })).filter((t) => TROOPS[t.troopId] && t.count > 0);
@@ -139,7 +142,7 @@ export function parseSave(raw: string | null): CampaignState | null {
     const p = JSON.parse(raw[0] === '{' ? raw : LZ.decompressFromUTF16(raw) || 'null');
     if (!p?.hero) return null;
     if (p.version === SAVE_VERSION) return { ...WAR_DEFAULTS(), ...p, kingdoms: repaint(p.kingdoms), siegePrep: p.siegePrep?.guns ? p.siegePrep : null } as CampaignState;
-    return p.version === 1 || p.version === 2 ? migrateOld(p) : null;
+    return p.version >= 1 && p.version < SAVE_VERSION ? migrateOld(p) : null;
   } catch {
     return null;
   }

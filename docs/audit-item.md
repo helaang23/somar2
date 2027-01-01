@@ -1,4 +1,4 @@
-# Audit item, tunggangan, dan pohon pasukan Solmar
+# Audit item, tunggangan, dan pohon pasukan Arsantara
 
 Dibuat otomatis oleh `npm run audit`. Tolok ukur: angka yang diberikan pemilik proyek.
 
@@ -43,13 +43,13 @@ Dibuat otomatis oleh `npm run audit`. Tolok ukur: angka yang diberikan pemilik p
 
 | Kerajaan (padanan) | T1 | T2 | T3 | T4 | T5 | T6 | Total | Target | Selisih |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Aurelia (Empire) | 18 | 31 | 35 | 35 | 38 | 38 | 195 | 195 | 0 (pas) |
-| Brevand (Vlandia) | 15 | 27 | 34 | 37 | 43 | 38 | 194 | 194 | 0 (pas) |
-| Qazari (Aserai) | 25 | 31 | 41 | 39 | 32 | 29 | 197 | 197 | 0 (pas) |
-| Gaeloc (Battania) | 25 | 33 | 28 | 33 | 32 | 25 | 176 | 176 | 0 (pas) |
-| Volgrad (Sturgia) | 16 | 24 | 31 | 27 | 31 | 27 | 156 | 156 | 0 (pas) |
-| Khorgan (Khuzait) | 19 | 22 | 26 | 26 | 24 | 22 | 139 | 137 | +2 (lebih) |
-| Skarheim (Nord, tanpa angka; disamakan dengan Sturgia) | 27 | 25 | 25 | 26 | 28 | 25 | 156 | 156 | 0 (pas) |
+| Valtara (Empire) | 18 | 31 | 35 | 35 | 38 | 38 | 195 | 195 | 0 (pas) |
+| Aurelmont (Vlandia) | 15 | 27 | 34 | 37 | 43 | 38 | 194 | 194 | 0 (pas) |
+| Sahrani (Aserai) | 25 | 31 | 41 | 39 | 32 | 29 | 197 | 197 | 0 (pas) |
+| Brennoc (Battania) | 25 | 33 | 28 | 33 | 32 | 25 | 176 | 176 | 0 (pas) |
+| Jernhand (Sturgia) | 16 | 24 | 31 | 27 | 31 | 27 | 156 | 156 | 0 (pas) |
+| Orghun (Khuzait) | 19 | 22 | 26 | 26 | 24 | 22 | 139 | 137 | +2 (lebih) |
+| Hravnir (Nord, tanpa angka; disamakan dengan Sturgia) | 27 | 25 | 25 | 26 | 28 | 25 | 156 | 156 | 0 (pas) |
 
 Item netral yang dipakai semua kerajaan: 229 (termasuk 45 panji).
 
@@ -59,25 +59,25 @@ Angka = jumlah item khas T1/T2/T3/T4/T5/T6.
 
 | Kerajaan | helm | zirah badan | senjata | perisai | jubah/bahu | pelindung tangan | pelindung kaki | zirah kuda |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Aurelia | 5/8/5/4/8/6 | 5/6/6/7/7/8 | 3/9/13/14/11/13 | 2/2/2/2/2/2 | 1/2/3/2/4/4 | 0/1/2/1/2/1 | 1/1/2/2/1/1 | 0/0/1/1/1/1 |
-| Brevand | 4/4/4/5/7/9 | 4/5/6/5/9/6 | 3/9/14/15/11/9 | 1/2/3/3/3/4 | 0/2/2/2/3/3 | 1/1/2/2/2/1 | 1/1/1/1/2/2 | 0/1/1/1/2/1 |
-| Qazari | 5/6/7/9/6/6 | 6/6/7/6/4/5 | 6/8/13/10/11/9 | 2/3/3/4/2/2 | 3/2/3/3/2/2 | 0/1/1/1/1/2 | 2/2/1/1/1/1 | 0/1/2/1/2/1 |
-| Gaeloc | 5/7/5/7/6/7 | 4/6/6/5/6/5 | 7/9/8/10/9/4 | 2/2/2/2/2/2 | 2/3/2/3/3/2 | 1/1/1/2/1/1 | 1/2/1/1/1/1 | 1/1/1/1/1/1 |
-| Volgrad | 6/6/8/6/4/5 | 4/3/5/5/5/6 | 2/7/9/7/9/7 | 1/2/2/2/4/2 | 0/1/2/2/3/2 | 1/1/1/1/1/1 | 1/1/2/1/2/1 | 0/1/1/1/1/1 |
-| Khorgan | 6/4/7/5/4/4 | 4/5/5/5/5/5 | 3/5/6/7/7/6 | 1/1/1/1/1/1 | 2/2/2/2/1/1 | 0/1/1/1/1/1 | 1/1/1/1/1/1 | 0/1/1/1/1/1 |
-| Skarheim | 4/5/5/5/5/6 | 6/5/4/4/5/5 | 7/8/9/8/9/6 | 2/1/2/2/2/1 | 2/1/2/2/2/2 | 1/1/1/1/1/1 | 2/1/1/2/1/1 | 1/1/1/1/1/1 |
+| Valtara | 5/8/5/4/8/6 | 5/6/6/7/7/8 | 3/9/13/14/11/13 | 2/2/2/2/2/2 | 1/2/3/2/4/4 | 0/1/2/1/2/1 | 1/1/2/2/1/1 | 0/0/1/1/1/1 |
+| Aurelmont | 4/4/4/5/7/9 | 4/5/6/5/9/6 | 3/9/14/15/11/9 | 1/2/3/3/3/4 | 0/2/2/2/3/3 | 1/1/2/2/2/1 | 1/1/1/1/2/2 | 0/1/1/1/2/1 |
+| Sahrani | 5/6/7/9/6/6 | 6/6/7/6/4/5 | 6/8/13/10/11/9 | 2/3/3/4/2/2 | 3/2/3/3/2/2 | 0/1/1/1/1/2 | 2/2/1/1/1/1 | 0/1/2/1/2/1 |
+| Brennoc | 5/7/5/7/6/7 | 4/6/6/5/6/5 | 7/9/8/10/9/4 | 2/2/2/2/2/2 | 2/3/2/3/3/2 | 1/1/1/2/1/1 | 1/2/1/1/1/1 | 1/1/1/1/1/1 |
+| Jernhand | 6/6/8/6/4/5 | 4/3/5/5/5/6 | 2/7/9/7/9/7 | 1/2/2/2/4/2 | 0/1/2/2/3/2 | 1/1/1/1/1/1 | 1/1/2/1/2/1 | 0/1/1/1/1/1 |
+| Orghun | 6/4/7/5/4/4 | 4/5/5/5/5/5 | 3/5/6/7/7/6 | 1/1/1/1/1/1 | 2/2/2/2/1/1 | 0/1/1/1/1/1 | 1/1/1/1/1/1 | 0/1/1/1/1/1 |
+| Hravnir | 4/5/5/5/5/6 | 6/5/4/4/5/5 | 7/8/9/8/9/6 | 2/1/2/2/2/1 | 2/1/2/2/2/2 | 1/1/1/1/1/1 | 2/1/1/2/1/1 | 1/1/1/1/1/1 |
 
 ## 5. Tunggangan
 
 | Kerajaan | Beban | Biasa | Perang | Bangsawan | Unta |
 |---|---:|---:|---:|---:|---:|
-| Aurelia | 2 (T1, T2) | 3 (T2, T3, T4) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
-| Brevand | 2 (T1, T2) | 4 (T2, T3, T4, T5) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
-| Qazari | 2 (T1, T2) | 4 (T3, T4) | 3 (T3, T4, T5) | 2 (T5, T6) | 7 (T1, T2, T3, T4, T5) |
-| Gaeloc | 2 (T1, T2) | 3 (T1, T2, T3) | 2 (T4, T5) | 2 (T5, T6) | **0** |
-| Volgrad | 2 (T1, T2) | 3 (T2, T3, T4) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
-| Khorgan | 1 (T1) | 4 (T1, T2, T3, T4) | 3 (T3, T4, T5) | 2 (T5, T6) | 1 (T1) |
-| Skarheim | 2 (T1, T2) | 2 (T1, T2) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
+| Valtara | 2 (T1, T2) | 3 (T2, T3, T4) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
+| Aurelmont | 2 (T1, T2) | 4 (T2, T3, T4, T5) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
+| Sahrani | 2 (T1, T2) | 4 (T3, T4) | 3 (T3, T4, T5) | 2 (T5, T6) | 7 (T1, T2, T3, T4, T5) |
+| Brennoc | 2 (T1, T2) | 3 (T1, T2, T3) | 2 (T4, T5) | 2 (T5, T6) | **0** |
+| Jernhand | 2 (T1, T2) | 3 (T2, T3, T4) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
+| Orghun | 1 (T1) | 4 (T1, T2, T3, T4) | 3 (T3, T4, T5) | 2 (T5, T6) | 1 (T1) |
+| Hravnir | 2 (T1, T2) | 2 (T1, T2) | 3 (T4, T5, T6) | 2 (T5, T6) | **0** |
 | Netral | 4 (T1, T2) | 4 (T1, T2, T3) | **0** | **0** | - |
 
 Belum punya `mountClass`: mount_mule, mount_rouncy, mount_steppe, mount_destrier.
@@ -86,13 +86,13 @@ Belum punya `mountClass`: mount_mule, mount_rouncy, mount_steppe, mount_destrier
 
 | Kerajaan | Reguler | Cabang reguler di puncak | Bangsawan | Mariner | Milisi/warga/karavan | Faksi minor | Tentara bayaran | Bandit |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Aurelia | 21 (T1–T5) | shield, shock, cavalry, archer, crossbow, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 8 | 12 | 3 | 6 |
-| Brevand | 21 (T1–T5) | shield, shock, cavalry, archer, crossbow, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 6 | 6 | 3 |
-| Qazari | 21 (T1–T5) | shield, shock, cavalry, archer, skirmisher, horse_archer | 5 (T2–T6) | 3 (T3–T5) | 5 | 9 | 3 | 6 |
-| Gaeloc | 18 (T1–T5) | shield, shock, cavalry, archer, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 3 | 2 | 3 |
-| Volgrad | 18 (T1–T5) | shield, shock, cavalry, archer, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 6 | 0 | 0 |
-| Khorgan | 21 (T1–T5) | shield, shock, cavalry, archer, skirmisher, horse_archer | 5 (T2–T6) | 0 (-) | 5 | 3 | 1 | 3 |
-| Skarheim | 18 (T1–T5) | shield, shock, cavalry, archer, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 3 | 2 | 3 |
+| Valtara | 21 (T1–T5) | shield, shock, cavalry, archer, crossbow, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 8 | 12 | 3 | 6 |
+| Aurelmont | 21 (T1–T5) | shield, shock, cavalry, archer, crossbow, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 6 | 6 | 3 |
+| Sahrani | 21 (T1–T5) | shield, shock, cavalry, archer, skirmisher, horse_archer | 5 (T2–T6) | 3 (T3–T5) | 5 | 9 | 3 | 6 |
+| Brennoc | 18 (T1–T5) | shield, shock, cavalry, archer, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 3 | 2 | 3 |
+| Jernhand | 18 (T1–T5) | shield, shock, cavalry, archer, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 6 | 0 | 0 |
+| Orghun | 21 (T1–T5) | shield, shock, cavalry, archer, skirmisher, horse_archer | 5 (T2–T6) | 0 (-) | 5 | 3 | 1 | 3 |
+| Hravnir | 18 (T1–T5) | shield, shock, cavalry, archer, skirmisher | 5 (T2–T6) | 3 (T3–T5) | 5 | 3 | 2 | 3 |
 
 ## 7. Keragaman bentuk saat ini
 

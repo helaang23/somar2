@@ -55,7 +55,7 @@ ok(walked / done > 0.8, 'most journeys can be made on foot');
 ok(wet === 0, 'nobody walks on water');
 
 STEP = MARCH_PER_SECOND;
-const port = places.find((f) => f.id === 'town_volgrad')!;
+const port = places.find((f) => f.type === 'port')!;
 const sea = launchPoint(port)!;
 s.partyOnShip = true; s.partyX = sea.x; s.partyZ = sea.z;
 const other = places.filter((f) => f !== port && f.shipyardLevel > 0 && launchPoint(f)).map((f) => launchPoint(f)!);

@@ -50,7 +50,7 @@ export const SettingsModal: React.FC<{ live: boolean; inBattle: boolean; onClose
   const g = useGame();
   const { settings: v, setSettings: set } = g;
   const [tab, setTab] = useState<Section>('game');
-  const vol = (k: 'masterVolume' | 'musicVolume' | 'sfxVolume' | 'ambienceVolume' | 'voiceVolume'): React.ReactNode => <Row k={t(`set.${k}`)}><Range v={v[k]} on={(n) => set({ [k]: n })} label={t(`set.${k}`)} /><span className="w-9 text-right text-[11px] tabular-nums">{Math.round(v[k] * 100)}%</span></Row>;
+  const vol = (k: 'masterVolume' | 'musicVolume' | 'sfxVolume' | 'ambienceVolume'): React.ReactNode => <Row k={t(`set.${k}`)}><Range v={v[k]} on={(n) => set({ [k]: n })} label={t(`set.${k}`)} /><span className="w-9 text-right text-[11px] tabular-nums">{Math.round(v[k] * 100)}%</span></Row>;
   const flag = (k: { [K in keyof GameSettings]: GameSettings[K] extends boolean ? K : never }[keyof GameSettings], d = false): React.ReactNode => <Row k={t(`set.${k}`)} d={d ? t(`set.${k}.d`) : undefined}><Toggle on={v[k]} set={(n) => set({ [k]: n })} label={t(`set.${k}`)} /></Row>;
   const tabs: Section[] = live ? ['game', 'rules', 'battle', 'sound', 'video', 'control', 'save'] : ['game', 'battle', 'sound', 'video', 'control'];
   return (
@@ -76,7 +76,7 @@ export const SettingsModal: React.FC<{ live: boolean; inBattle: boolean; onClose
           {flag('orderOfBattle', true)}{flag('showSquadBanners')}{flag('showTelemetry', true)}
         </>
       )}
-      {tab === 'sound' && <>{flag('muted')}{vol('masterVolume')}{vol('musicVolume')}{vol('sfxVolume')}{vol('ambienceVolume')}{vol('voiceVolume')}{flag('npcVoice', true)}{flag('autoAdvance', true)}{flag('showMusicBadge', true)}</>}
+      {tab === 'sound' && <>{flag('muted')}{vol('masterVolume')}{vol('musicVolume')}{vol('sfxVolume')}{vol('ambienceVolume')}{flag('showMusicBadge', true)}</>}
       {tab === 'video' && (
         <>
           <Row k={t('set.quality')} d={t('set.quality.d')}><Pick opts={['auto', 'low', 'medium', 'high', 'ultra'] as readonly QualityPreset[]} cur={v.quality} set={(quality) => set({ quality })} show={(q) => t(`quality.p.${q}`)} /></Row>

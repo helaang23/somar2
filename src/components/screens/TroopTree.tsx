@@ -66,7 +66,7 @@ const Card: React.FC<{ d: TroopDef }> = ({ d }) => {
 
 const Family: React.FC<{ tree: Tree; pick: string; q: (d: TroopDef) => boolean; onPick: (id: string) => void }> = ({ tree, pick, q, onPick }) => (
   <div className="relative shrink-0" style={{ width: tree.w, height: tree.h }}>
-    <svg width={tree.w} height={tree.h} className="absolute inset-0" aria-hidden="true"><path d={tree.lines.join(' ')} fill="none" stroke="#cfa04e" strokeOpacity={0.75} strokeWidth={1} shapeRendering="crispEdges" /></svg>
+    <svg width={tree.w} height={tree.h} className="absolute inset-0" aria-hidden="true"><path d={tree.lines.join(' ')} fill="none" stroke="#8f7241" strokeOpacity={0.75} strokeWidth={1} shapeRendering="crispEdges" /></svg>
     {tree.spots.map(({ d, x, y }) => (
       <div key={d.id} className={`absolute -translate-x-1/2 ${q(d) ? '' : 'opacity-25'}`} style={{ left: x, top: y - NODE / 2 }}>
         <Tip body={<Card d={d} />}><button data-troop={d.id} aria-pressed={pick === d.id} aria-label={t(`troop.${d.id}`)} onClick={() => onPick(d.id)}><CircleMedallion size={NODE} on={pick === d.id} level={d.tier || undefined}><TroopBadge def={d} size={22} pips={false} /></CircleMedallion></button></Tip>

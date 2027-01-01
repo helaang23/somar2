@@ -9,7 +9,7 @@ const METAL: Record<ItemQuality, [string, string, string]> = {
   rusty: ['#B59A84', '#7C5B47', '#43302A'], plain: ['#E8E4DA', '#A5A39C', '#55534F'], fine: ['#FFFFFF', '#B9C4CE', '#5A6672'], lordly: ['#FFF3CB', '#D8A94A', '#7A5117'], legendary: ['#FFFBE6', '#F2B24E', '#A24A12'],
 };
 export const QUALITY_COLOR: Record<ItemQuality, string> = { rusty: '#8C8379', plain: '#B08748', fine: '#C3CEDA', lordly: '#EFC04E', legendary: '#FF9A3C' };
-const TINT: Record<string, string> = { aurelia: '#7A2D3A', brevand: '#2F4A7A', qazari: '#C08A2E', gaeloc: '#2F6A44', volgrad: '#5A3B6E', khorgan: '#2E7078', skarheim: '#43566E' };
+const TINT: Record<string, string> = { aurelia: '#55305F', brevand: '#7F2B29', qazari: '#C9983A', gaeloc: '#4F6030', volgrad: '#54738F', khorgan: '#3B7470', skarheim: '#2F4F6F' };
 
 interface Ink { m: string; w: string; l: string; c: string; g: string; tint: string }
 type Draw = (k: Ink) => React.ReactNode;

@@ -10,9 +10,10 @@ import type {
 import { INITIAL_COMPANIONS, INITIAL_SETTLEMENTS } from '../data/world';
 import { HOUSE_LIST, familyName, firstName, houseName } from '../data/nameGenerator';
 import { hashSeed, rng } from '../three/faceDna';
+import { START_YEAR } from './clock';
 import { newUid, seedMarket } from './economy';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 /** Fields added after the first version 2 saves; loading an older one fills them in. */
 export const WAR_DEFAULTS = (): Pick<CampaignState, 'clanWars' | 'truces' | 'fieldBattles' | 'meeting' | 'chronicle' | 'clanOrders' | 'alleys' | 'known'> => ({ clanWars: [], truces: {}, fieldBattles: [], meeting: null, chronicle: [], clanOrders: { raid: false, donate: true, join: true, naval: true }, alleys: [], known: [] });
 
@@ -82,11 +83,15 @@ function shareFiefs(settlements: SettlementDef[], k: KingdomDef): Record<number,
   const home = fiefs.find((s) => s.id === k.homeSettlementId)!;
   const towns = fiefs.filter((s) => s.type !== 'castle' && s !== home).sort((a, b) => b.prosperity - a.prosperity);
   const castles = fiefs.filter((s) => s.type === 'castle');
-  const out: Record<number, SettlementDef[]> = { 0: [home], 1: [], 2: [], 3: [], 4: [] };
-  towns.forEach((t, i) => out[[1, 2, 0, 3, 1, 0, 2, 1][i % 8]].push(t));
+  const houses = HOUSE_LIST[k.id].map((h) => (h[3] as CultureId | undefined) ?? k.culture);
+  const out: Record<number, SettlementDef[]> = Object.fromEntries(houses.map((_, i) => [i, i ? [] : [home]]));
+  // A house is given towns of its own people while there are any
+  [1, 2, 0, 3, 4, 1, 2, 5, 0].forEach((i) => { const t = towns.find((x) => x.originalCulture === houses[i]) ?? towns[0]; if (t) { out[i].push(t); towns.splice(towns.indexOf(t), 1); } });
+  out[0].push(...towns);
   castles.forEach((c) => {
     // The house with the fewest walls picks first, near what it already holds
-    const i = [4, 3, 2, 1, 0].sort((x, y) => out[x].length - out[y].length || out[x].reduce((d, f) => Math.min(d, Math.hypot(f.x - c.x, f.z - c.z)), 60) - out[y].reduce((d, f) => Math.min(d, Math.hypot(f.x - c.x, f.z - c.z)), 60))[0];
+    const far = (i: number): number => (houses[i] === c.originalCulture ? 0 : 500);
+    const i = houses.map((_, n) => houses.length - 1 - n).sort((x, y) => out[x].length - out[y].length || far(x) - far(y) || out[x].reduce((d, f) => Math.min(d, Math.hypot(f.x - c.x, f.z - c.z)), 60) - out[y].reduce((d, f) => Math.min(d, Math.hypot(f.x - c.x, f.z - c.z)), 60))[0];
     out[i].push(c);
   });
   return out;
@@ -108,28 +113,29 @@ function buildPeople(settlements: SettlementDef[], kingdoms: KingdomDef[]): { he
     const c = CULTURES[k.culture];
     const r = rng(hashSeed(k.id));
     const used = new Set<string>();
-    const first = (g: 'male' | 'female'): string => {
-      let n = firstName(k.culture, g, r);
-      for (let i = 0; i < 30 && used.has(n); i++) n = firstName(k.culture, g, r);
+    const first = (g: 'male' | 'female', c: CultureId): string => {
+      let n = firstName(c, g, r);
+      for (let i = 0; i < 30 && used.has(n); i++) n = firstName(c, g, r);
       used.add(n);
       return n;
     };
     const share = shareFiefs(settlements, k);
-    HOUSE_LIST[k.id].forEach(([sur], i) => {
+    HOUSE_LIST[k.id].forEach(([sur, , , own], i) => {
+      const people = (own as CultureId | undefined) ?? k.culture;
       const id = `clan_${k.id}_${i}`;
       const gender: 'male' | 'female' = i === 0 ? k.rulerGender : r() < 0.75 ? 'male' : 'female';
       used.add(k.rulerName.split(' ')[0]);
-      const lead = person(`${id}_lead`, i === 0 ? k.rulerName : `${first(gender)} ${sur}`, k.culture, gender, k.id, id, i === 0 ? 'ruler' : gender === 'male' ? 'lord' : 'lady', 40 + Math.floor(r() * 18), r);
+      const lead = person(`${id}_lead`, i === 0 ? k.rulerName : `${first(gender, people)} ${sur}`, people, gender, k.id, id, i === 0 ? 'ruler' : gender === 'male' ? 'lord' : 'lady', 40 + Math.floor(r() * 18), r);
       const other = gender === 'male' ? 'female' : 'male';
-      wed(lead, person(`${id}_spouse`, `${first(other)} ${sur}`, k.culture, other, k.id, id, other === 'male' ? 'lord' : 'lady', lead.age - 3, r));
+      wed(lead, person(`${id}_spouse`, `${first(other, people)} ${sur}`, people, other, k.id, id, other === 'male' ? 'lord' : 'lady', lead.age - 3, r));
       // One son and one daughter of age, both free to marry
       (['male', 'female'] as const).forEach((g, n) => {
-        const ch = person(`${id}_child${n}`, `${first(g)} ${sur}`, k.culture, g, k.id, id, g === 'male' ? 'lord' : 'lady', 19 + Math.floor(r() * 9), r);
+        const ch = person(`${id}_child${n}`, `${first(g, people)} ${sur}`, people, g, k.id, id, g === 'male' ? 'lord' : 'lady', 19 + Math.floor(r() * 9), r);
         ch.parentId = lead.id;
       });
       const mine = share[i];
       mine.forEach((s) => { s.ownerClanId = id; });
-      clans.push({ id, name: houseName(k.id, k.culture, sur), leaderId: lead.id, culture: k.culture, kingdom: k.id, tier: [5, 4, 4, 3, 2][i], strength: 0, fiefIds: mine.map((s) => s.id), relation: 0, color: i === 0 ? k.banner.primaryColor : c.palette.secondary, influence: 100 - i * 15 });
+      clans.push({ id, name: houseName(k.id, k.culture, sur), leaderId: lead.id, culture: people, kingdom: k.id, tier: [5, 4, 4, 3, 3, 2, 2, 2][i], strength: 0, fiefIds: mine.map((s) => s.id), relation: 0, color: i === 0 ? k.banner.primaryColor : c.palette.secondary, influence: 100 - i * 11 });
     });
   });
   settlements.forEach((s) => s.notables.forEach((n) => {
@@ -159,9 +165,9 @@ export function lordTroops(culture: CultureId, size: number, r: () => number, el
 }
 export const headcount = (t: PartyTroopStack[]): number => t.reduce((s, x) => s + x.count, 0);
 
-/** Red Hills lie in the Qazari desert, the Stone Pass in the western ridge, and so on. */
+/** Red Hills rise in the Sahrani desert, the Stone Pass crosses the mountains under Hravnir, and so on. */
 export const BANDIT_SPAWNS: Record<string, [number, number]> = {
-  bnd_solmar: [-4, -12], bnd_bukit: [64, 100], bnd_kabut: [-104, -44], bnd_celah: [-72, 20], bnd_bayangan: [124, 6], bnd_fjord: [-24, -130], bnd_pecahan: [40, 14], bnd_liar: [-120, 12], bnd_karavan: [100, 74], bnd_korsair: [10, 112], bnd_anjing: [-196, -140],
+  bnd_solmar: [14, 24], bnd_bukit: [72, 176], bnd_kabut: [-214, -36], bnd_celah: [-98, -64], bnd_bayangan: [170, -84], bnd_fjord: [-108, -152], bnd_pecahan: [84, -34], bnd_liar: [-120, 30], bnd_karavan: [176, 150], bnd_korsair: [20, 226], bnd_anjing: [-246, -190],
 };
 export const BANDIT_HOME: Record<string, CultureId> = { bnd_solmar: 'aurelia', bnd_bukit: 'qazari', bnd_kabut: 'gaeloc', bnd_celah: 'brevand', bnd_bayangan: 'khorgan', bnd_fjord: 'skarheim', bnd_pecahan: 'aurelia', bnd_liar: 'gaeloc', bnd_karavan: 'qazari', bnd_korsair: 'qazari', bnd_anjing: 'skarheim' };
 
@@ -173,7 +179,7 @@ export function banditParty(factionId: string, serial: string, x: number, z: num
   };
 }
 
-/** Where each land band keeps its camp. The Solmar looters are only vagrants and have none. */
+/** Where each land band keeps its camp. The Arsantara looters are only vagrants and have none. */
 export const HIDEOUT_FACTIONS = ['bnd_bukit', 'bnd_kabut', 'bnd_celah', 'bnd_bayangan', 'bnd_pecahan', 'bnd_karavan'];
 export function hideoutParty(factionId: string, x: number, z: number, size: number): MapParty {
   const p = banditParty(factionId, `lair_${Math.round(x * 10)}_${Math.round(z * 10)}`, x, z, size);
@@ -208,10 +214,10 @@ function buildParties(heroes: NpcHero[], kingdoms: KingdomDef[], settlements: Se
   // Two frightened little bands by the home road, the right size for a first fight
   out.push(banditParty('bnd_solmar', 'home1', start.x + 9, start.z + 7, 2), banditParty('bnd_solmar', 'home2', start.x - 9, start.z + 8, 3));
   // Every house of a realm fields its head, and the elder houses a grown child as well
-  kingdoms.forEach((k, i) => ([[0, 'lead', 320], [1, 'lead', 205], [2, 'lead', 180], [3, 'lead', 160], [4, 'lead', 140], [0, 'child0', 150], [1, 'child0', 122]] as const).forEach(([ci, who, size], n) => {
+  kingdoms.forEach((k, i) => ([[0, 'lead', 320], [1, 'lead', 205], [2, 'lead', 180], [3, 'lead', 160], [4, 'lead', 140], [5, 'lead', 130], [6, 'lead', 122], [7, 'lead', 115], [0, 'child0', 150], [1, 'child0', 122]] as const).forEach(([ci, who, size], n) => {
     const lead = heroes.find((h) => h.id === `clan_${k.id}_${ci}_${who}`)!;
     const home = settlements.find((s) => s.ownerClanId === lead.clanId) ?? settlements.find((s) => s.id === k.homeSettlementId)!;
-    const troops = lordTroops(k.culture, size, r, n === 0 ? 1 : 0);
+    const troops = lordTroops(lead.culture, size, r, n === 0 ? 1 : 0);
     out.push({
       id: `lord_${lead.id}`, name: lead.name, kind: 'lord', kingdom: k.id, x: home.x + 5 - (n % 3) * 5, z: home.z + 5 + Math.floor(n / 3) * 4, vx: 0, vz: 0, speed: 4.4, size: headcount(troops), troops, isNaval: false,
       homeSettlementId: home.id, targetSettlementId: home.id, leaderName: lead.name, relation: 0, patrolAngle: i * 0.7 + n, heroId: lead.id, goal: 'travel', wealth: 900,
@@ -230,7 +236,7 @@ export function createNewCampaign(hero: HeroCharacter, rules: CampaignRules, opt
   // A new life begins outside a village of one's own people, not at a palace gate
   const start = settlements.find((s) => s.originalCulture === hero.culture && s.type === 'village')!;
   const out: CampaignState = {
-    version: SAVE_VERSION, slotName: hero.name, savedAt: Date.now(), clock: { day: 1, season: 0, year: 1084, hour: 9, speed: 0 }, hero, partyX: start.x + 3, partyZ: start.z + 3, partyTargetX: null, partyTargetZ: null, partyOnShip: false,
+    version: SAVE_VERSION, slotName: hero.name, savedAt: Date.now(), clock: { day: 1, season: 0, year: START_YEAR, hour: 9, speed: 0 }, hero, partyX: start.x + 3, partyZ: start.z + 3, partyTargetX: null, partyTargetZ: null, partyOnShip: false,
     currentShipType: 'roundship', ownsShip: false, morale: 50, foodDays: 4, partySpeed: 5,
     troops: opts.volunteers ? [{ troopId: `${hero.culture}_t1`, count: 2, wounded: 0, xp: 0 }] : [], captives: [], inventory: [{ uid: newUid(), itemId: 'good_grain', count: 1 }],
     companions: INITIAL_COMPANIONS.map((c) => ({ ...c, loadout: { ...c.loadout }, skills: { ...c.skills } })), customItems: {}, settlements, kingdoms, minorClans: MINOR_CLANS.map((m) => ({ ...m })), rules: { ...rules },

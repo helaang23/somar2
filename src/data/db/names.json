@@ -107,20 +107,19 @@
   },
   "house": {
    "syllables_prefix": [
-    "Ost",
-    "Peth",
-    "Vor",
-    "Cors",
-    "Mar",
-    "Val",
-    "Ser"
+    "Valt",
+    "Corv",
+    "Serr",
+    "Aquil",
+    "Domit",
+    "Flavr"
    ],
    "syllables_suffix": [
-    "ia",
-    "ra",
-    "en",
-    "ini",
-    "ano"
+    "ar",
+    "ian",
+    "ano",
+    "ari",
+    "en"
    ]
   }
  },

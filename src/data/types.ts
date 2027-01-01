@@ -1,4 +1,4 @@
-// Core TypeScript schema for Sunsplit: Realms of Solmar
+// Core TypeScript schema for Solmar
 
 export type CultureId =
   | 'aurelia'
@@ -11,12 +11,9 @@ export type CultureId =
 
 export type KingdomId =
   | 'aurelia_north'
-  | 'aurelia_south'
-  | 'aurelia_west'
   | 'brevand'
   | 'qazari'
   | 'gaeloc'
-  | 'volgrad'
   | 'khorgan'
   | 'skarheim'
   | 'player_kingdom';
@@ -258,10 +255,8 @@ export interface FaceDNA {
   earSize: number; earAngle: number; earHeight: number;
   hairStyle: number; hairColor: number; beardStyle: number; beardColor: number;
   marking: number; markingOpacity: number;
-  voicePitch: number; voiceArchetype: VoiceArchetype;
 }
 
-export type VoiceArchetype = 'male_deep' | 'male_young' | 'male_elder' | 'female_noble' | 'female_warm' | 'gruff_bandit';
 
 export interface CultureFeat {
   label: string;
@@ -896,9 +891,6 @@ export interface GameSettings {
   sfxVolume: number;
   musicVolume: number;
   ambienceVolume: number;
-  voiceVolume: number;
-  npcVoice: boolean;
-  autoAdvance: boolean;
   showMusicBadge: boolean;
   muted: boolean;
   forceMobileHud: boolean;

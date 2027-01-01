@@ -43,7 +43,6 @@ public class MainActivity extends Activity {
     }
 
     private WebView web;
-    private Voice voice;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -79,8 +78,6 @@ public class MainActivity extends Activity {
         s.setTextZoom(100);
         web.setWebViewClient(new Client());
         // Only the game's own pages ever load here, see Client
-        voice = new Voice(this, web);
-        web.addJavascriptInterface(voice, "SolmarVoice");
         // Volume keys turn the game down, also in a silent moment
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         setContentView(web, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -116,7 +113,6 @@ public class MainActivity extends Activity {
         @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Android took the memory back: start again from the title screen, saves are intact
-            hush();
             ((ViewGroup) view.getParent()).removeView(view);
             view.destroy();
             web = null;
@@ -162,7 +158,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         // The page hears "hidden": it saves the campaign and stops the sound
-        if (voice != null) voice.stop();
         if (web != null) web.onPause();
         super.onPause();
     }
@@ -175,12 +170,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        hush();
         if (web != null) web.destroy();
         super.onDestroy();
     }
-
-    private void hush() { if (voice != null) voice.close(); voice = null; }
 
     private static boolean tooOld() {
         PackageInfo p = WebView.getCurrentWebViewPackage();

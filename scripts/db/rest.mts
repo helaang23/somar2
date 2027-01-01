@@ -10,12 +10,12 @@ export function buildTroops(): TroopSpec[] {
   const bow: [string, Bi] = ['bow', ['Militia Bow', 'Busur Milisi']];
   const xbow: [string, Bi] = ['crossbow', ['Militia Crossbow', 'Busur Silang Milisi']];
   const sword: [string, Bi] = ['sword_1h', ['Guard Sword', 'Pedang Jaga']];
-  const FOLK: Record<string, Bi> = { aurelia: ['Aurelian Farmhand', 'Buruh Tani Aurelia'], brevand: ['Valley Cottar', 'Penggarap Lembah'], qazari: ['Date Picker', 'Pemetik Kurma'], gaeloc: ['Glen Crofter', 'Peladang Lembah'], volgrad: ['Taiga Peasant', 'Petani Taiga'], khorgan: ['Milk Herder', 'Pemerah Susu'], skarheim: ['Net Mender', 'Penambal Jala'] };
+  const FOLK: Record<string, Bi> = { aurelia: ['Valtaran Farmhand', 'Buruh Tani Valtara'], brevand: ['Valley Cottar', 'Penggarap Lembah'], qazari: ['Date Picker', 'Pemetik Kurma'], gaeloc: ['Glen Crofter', 'Peladang Lembah'], volgrad: ['Taiga Peasant', 'Petani Taiga'], khorgan: ['Milk Herder', 'Pemerah Susu'], skarheim: ['Net Mender', 'Penambal Jala'] };
   const MIL: Record<string, [Bi, Bi, Bi]> = {
-    aurelia: [['Ward Spearman', 'Tombak Kampung Aurelia'], ['Ward Slinger-Bow', 'Pemanah Kampung Aurelia'], ['Vigil Guard', 'Penjaga Vigil']], brevand: [['Parish Spearman', 'Tombak Paroki'], ['Parish Crossbowman', 'Pemanah Silang Paroki'], ['Gate Sergeant', 'Sersan Gerbang']], qazari: [['Quarter Spearman', 'Tombak Kampung Qazari'], ['Rooftop Archer', 'Pemanah Atap'], ['Bazaar Shurta', 'Syurta Pasar']],
+    aurelia: [['Ward Spearman', 'Tombak Kampung Valtara'], ['Ward Slinger-Bow', 'Pemanah Kampung Valtara'], ['Vigil Guard', 'Penjaga Vigil']], brevand: [['Parish Spearman', 'Tombak Paroki'], ['Parish Crossbowman', 'Pemanah Silang Paroki'], ['Gate Sergeant', 'Sersan Gerbang']], qazari: [['Quarter Spearman', 'Tombak Kampung Sahrani'], ['Rooftop Archer', 'Pemanah Atap'], ['Bazaar Shurta', 'Syurta Pasar']],
     gaeloc: [['Dun Spearman', 'Tombak Dun'], ['Dun Bowman', 'Pemanah Dun'], ['Hearth Watch', 'Jaga Perapian']], volgrad: [['Posad Spearman', 'Tombak Posad'], ['Posad Archer', 'Pemanah Posad'], ['Kreml Watch', 'Jaga Kreml']], khorgan: [['Camp Spearman', 'Tombak Kemah'], ['Camp Archer', 'Pemanah Kemah'], ['Ordu Watch', 'Jaga Ordu']], skarheim: [['Quay Spearman', 'Tombak Dermaga'], ['Quay Archer', 'Pemanah Dermaga'], ['Hall Watch', 'Jaga Balai']],
   };
-  const CARA: Record<string, Bi> = { aurelia: ['Aurelian Road Guard', 'Pengawal Jalan Aurelia'], brevand: ['Brevand Wagon Guard', 'Pengawal Kereta Brevand'], qazari: ['Qazari Caravan Guard', 'Pengawal Karavan Qazari'], gaeloc: ['Gaeloc Drover Guard', 'Pengawal Gembala Gaeloc'], volgrad: ['Volgrad Sled Guard', 'Pengawal Kereta Salju Volgrad'], khorgan: ['Khorgan Trail Guard', 'Pengawal Jejak Khorgan'], skarheim: ['Skarheim Cargo Guard', 'Pengawal Kargo Skarheim'] };
+  const CARA: Record<string, Bi> = { aurelia: ['Valtaran Road Guard', 'Pengawal Jalan Valtara'], brevand: ['Aurelmont Wagon Guard', 'Pengawal Kereta Aurelmont'], qazari: ['Sahrani Caravan Guard', 'Pengawal Karavan Sahrani'], gaeloc: ['Brennoc Drover Guard', 'Pengawal Gembala Brennoc'], volgrad: ['Jernhand Sled Guard', 'Pengawal Kereta Salju Jernhand'], khorgan: ['Orghun Trail Guard', 'Pengawal Jejak Orghun'], skarheim: ['Hravnir Cargo Guard', 'Pengawal Kargo Hravnir'] };
   PEOPLES.forEach((c) => {
     add(`${c}_t0`, c, 0, 'recruit', 'villager', ...FOLK[c], [`${c}_t1`], ['mace_1h', ['Farm Tool', 'Perkakas Tani']]);
     add(`${c}_mil_spear`, c, 2, 'footman', 'militia', ...MIL[c][0], [], spear);
@@ -23,14 +23,14 @@ export function buildTroops(): TroopSpec[] {
     add(`${c}_guard`, c, 4, 'shield', 'militia', ...MIL[c][2], [], sword);
     add(`${c}_caravan`, c, 3, c === 'khorgan' ? 'horse_archer' : c === 'qazari' ? 'cavalry' : 'shield', 'caravan', ...CARA[c], [], c === 'khorgan' ? ['bow', ['Trail Bow', 'Busur Jejak']] : c === 'qazari' ? ['lance', ['Camel Lance', 'Tombak Unta']] : sword);
   });
-  // Palace guards of the three crowns that claim one empire
+  // The three palace guards of Valtaris
   add('aurelia_north_lictor', 'aurelia', 5, 'shield', 'militia', 'Senate Lictor', 'Liktor Senat', [], ['axe_1h', ['Fasces Axe', 'Kapak Fasces']]);
-  add('aurelia_south_palace', 'aurelia', 5, 'shock', 'militia', 'Empress\'s Halberdier', 'Pemegang Halberd Permaisuri', [], ['polearm_2h', ['Palace Menavlion', 'Menavlion Istana']]);
+  add('aurelia_south_palace', 'aurelia', 5, 'shock', 'militia', 'Palace Halberdier', 'Pemegang Halberd Istana', [], ['polearm_2h', ['Palace Menavlion', 'Menavlion Istana']]);
   add('aurelia_west_marshal', 'aurelia', 5, 'crossbow', 'militia', 'Marshal\'s Arbalester', 'Pemanah Silang Marsekal', [], ['crossbow', ['Marshal Arbalest', 'Arbalest Marsekal']]);
 
   const CLANS: [string, string, string, [Bi, Bi, Bi], [string, Bi], number?][] = [
     ['mc_zahir', 'qazari', 'skirmisher', [['Zahir Dart Youth', 'Pemuda Jarid Zahir'], ['Zahir Sand Runner', 'Pelari Pasir Zahir'], ['Zahir Storm Thrower', 'Pelempar Badai Zahir']], ['javelin', ['Zahir Jarid', 'Jarid Zahir']]],
-    ['mc_briar', 'brevand', 'archer', [['Briar Lookout', 'Pengintai Duri'], ['Briarwood Ambusher', 'Penyergap Hutan Duri'], ['Briarwood Oathkeeper', 'Pemegang Sumpah Hutan Duri']], ['bow', ['Briarwood Bow', 'Busur Hutan Duri']]],
+    ['mc_briar', 'brevand', 'crossbow', [['Bell Novice', 'Calon Lonceng'], ['Bell Crossbowman', 'Pemanah Silang Lonceng'], ['Master of the Bell', 'Empu Lonceng']], ['crossbow', ['Bell Arbalest', 'Arbalest Lonceng']]],
     ['mc_taring', 'brevand', 'shock', [['Fang Bondsman', 'Hamba Taring'], ['Fang Breaker', 'Penghancur Taring'], ['Golden Fang', 'Taring Emas']], ['polearm_2h', ['Fang Voulge', 'Voulge Taring']]],
     ['mc_eleuth', 'aurelia', 'shield', [['Exiled Citizen', 'Warga Buangan'], ['Free Hoplite', 'Hoplit Merdeka'], ['Eleutherai Champion', 'Jawara Eleutherai']], ['spear', ['Freedom Spear', 'Tombak Kemerdekaan']]],
     ['mc_bara', 'aurelia', 'crossbow', [['Ember Novice', 'Calon Bara'], ['Ember Brother', 'Saudara Bara'], ['Pale Ember', 'Bara Pucat']], ['crossbow', ['Ember Arbalest', 'Arbalest Bara']]],
@@ -38,16 +38,16 @@ export function buildTroops(): TroopSpec[] {
     ['mc_ghulami', 'qazari', 'cavalry', [['Ghulami Page', 'Pemuda Ghulami'], ['Ghulami Camel Lancer', 'Penombak Unta Ghulami'], ['Ghulami Immortal', 'Abadi Ghulami']], ['lance', ['Ghulami Lance', 'Tombak Ghulami']]],
     ['mc_sunyi', 'aurelia', 'skirmisher', [['Silent Runner', 'Pelari Sunyi'], ['Silent Knife', 'Pisau Sunyi'], ['Silent Hand', 'Tangan Sunyi']], ['throwing_knife', ['Silent Knives', 'Pisau Sunyi']]],
     ['mc_kafilah', 'qazari', 'cavalry', [['Wind Outrider', 'Pengintai Angin'], ['Kafilah Escort', 'Pengiring Kafilah'], ['Lord of the Caravan Wind', 'Penguasa Angin Kafilah']], ['sword_1h', ['Kafilah Saif', 'Saif Kafilah']]],
-    ['mc_qara', 'khorgan', 'horse_archer', [['Qara Youth', 'Pemuda Qara'], ['Black Rider', 'Penunggang Hitam'], ['Qara Skyfall Archer', 'Pemanah Langit Qara']], ['bow', ['Black Horn Bow', 'Busur Tanduk Hitam']]],
+    ['mc_qara', 'khorgan', 'horse_archer', [['Eagle Fledgling', 'Anak Elang Muda'], ['Eagle Rider', 'Penunggang Elang'], ['Golden Eagle Archer', 'Pemanah Elang Emas']], ['bow', ['Black Horn Bow', 'Busur Tanduk Hitam']]],
     ['mc_ozerki', 'volgrad', 'mariner', [['Ozerki Rower', 'Pendayung Ozerki'], ['Ozerki Raider', 'Perompak Ozerki'], ['Ozerki River-Fang', 'Taring Sungai Ozerki']], ['axe_1h', ['River Axe', 'Kapak Sungai']]],
-    ['mc_ketujuh', 'aurelia', 'shield', [['Seventh Recruit', 'Rekrut Ketujuh'], ['Seventh Legionary', 'Legiuner Ketujuh'], ['Seventh Triarius', 'Triarius Ketujuh']], ['sword_1h', ['Seventh Spathion', 'Spathion Ketujuh']]],
-    ['mc_hrafn', 'skarheim', 'mariner', [['Hrafn Oathling', 'Calon Hrafn'], ['Hrafn Shieldmate', 'Rekan Perisai Hrafn'], ['Hrafnshield Champion', 'Jawara Hrafnshield']], ['axe_1h', ['Raven Axe', 'Kapak Gagak']]],
-    ['mc_culann', 'gaeloc', 'shock', [['Hound Whelp', 'Anak Anjing Pemburu'], ['Hound of Lann', 'Anjing Pemburu Lann'], ['Cú-Lann Fury', 'Amarah Cú-Lann']], ['sword_2h', ['Hound Falx', 'Falx Anjing Pemburu']]],
+    ['mc_ketujuh', 'aurelia', 'shield', [['Grey Spear Recruit', 'Rekrut Tombak Kelabu'], ['Grey Spearman', 'Prajurit Tombak Kelabu'], ['Grey Spear Veteran', 'Veteran Tombak Kelabu']], ['spear', ['Grey Spear', 'Tombak Kelabu']]],
+    ['mc_hrafn', 'skarheim', 'skirmisher', [['Salt Novice', 'Calon Garam'], ['Salt Brother', 'Saudara Garam'], ['Elder of the Salt', 'Tetua Garam']], ['javelin', ['Salt Javelin', 'Lembing Garam']]],
+    ['mc_culann', 'gaeloc', 'shock', [['Wildwood Youth', 'Pemuda Rimba'], ['Wildwood Ambusher', 'Penyergap Rimba'], ['Wildwood Warden', 'Penjaga Rimba']], ['sword_2h', ['Wildwood Falx', 'Falx Rimba']]],
   ];
   CLANS.forEach(([clan, c, arch, names, arms]) => names.forEach((n, i) => add(`${clan}_${i + 1}`, c, 3 + i, arch, 'minor', n[0], n[1], i < 2 ? [`${clan}_${i + 2}`] : [], arms, clan)));
   // Outlaws climb their own ladder; the Disciplinarian teaches them to serve
   const BAND: [string, string, string, [Bi, Bi], [string, Bi], number][] = [
-    ['bandit_looter', 'aurelia', 'footman', [['Solmar Bruiser', 'Tukang Pukul Solmar'], ['Looter Boss', 'Kepala Penjarah']], ['mace_1h', ['Studded Club', 'Gada Berpaku']], 1], ['bandit_mountain', 'brevand', 'shock', [['Pass Reaver', 'Penjarah Celah'], ['Stone-Pass Lord', 'Penguasa Celah Batu']], ['axe_2h', ['Quarry Axe', 'Kapak Tambang']], 2],
+    ['bandit_looter', 'aurelia', 'footman', [['Arsantara Bruiser', 'Tukang Pukul Arsantara'], ['Looter Boss', 'Kepala Penjarah']], ['mace_1h', ['Studded Club', 'Gada Berpaku']], 1], ['bandit_mountain', 'brevand', 'shock', [['Pass Reaver', 'Penjarah Celah'], ['Stone-Pass Lord', 'Penguasa Celah Batu']], ['axe_2h', ['Quarry Axe', 'Kapak Tambang']], 2],
     ['bandit_forest', 'gaeloc', 'archer', [['Mist Archer', 'Pemanah Kabut'], ['Mist Captain', 'Kapten Kabut']], ['bow', ['Poacher Longbow', 'Busur Panjang Pemburu Gelap']], 2], ['bandit_desert', 'qazari', 'cavalry', [['Red-Hill Raider', 'Perampok Bukit Merah Berkuda'], ['Dune Tyrant', 'Tiran Bukit Pasir']], ['sword_1h', ['Raider Saif', 'Saif Perampok']], 2],
     ['bandit_steppe', 'khorgan', 'horse_archer', [['Shadow Archer', 'Pemanah Bayangan'], ['Shadow Noyan', 'Noyan Bayangan']], ['bow', ['Shadow Bow', 'Busur Bayangan']], 2], ['bandit_deserter', 'aurelia', 'shield', [['Broken-Banner Veteran', 'Veteran Panji Patah'], ['Broken-Banner Captain', 'Kapten Panji Patah']], ['sword_1h', ['Oathless Spathion', 'Spathion Tanpa Sumpah']], 3],
     ['bandit_corsair', 'qazari', 'mariner', [['Corsair Boarder', 'Penyerbu Korsair'], ['Corsair Reis', 'Reis Korsair']], ['sword_1h', ['Reis Scimitar', 'Skimitar Reis']], 3], ['bandit_sea', 'skarheim', 'mariner', [['Fjord Reaver', 'Penjarah Fjord'], ['Sea-Hound Chief', 'Kepala Anjing Laut']], ['axe_1h', ['Reaver Axe', 'Kapak Penjarah']], 3],
@@ -69,18 +69,18 @@ export interface Hull { id: string; en: string; ind: string; culture: string; cl
 export function buildShips(): Hull[] {
   const s = (id: string, en: string, ind: string, culture: string, cls: Hull['cls'], model: string, speed: number, hull: number, crew: number, cargo: number, price: number, ram: boolean, ballista: number, den: string, did: string, loot = false): Hull => ({ id, en, ind, culture, cls, model, speed, hull, crew, cargo, price, yard: { light: 1, medium: 2, heavy: 3 }[cls], ram, ballista, den, did, ...(loot ? { loot: true } : {}) });
   return [
-    s('dromon', 'Dromon Aurelis', 'Dromon Aurelis', 'aurelia', 'heavy', 'dromon', 6, 620, 52, 200, 7400, true, 2, 'Three banks of oars, a bronze ram, and ballistae fore and aft.', 'Tiga baris dayung, balok penubruk perunggu, dan balista di haluan serta buritan.'),
-    s('liburna', 'Liburna Voren', 'Liburna Voren', 'aurelia', 'light', 'dromon', 7, 300, 26, 90, 2300, true, 0, 'The western marshals\' courier and wolf.', 'Kapal kurir sekaligus pemburu para marsekal barat.'),
-    s('corbita', 'Corbita Solmar', 'Corbita Solmar', 'aurelia', 'medium', 'roundship', 4.7, 480, 20, 520, 3400, false, 0, 'Grain for a city sleeps in her hold.', 'Gandum untuk satu kota tertidur di lambungnya.'),
-    s('eastern_galley', 'Eastern Galley', 'Galai Timur', 'aurelia', 'medium', 'dromon', 6.3, 430, 40, 160, 4200, true, 1, 'Built in Thalassia for shallow, treacherous bays.', 'Dibuat di Thalassia untuk teluk dangkal yang licik.'),
+    s('dromon', 'Dromon Valtaris', 'Dromon Valtaris', 'aurelia', 'heavy', 'dromon', 6, 620, 52, 200, 7400, true, 2, 'Three banks of oars, a bronze ram, and ballistae fore and aft.', 'Tiga baris dayung, balok penubruk perunggu, dan balista di haluan serta buritan.'),
+    s('liburna', 'Liburna Corvian', 'Liburna Corvian', 'aurelia', 'light', 'dromon', 7, 300, 26, 90, 2300, true, 0, 'The marshals\' courier and wolf.', 'Kapal kurir sekaligus pemburu para marsekal.'),
+    s('corbita', 'Corbita Arsantara', 'Corbita Arsantara', 'aurelia', 'medium', 'roundship', 4.7, 480, 20, 520, 3400, false, 0, 'Grain for a city sleeps in her hold.', 'Gandum untuk satu kota tertidur di lambungnya.'),
+    s('eastern_galley', 'Eastern Galley', 'Galai Timur', 'aurelia', 'medium', 'dromon', 6.3, 430, 40, 160, 4200, true, 1, 'Built in Porta Vesper for shallow, treacherous bays.', 'Dibuat di Porta Vesper untuk teluk dangkal yang licik.'),
     s('western_galley', 'Western Galley', 'Galai Barat', 'aurelia', 'medium', 'dromon', 6.1, 460, 42, 170, 4300, true, 1, 'Broader in the beam, for soldiers who dislike the sea.', 'Lebih lebar, untuk prajurit yang tak suka laut.'),
     s('roundship', 'Bastion Roundship', 'Kapal Bundar Bastion', 'brevand', 'heavy', 'roundship', 4.9, 720, 48, 360, 7800, false, 2, 'A castle that floats, with towers for crossbowmen.', 'Kastel terapung dengan menara bagi pemanah silang.'),
     s('war_cog', 'War Cog', 'Kog Perang', 'brevand', 'medium', 'roundship', 5.3, 520, 38, 260, 4300, false, 1, 'High sides make boarders think twice.', 'Dinding tingginya membuat penyerbu berpikir dua kali.'),
     s('trade_cog', 'Trade Cog', 'Kog Dagang', 'brevand', 'light', 'roundship', 5, 360, 18, 380, 2100, false, 0, 'Slow, dry, and profitable.', 'Lambat, kering, dan menguntungkan.'),
-    s('ghurab', 'Ghurab Al-Qazar', 'Ghurab Al-Qazar', 'qazari', 'medium', 'ghurab', 6.5, 440, 40, 180, 4600, true, 1, 'The sultan\'s crow: black hull, white sails.', 'Gagak milik sultan: lambung hitam, layar putih.'),
+    s('ghurab', 'Ghurab Al-Sahran', 'Ghurab Al-Sahran', 'qazari', 'medium', 'ghurab', 6.5, 440, 40, 180, 4600, true, 1, 'The sultan\'s crow: black hull, white sails.', 'Gagak milik sultan: lambung hitam, layar putih.'),
     s('sambuk', 'Sambuk', 'Sambuk', 'qazari', 'light', 'ghurab', 6.9, 290, 24, 130, 2200, false, 0, 'Lateen-rigged and gone before you look twice.', 'Berlayar lateen dan lenyap sebelum kau menoleh dua kali.'),
     s('dhow', 'Dhow Rempah', 'Dhow Rempah', 'qazari', 'medium', 'ghurab', 5.4, 420, 20, 480, 3500, false, 0, 'Her planks smell of cloves for ever.', 'Papannya berbau cengkih selamanya.'),
-    s('birlinn', 'Birlinn Gaeloc', 'Birlinn Gaeloc', 'gaeloc', 'medium', 'birlinn', 6.5, 390, 34, 140, 3700, false, 0, 'Clan galley with a single great sail.', 'Galai klan dengan satu layar besar.'),
+    s('birlinn', 'Birlinn Brennoc', 'Birlinn Brennoc', 'gaeloc', 'medium', 'birlinn', 6.5, 390, 34, 140, 3700, false, 0, 'Clan galley with a single great sail.', 'Galai klan dengan satu layar besar.'),
     s('curragh', 'Curragh Peronda', 'Curragh Peronda', 'gaeloc', 'light', 'birlinn', 7.1, 220, 18, 70, 1400, false, 0, 'Hide over ribs; two men can carry her.', 'Kulit di atas rusuk kayu; dua orang bisa memanggulnya.'),
     s('lodya', 'Lodya Es', 'Lodya Es', 'volgrad', 'light', 'lodya', 5.9, 340, 26, 190, 2100, false, 0, 'Reinforced against river ice.', 'Diperkuat untuk menembus es sungai.'),
     s('war_knarr', 'Knarr Perang', 'Knarr Perang', 'volgrad', 'medium', 'lodya', 5.7, 540, 40, 260, 4400, false, 1, 'A river trader taught to bite.', 'Kapal dagang sungai yang diajari menggigit.'),
@@ -92,7 +92,7 @@ export function buildShips(): Hull[] {
     s('sea_wolf', 'Broad Longship', 'Kapal Panjang Lebar', 'skarheim', 'medium', 'drakkar', 6.6, 470, 46, 170, 4500, false, 0, 'Room for plunder, room for regret.', 'Muat untuk rampasan, muat pula untuk penyesalan.'),
     s('fishing_ship', 'Fishing Ship', 'Kapal Nelayan', 'skarheim', 'light', 'lodya', 4.8, 180, 10, 160, 600, false, 0, 'Taken, never sold. She still smells of herring.', 'Hanya bisa direbut, tak dijual. Masih berbau ikan haring.', true),
     s('grey_wave', 'Ombak Kelabu', 'Ombak Kelabu', 'skarheim', 'heavy', 'drakkar', 7.6, 640, 58, 190, 12000, true, 1, 'The Sea-King\'s own keel. Songs are owed to whoever takes her.', 'Lunas milik Raja Laut sendiri. Yang merebutnya layak dinyanyikan.', true),
-    s('storm_fang', 'Taring Badai', 'Taring Badai', 'aurelia', 'heavy', 'dromon', 6.7, 700, 56, 220, 12600, true, 3, 'The flagship Aurelius V never saw finished.', 'Kapal panji yang tak sempat dilihat selesai oleh Aurelius V.', true),
+    s('storm_fang', 'Taring Badai', 'Taring Badai', 'aurelia', 'heavy', 'dromon', 6.7, 700, 56, 220, 12600, true, 3, 'The flagship Valerius V never saw finished.', 'Kapal panji yang tak sempat dilihat selesai oleh Valerius V.', true),
   ];
 }
 /** Fourteen fittings in four grades each: fifty-six pieces, every one read by the sea rules. */

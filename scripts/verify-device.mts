@@ -1,7 +1,6 @@
 /** Frame pacing on phones of different strength, and every synthesised sound. */
 import { FramePacer } from '../src/game/FramePacer';
 import fs from 'fs';
-import { pickDroid } from '../src/audio/voices';
 import { RECIPES, render } from '../src/audio/synth';
 
 let bad = 0;
@@ -62,12 +61,5 @@ ok(asked.size > 20 && !missing.length, `${asked.size} sounds asked for by name a
 const size = fs.statSync('src/assets/audio/field.ogg').size;
 ok(field.takes.every(([, at, len], i) => len > 1000 && (!i || at >= field.takes[i - 1][1] + field.takes[i - 1][2])) && size < 1.5e6, `${field.takes.length} recordings lie in order, ${(size / 1024).toFixed(0)} KB`);
 
-// The phone's own voices: the right sex where one is known, bent where not
-const google = ['idc', 'idd', 'ide', 'dfz'].map((x) => ({ name: `id-id-x-${x}-local`, lang: 'id-ID', quality: 400 }));
-const man = pickDroid('id', 'male_deep', 5, google);
-const woman = pickDroid('id', 'female_warm', 5, google);
-ok(/ide|dfz/.test(man!.voice.name) && /idc|idd/.test(woman!.voice.name) && man!.bend === 1, 'Indonesian men and women speak with their own voices');
-const plain = pickDroid('id', 'male_deep', 5, [{ name: 'xyz', lang: 'id-ID', quality: 300 }]);
-ok(plain!.bend < 0.85 && pickDroid('id', 'male_deep', 5, []) === null, 'a phone with one voice lowers it for men; without any, the line stays silent');
 console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED');
 process.exit(bad ? 1 : 0);

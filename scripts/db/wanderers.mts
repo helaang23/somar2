@@ -16,12 +16,12 @@ export const CRAFTS: Record<string, { role: string | null; skills: Skills; arm: 
 const C: Record<string, string> = { A: 'aurelia', B: 'brevand', Q: 'qazari', G: 'gaeloc', V: 'volgrad', K: 'khorgan', S: 'skarheim' };
 const ROWS = `
 Severa|f|A|the Unsworn|Tanpa Sumpah|captain|My legion was sold to the south by a signature. I kept the standard.|Legiunku dijual ke selatan lewat selembar tanda tangan. Panjinya kusimpan.
-Corvin|m|A|of the Aqueduct|dari Saluran Air|engineer|I raised arches for Aurelius. Now lords pay me to knock them down.|Aku mendirikan lengkung batu untuk Aurelius. Kini para tuan membayarku merobohkannya.
+Corvin|m|A|of the Aqueduct|dari Saluran Air|engineer|I raised arches for Valerius. Now lords pay me to knock them down.|Aku mendirikan lengkung batu untuk Valerius. Kini para tuan membayarku merobohkannya.
 Livia|f|A|the Poulticer|si Peramu|healer|Honey, linen, and a steady hand. Most men live if you do not hurry.|Madu, linen, dan tangan yang tenang. Kebanyakan orang selamat bila kau tak tergesa.
 Decian|m|A|Short-Vote|si Suara Tipis|envoy|I lost a senate seat by one vote. I count better these days.|Aku kehilangan kursi senat karena satu suara. Sekarang hitunganku lebih teliti.
 Octavian|m|A|the Last Eagle|si Elang Terakhir|spear|I carried a menavlion at the split. Nobody told the front rank it was over.|Aku memanggul menavlion saat mahkota terbelah. Tak ada yang memberi tahu barisan depan bahwa semuanya usai.
 Fabia|f|A|Grain-Eye|si Mata Gandum|steward|Show me your stores and I will tell you the day you starve.|Tunjukkan lumbungmu, dan akan kusebut hari kau kelaparan.
-Tiberon|m|A|the Doorkeeper|si Penjaga Pintu|blade|Twenty years at one gate. Every thief in Solmaris knows my name.|Dua puluh tahun di satu gerbang. Semua pencuri di Solmaris kenal namaku.
+Tiberon|m|A|the Doorkeeper|si Penjaga Pintu|blade|Twenty years at one gate. Every thief in Valtarans knows my name.|Dua puluh tahun di satu gerbang. Semua pencuri di Valtarans kenal namaku.
 Junara|f|A|Quick-Coin|si Koin Kilat|trader|Oil goes north, fur comes south, and I sleep on the profit.|Minyak ke utara, bulu ke selatan, dan aku tidur di atas labanya.
 Galenus|m|A|the Hammer of Lycaon|Palu dari Lycaon|smith|I forged parade armour until a boy died in it. Now I forge armour.|Dulu kutempa zirah pawai sampai seorang bocah gugur memakainya. Kini kutempa zirah sungguhan.
 Vitoria|f|A|Two-Shadows|Dua Bayangan|rogue|The Silent Hand trained me. I left by the window.|Tangan Sunyi melatihku. Aku pergi lewat jendela.
@@ -61,7 +61,7 @@ Lyudmila|f|V|Stove-Mother|Ibu Tungku|steward|Forty mouths, one winter, no graves
 Radomir|m|V|Log-Splitter|Pembelah Balok|engineer|If it is wood it will hold. If it is stone I will find where it does not.|Kalau kayu, ia akan bertahan. Kalau batu, kucari titik lemahnya.
 Svetlana|f|V|the Bone-Setter|si Penyambung Tulang|healer|Bite on this. No, harder.|Gigit ini. Bukan begitu, lebih kuat.
 Miroslav|m|V|Sled-Captain|Kapten Kereta Salju|captain|I retreated forty leagues in snow and lost two men and a goose.|Aku mundur empat puluh mil di salju dan hanya kehilangan dua orang dan seekor angsa.
-Zorina|f|V|Fox-Fur|Bulu Rubah|trader|Every lady in Solmaris wears an animal I met personally.|Setiap nyonya di Solmaris memakai hewan yang pernah kutemui langsung.
+Zorina|f|V|Fox-Fur|Bulu Rubah|trader|Every lady in Valtarans wears an animal I met personally.|Setiap nyonya di Valtarans memakai hewan yang pernah kutemui langsung.
 Vsevolod|m|V|Axe-Twice|Dua Kapak|blade|First swing for the shield, second for the argument.|Ayunan pertama untuk perisainya, kedua untuk perdebatannya.
 Temur|m|K|the Horseless|Tanpa Kuda|spear|I lost my mare on a bet. I walk until I deserve another.|Kudaku hilang karena taruhan. Aku berjalan sampai pantas punya lagi.
 Altani|f|K|Wind-Braid|Kepang Angin|rider|Ride past, shoot back. My mother taught me before I could sew.|Lewati, lalu panah ke belakang. Ibuku mengajariku sebelum aku bisa menjahit.

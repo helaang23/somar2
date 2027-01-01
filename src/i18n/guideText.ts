@@ -115,7 +115,7 @@ export const GUIDE_TEXT: Table = {
   'help.quests.next': ['Return to the person who gave it to collect the reward.', 'Kembali ke pemberi tugas untuk mengambil hadiah.'],
 
   'help.encyclopedia.t': ['Encyclopedia', 'Ensiklopedia'],
-  'help.encyclopedia.what': ['Everyone and everything in Solmar, and the guide.', 'Semua orang dan hal di Solmar, beserta panduan.'],
+  'help.encyclopedia.what': ['Everyone and everything in Arsantara, and the guide.', 'Semua orang dan hal di Arsantara, beserta panduan.'],
   'help.encyclopedia.nums': ['The coloured bar is relation with you | Small emblems are character traits; point at them', 'Bar warna adalah hubungan denganmu | Lambang kecil adalah watak; arahkan kursor'],
   'help.encyclopedia.pc': ['N opens it; type to search', 'N membukanya; ketik untuk mencari'], 'help.encyclopedia.mob': ['Tap a tab, then a filter', 'Ketuk tab, lalu saringan'],
   'help.encyclopedia.next': ['Filter Unmarried nobles when you are ready to marry.', 'Saring Bangsawan lajang saat siap menikah.'],

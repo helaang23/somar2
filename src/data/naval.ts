@@ -44,7 +44,7 @@ export function launchPoint(s: SettlementDef): { x: number; z: number } | null {
   for (let r = 2; r < 60; r += 2) for (let a = 0; a < 24; a++) {
     const x = s.x + Math.cos((a / 12) * Math.PI) * r;
     const z = s.z + Math.sin((a / 12) * Math.PI) * r;
-    if (getCampaignHeight(x, z) < SEA_LEVEL - 0.6) return { x, z };
+    if (getCampaignHeight(x, z) < SEA_LEVEL - 1) return { x, z };
   }
   return null;
 }

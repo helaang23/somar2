@@ -95,7 +95,7 @@ const CRAFTS: Omit<SkillDef, 'perks'>[] = [
     id: 'smithing',
     attribute: 'end',
     name: 'Smithing',
-    description: 'Smelt ores, refine Solmar steel, and forge custom heirloom blades.',
+    description: 'Smelt ores, refine Arsantara steel, and forge custom heirloom blades.',
     passiveLabel: 'Forge Quality',
     passivePerPoint: '+0.5% quality / lvl',
     icon: 'anvil',
@@ -240,7 +240,7 @@ export const BACKGROUND_STAGES: { stage: number; title: string; choices: Backgro
     choices: [
       { id: 'bg2_squire', stage: 2, label: 'Trained With the Guard', summary: 'Drilled in shield-wall timing and horsemanship.', attrBonus: { vig: 1 }, skillBonus: { polearms: 15, riding: 12 }, traitBonus: { honor: 1 } },
       { id: 'bg2_hunter', stage: 2, label: 'Hunted the Wilds', summary: 'Tracked deer and raiders through mist and snow.', attrBonus: { ctr: 1 }, skillBonus: { bow: 15, throwing: 12 }, traitBonus: { valor: 1 } },
-      { id: 'bg2_smith', stage: 2, label: 'Apprenticed at the Forge', summary: 'Learned the glow of tempered Solmar steel.', attrBonus: { end: 1 }, skillBonus: { smithing: 20, two_handed: 10 }, traitBonus: { generosity: 1 } },
+      { id: 'bg2_smith', stage: 2, label: 'Apprenticed at the Forge', summary: 'Learned the glow of tempered Arsantara steel.', attrBonus: { end: 1 }, skillBonus: { smithing: 20, two_handed: 10 }, traitBonus: { generosity: 1 } },
     ],
   },
   {
@@ -256,14 +256,14 @@ export const BACKGROUND_STAGES: { stage: number; title: string; choices: Backgro
     stage: 4,
     title: 'Turning Point',
     choices: [
-      { id: 'bg4_oath', stage: 4, label: 'Kept a Broken Oath', summary: 'Stood by allies when banners fell across Aurelia.', attrBonus: {}, skillBonus: { charm: 15, leadership: 10 }, traitBonus: { honor: 1, generosity: 1 } },
+      { id: 'bg4_oath', stage: 4, label: 'Kept a Broken Oath', summary: 'Stood by allies when banners fell across Valtara.', attrBonus: {}, skillBonus: { charm: 15, leadership: 10 }, traitBonus: { honor: 1, generosity: 1 } },
       { id: 'bg4_salvage', stage: 4, label: 'Salvaged a Sunken Hull', summary: 'Recovered coin and timber after a coastal storm.', attrBonus: {}, skillBonus: { roguery: 15, trade: 12 }, traitBonus: { calculating: 1 }, denarBonus: 400 },
       { id: 'bg4_defend', stage: 4, label: 'Broke a Bandit Siege', summary: 'Held the timber gate through dusk until dawn.', attrBonus: {}, skillBonus: { tactics: 15, engineering: 12 }, traitBonus: { valor: 1 } },
     ],
   },
   {
     stage: 5,
-    title: 'Calling in Solmar',
+    title: 'Calling in Arsantara',
     choices: [
       { id: 'bg5_crown', stage: 5, label: 'Claim the Split Crown', summary: 'Seek allies, fiefs, and a kingdom under your own sun.', attrBonus: { soc: 1 }, skillBonus: { leadership: 15, tactics: 10 }, traitBonus: { valor: 1 }, denarBonus: 300 },
       { id: 'bg5_guild', stage: 5, label: 'Forge a Trading House', summary: 'Amass workshops, caravans, and masterwork blades.', attrBonus: { int: 1 }, skillBonus: { trade: 15, smithing: 15 }, traitBonus: { generosity: 1 }, denarBonus: 550 },

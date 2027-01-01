@@ -91,7 +91,7 @@ export const BannerCrest: React.FC<{ banner: BannerConfig; width?: number; heigh
     <svg width={width} height={height} viewBox={box} className={className} aria-hidden="true">
       <defs><clipPath id={id}><path d={clip} /></clipPath></defs>
       <g clipPath={`url(#${id})`}><BannerField banner={banner} /></g>
-      {shape === 'shield' ? <path d={clip} fill="none" stroke="#C8963F" strokeWidth="2.5" /> : shape === 'flag' ? <><path d="M2 2 H62 V78 H2 Z" fill="none" stroke="#cfa04e" strokeWidth="1" vectorEffect="non-scaling-stroke" /><path d="M6 6 H58 V74 H6 Z" fill="none" stroke="rgba(216,164,73,.35)" strokeWidth="1" vectorEffect="non-scaling-stroke" /></> : null}
+      {shape === 'shield' ? <path d={clip} fill="none" stroke="#C8963F" strokeWidth="2.5" /> : shape === 'flag' ? <><path d="M2 2 H62 V78 H2 Z" fill="none" stroke="#8f7241" strokeWidth="1" vectorEffect="non-scaling-stroke" /><path d="M6 6 H58 V74 H6 Z" fill="none" stroke="rgba(216,164,73,.35)" strokeWidth="1" vectorEffect="non-scaling-stroke" /></> : null}
     </svg>
   );
 };

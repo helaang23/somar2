@@ -18,7 +18,7 @@ export interface CultureStyleGuide {
 
 export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
   aurelia: {
-    id: 'aurelia', materials: { armour: 'bronze', trim: 'brass', leather: 0x7a5236, wood: 0x6b4a30, cloth: 0xb9a57c }, palette: ['#7A2D2A', '#D9C9A0', '#C89A4C', '#4A1F1D'], motif: ['Sun rays, laurel and meander bands', 'Sinar surya, daun salam, dan pita meander'],
+    id: 'aurelia', materials: { armour: 'bronze', trim: 'brass', leather: 0x7a5236, wood: 0x6b4a30, cloth: 0xb9a57c }, palette: ['#55305F', '#E8DCC0', '#C9983A', '#4A1F1D'], motif: ['Sun rays, laurel and meander bands', 'Sinar surya, daun salam, dan pita meander'],
     weapons: ['Long spathion, leaf-pointed gladius, waisted pugio, ribbed bronze mace, broad menavlion, needle pilum', 'Spathion panjang, gladius berujung daun, pugio berpinggang, gada perunggu berusuk, menavlion lebar, pilum berujung jarum'],
     shields: ['Tall oval scutum with a sun face and long boss; flat round parma', 'Skutum oval tinggi bermuka surya dengan boss memanjang; parma bundar datar'],
     armour: ['Ridge helms with cheek guards and horsehair crests; segmented plate, bronze lamellar, muscled cuirass over leather strips', 'Helm berusuk dengan pelindung pipi dan jambul surai; pelat ruas, lamelar perunggu, kirana berotot di atas juntai kulit'],
@@ -26,7 +26,7 @@ export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
     arms: { sword_1h: 'spathion', sword_2h: 'tribune_greatsword', sword_bastard: 'tribune_greatsword', dagger: 'pugio', mace_1h: 'legion_mace', spear: 'contus', polearm_2h: 'menavlion', lance: 'contus', crossbow: 'arbalest', javelin: 'pilum' }, shield: 'scutum', helm: 'ridge_helm', mount: 'courier', bard: 'segmented',
   },
   brevand: {
-    id: 'brevand', materials: { armour: 'steel', trim: 'steel', leather: 0x4a3526, wood: 0x4a3526, cloth: 0xb5a684 }, palette: ['#2C3F63', '#D9C592', '#C4CAD0', '#2E2A28'], motif: ['Heraldry: chevrons, quarters and halves', 'Heraldik: chevron, bidang empat, dan bidang dua warna'],
+    id: 'brevand', materials: { armour: 'steel', trim: 'steel', leather: 0x4a3526, wood: 0x4a3526, cloth: 0xb5a684 }, palette: ['#7F2B29', '#E8DCC0', '#2A3F72', '#2E2A28'], motif: ['Heraldry: chevrons, quarters and halves', 'Heraldik: chevron, bidang empat, dan bidang dua warna'],
     weapons: ['Cruciform arming swords with wheel pommels, flanged mace, broad sergeant axe, voulge, painted lance with pennon, heavy arbalest', 'Pedang salib berpommel roda, gada bersirip, kapak sersan lebar, voulge, tombak kuda bercat dengan panji, arbalest berat'],
     shields: ['Heater with chevron; standing pavise for crossbowmen', 'Heater bermotif chevron; pavise tegak untuk pemanah silang'],
     armour: ['Flat great helm, sugarloaf and bascinet with aventail; long mail under a heraldic surcoat, coat of plates, round spaulders', 'Helm agung datar, sugarloaf, dan bascinet beraventail; rantai panjang di bawah surcoat heraldik, mantel pelat, pelindung bahu bundar'],
@@ -34,7 +34,7 @@ export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
     arms: { sword_1h: 'arming_sword', sword_2h: 'greatsword', sword_bastard: 'broadsword', mace_1h: 'flanged_mace', axe_1h: 'sergeant_axe', polearm_2h: 'voulge', lance: 'banner_lance', crossbow: 'heavy_arbalest' }, shield: 'heater', helm: 'brevand_nasal', mount: 'courser', bard: 'caparison',
   },
   qazari: {
-    id: 'qazari', materials: { armour: 'bright', trim: 'brass', leather: 0x6a4a30, wood: 0x3c2a1e, cloth: 0xc9b48a }, palette: ['#A8702A', '#2A3A62', '#C8963F', '#7A3322'], motif: ['Concentric rings, stripes and eight-point stars in brick, indigo and dull gold', 'Cincin konsentris, garis, dan bintang delapan dalam merah bata, indigo, dan emas kusam'],
+    id: 'qazari', materials: { armour: 'bright', trim: 'brass', leather: 0x6a4a30, wood: 0x3c2a1e, cloth: 0xc9b48a }, palette: ['#C9983A', '#F2EAD8', '#2A3F72', '#7A3322'], motif: ['Concentric rings, stripes and eight-point stars in brick, indigo and dull gold', 'Cincin konsentris, garis, dan bintang delapan dalam merah bata, indigo, dan emas kusam'],
     weapons: ['Curved saif and scimitar with hooked pommels, hooked jambiya, reed lance with a triangular pennon, light jarid, short recurved composite bow, brass star mace', 'Saif dan skimitar melengkung berpommel paruh, jambiya bengkok, tombak buluh berpanji segitiga, jarid ringan, busur komposit pendek recurve, gada bintang kuningan'],
     shields: ['Domed round shields of bronze with four bosses, or wound cane with a cone boss and tassels', 'Perisai bundar cembung dari perunggu berboss empat, atau rotan lilit berboss kerucut dan berumbai'],
     armour: ['Onion and spired helms wound with cloth over a mail aventail; brass lamellar and mirror plates over long striped coats, curled boots', 'Helm bawang dan runcing berlilit kain dengan aventail rantai; lamelar kuningan dan pelat cermin di atas jubah panjang bergaris, bot berujung lengkung'],
@@ -42,7 +42,7 @@ export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
     arms: { sword_1h: 'saif', sword_bastard: 'saif', sword_2h: 'saif', dagger: 'jambiya', mace_1h: 'star_mace', mace_2h: 'palace_maul', spear: 'reed_lance', polearm_2h: 'desert_glaive', lance: 'reed_lance', bow: 'desert_bow', javelin: 'jarid' }, shield: 'bronze_round', helm: 'turban_helm', mount: 'desert_barb', bard: 'tasselled',
   },
   gaeloc: {
-    id: 'gaeloc', materials: { armour: 'bronze', trim: 'bronze', leather: 0x5f4027, wood: 0x7a5432, cloth: 0x8c7a58 }, palette: ['#2E5939', '#CDB57A', '#A9713A', '#26382B'], motif: ['Spirals, knotwork and checked plaid', 'Spiral, simpul anyam, dan kain kotak klan'],
+    id: 'gaeloc', materials: { armour: 'bronze', trim: 'bronze', leather: 0x5f4027, wood: 0x7a5432, cloth: 0x8c7a58 }, palette: ['#4F6030', '#6B4528', '#B0763A', '#26382B'], motif: ['Spirals, knotwork and checked plaid', 'Spiral, simpul anyam, dan kain kotak klan'],
     weapons: ['Leaf swords with ring pommels, forward-curved falx and rhomphaia, crescent clan axe, broad boar spear, tall yew longbow', 'Pedang daun berpommel cincin, falx dan rhomphaia melengkung ke depan, kapak klan sabit, tombak babi lebar, busur yew tinggi'],
     shields: ['Small hide targe with a tooled spiral and cone boss', 'Targe kulit kecil berukir spiral dengan boss kerucut'],
     armour: ['Bronze caps, antlered and wolfskin headgear; tooled leather, short scale and studded coats with a plaid over the shoulder', 'Topi perunggu, tutup kepala bertanduk rusa dan kulit serigala; kulit ukir, sisik pendek, dan mantel paku dengan kain klan di bahu'],
@@ -50,7 +50,7 @@ export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
     arms: { sword_1h: 'leaf_sword', sword_2h: 'falx', sword_bastard: 'rhomphaia', dagger: 'mist_dagger', axe_1h: 'clan_axe', axe_2h: 'clan_axe', spear: 'boar_spear', bow: 'yew_longbow', javelin: 'crag_javelin' }, shield: 'targe', helm: 'bronze_cap', mount: 'hill_pony', bard: 'hide',
   },
   volgrad: {
-    id: 'volgrad', materials: { armour: 'dark', trim: 'gilt', leather: 0x4a3828, wood: 0x6a5236, cloth: 0x6b6256 }, palette: ['#6B8AA6', '#E2E4E0', '#E0AD4E', '#2A2A30'], motif: ['Birch bands, crosses and fur edging', 'Pita birch, silang, dan tepian bulu'],
+    id: 'volgrad', materials: { armour: 'dark', trim: 'gilt', leather: 0x4a3828, wood: 0x6a5236, cloth: 0x6b6256 }, palette: ['#54738F', '#C9CDD0', '#A3402F', '#2A2A30'], motif: ['Birch bands, crosses and fur edging', 'Pita birch, silang, dan tepian bulu'],
     weapons: ['Tall bardiche, bearded skeggox, lobed river sword, winged bear spear, bear hammer, birch-backed bow', 'Bardiche tinggi, skeggox berjanggut, pedang sungai berpommel cuping, tombak beruang bersayap, palu beruang, busur berpunggung birch'],
     shields: ['Long kite with a cross; planked river round', 'Kite panjang bersilang; perisai bundar papan sungai'],
     armour: ['Spired helms with goggles and mail; knee-long mail, dark lamellar, coats trimmed in fur', 'Helm menara dengan pelindung mata dan rantai; rantai selutut, lamelar gelap, mantel bertepi bulu'],
@@ -58,7 +58,7 @@ export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
     arms: { sword_1h: 'river_sword', sword_bastard: 'river_sword', sword_2h: 'river_sword', axe_1h: 'skeggox', axe_2h: 'bardiche', mace_1h: 'bear_mace', spear: 'bear_spear', polearm_2h: 'bardiche', lance: 'boyar_lance', bow: 'taiga_bow', javelin: 'taiga_javelin' }, shield: 'tall_kite', helm: 'spangenhelm', mount: 'taiga_horse', bard: 'scale_barding',
   },
   khorgan: {
-    id: 'khorgan', materials: { armour: 'dark', trim: 'brass', leather: 0x5a3a24, wood: 0x7a2f22, cloth: 0x8a6a44 }, palette: ['#24706C', '#D9A74A', '#6E757C', '#7A2018'], motif: ['Red lacquer, cloud borders and horsehair', 'Pernis merah, tepian awan, dan surai kuda'],
+    id: 'khorgan', materials: { armour: 'dark', trim: 'brass', leather: 0x5a3a24, wood: 0x7a2f22, cloth: 0x8a6a44 }, palette: ['#3B7470', '#D9BE8A', '#B5622C', '#7A2018'], motif: ['Red lacquer, cloud borders and horsehair', 'Pernis merah, tepian awan, dan surai kuda'],
     weapons: ['Light sabre, ball mace with a tuft, long lancer pike, steppe glaive, short bow with strong recurved ears', 'Sabre ringan, gada bulat berumbai, tombak penunggang panjang, glaive stepa, busur pendek dengan ujung recurve kuat'],
     shields: ['Small domed hide shield with a painted ring and rope rim', 'Perisai kulit cembung kecil bercincin cat dengan tepi tali'],
     armour: ['Conical helms with horsetails and lamellar neck guards; lacquered and steel lamellar over long sashed coats, fur-brimmed hats', 'Helm kerucut berjurai ekor kuda dengan pelindung leher lamelar; lamelar pernis dan baja di atas mantel panjang bersabuk kain, topi bertepi bulu'],
@@ -66,7 +66,7 @@ export const CULTURE_STYLE_GUIDES: Record<CultureId, CultureStyleGuide> = {
     arms: { sword_1h: 'sabre', sword_bastard: 'sabre', sword_2h: 'sabre', mace_1h: 'round_mace', spear: 'lancer_pike', polearm_2h: 'steppe_glaive', lance: 'horseman_lance', bow: 'steppe_bow' }, shield: 'steppe_round', helm: 'steppe_conical', mount: 'steppe', bard: 'steppe_lamellar',
   },
   skarheim: {
-    id: 'skarheim', materials: { armour: 'steel', trim: 'silver', leather: 0x4e5358, wood: 0x6a5236, cloth: 0x5a6a74 }, palette: ['#39444C', '#B4582E', '#D6D8D6', '#23282C'], motif: ['Swirling limbs, boars and ravens in silver', 'Lengan berpusar, babi hutan, dan gagak dalam perak'],
+    id: 'skarheim', materials: { armour: 'steel', trim: 'silver', leather: 0x4e5358, wood: 0x6a5236, cloth: 0x5a6a74 }, palette: ['#2F4F6F', '#A9B0B8', '#A3402F', '#23282C'], motif: ['Swirling limbs, boars and ravens in silver', 'Lengan berpusar, babi hutan, dan gagak dalam perak'],
     weapons: ['Bearded axe, long dane axe, broad fjord sword with a lobed pommel, seax, winged spear, thrown skegg axes', 'Kapak berjanggut, kapak dane panjang, pedang fjord lebar berpommel cuping, seax, tombak bersayap, kapak lempar skegg'],
     shields: ['Wide flat linden rounds with leather rims, quartered or swirling', 'Perisai bundar linden lebar bertepi kulit, bidang empat atau berpusar'],
     armour: ['Spectacle helms, some with a boar crest; mail with crossed straps, seal leather, bear and wool mantles', 'Helm kacamata, sebagian berjambul babi hutan; rantai bertali silang, kulit anjing laut, mantel beruang dan wol'],

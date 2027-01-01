@@ -557,4 +557,4 @@ export function sculptInto(b: Builder, dna: FaceDNA, covered: boolean, tones: { 
 
 /** Stable key: the same face reuses its geometry. */
 export const faceKey = (d: FaceDNA): string =>
-  Object.entries(d).filter(([k]) => k !== 'voiceArchetype' && k !== 'voicePitch').map(([, v]) => (typeof v === 'number' ? Math.round(v * 200) : v)).join(',');
+  Object.entries(d).filter(([k]) => !k.startsWith('voice')).map(([, v]) => (typeof v === 'number' ? Math.round(v * 200) : v)).join(',');

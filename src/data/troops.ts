@@ -72,7 +72,7 @@ interface CultureTroops {
 
 const ROSTER: Record<CultureId, CultureTroops> = {
   aurelia: {
-    recruit: ['Aurelian Levy', 'Wajib Militer Aurelia'], footman: ['Forum Guard', 'Penjaga Forum'], marksman: ['Road Bowman', 'Pemanah Jalan Raya'],
+    recruit: ['Valtaran Levy', 'Wajib Militer Valtara'], footman: ['Forum Guard', 'Penjaga Forum'], marksman: ['Road Bowman', 'Pemanah Jalan Raya'],
     ranks: [['Veteran', 'Veteran'], ['Palatine', 'Istana']],
     lines: { shield: ['Sun Shieldman', 'Perisai Surya'], shock: ['Menavlion Bearer', 'Pembawa Menavlion'], archer: ['Cohort Archer', 'Pemanah Kohort'], crossbow: ['Cohort Arbalester', 'Pemanah Silang Kohort'], cavalry: ['Relay Lancer', 'Penombak Berkuda Pos'], skirmisher: ['Frontier Javelineer', 'Pelempar Lembing Perbatasan'], mariner: ['Dromon Marine', 'Marinir Dromon'] },
     noble: { arch: 'cavalry', names: [['Senate Page', 'Pemuda Senat'], ['Villa Rider', 'Penunggang Vila'], ['Gilded Rider', 'Penunggang Emas'], ['Sunclad Lancer', 'Penombak Berzirah Surya'], ['Twin-Sun Champion', 'Jawara Surya Kembar']] },
@@ -203,13 +203,13 @@ const bandit = (id: string, c: CultureId, tier: number, arch: TroopArchetype, na
   const def = make(id, c, tier, arch, 'bandit', name, tier === 1 ? [`${c}_t2_foot`] : [], helmet, arms, tweak);
   def.wage = tier;
 };
-bandit('bandit_looter', 'aurelia', 1, 'recruit', ['Solmar Looter', 'Penjarah Solmar'], 'none', ['mace_1h', ['Iron Club', 'Pentungan Besi']], { hp: 65, armor: 8, zones: spreadArmor(8) });
+bandit('bandit_looter', 'aurelia', 1, 'recruit', ['Arsantara Looter', 'Penjarah Arsantara'], 'none', ['mace_1h', ['Iron Club', 'Pentungan Besi']], { hp: 65, armor: 8, zones: spreadArmor(8) });
 bandit('bandit_mountain', 'brevand', 2, 'footman', ['Red-Hill Raider', 'Perampok Bukit Merah'], 'nasal', ['axe_1h', ['Notched Axe', 'Kapak Sumbing']]);
 bandit('bandit_forest', 'gaeloc', 2, 'marksman', ['Mist Poacher', 'Pemburu Gelap Kabut'], 'hood', ['bow', ['Hunting Bow', 'Busur Berburu']]);
 bandit('bandit_desert', 'qazari', 2, 'cavalry', ['Caravan Highwayman', 'Begal Karavan'], 'turban', ['sword_1h', ['Rusty Saber', 'Pedang Karatan']]);
 bandit('bandit_steppe', 'khorgan', 2, 'horse_archer', ['Shadow Rider', 'Penunggang Bayangan'], 'conical', ['bow', ['Steppe Shortbow', 'Busur Pendek Stepa']]);
 bandit('bandit_deserter', 'aurelia', 3, 'shield', ['Broken-Banner Deserter', 'Desertir Panji Patah'], 'nasal', ['sword_1h', ['Worn Spathion', 'Spathion Usang']]);
-bandit('bandit_corsair', 'qazari', 3, 'mariner', ['Qazar Bay Corsair', 'Korsair Teluk Qazar'], 'turban', ['sword_1h', ['Corsair Scimitar', 'Skimitar Korsair']]);
+bandit('bandit_corsair', 'qazari', 3, 'mariner', ['Sahran Bay Corsair', 'Korsair Teluk Sahran'], 'turban', ['sword_1h', ['Corsair Scimitar', 'Skimitar Korsair']]);
 bandit('bandit_sea', 'skarheim', 3, 'mariner', ['Northern Sea-Hound', 'Anjing Laut Utara'], 'spangen', ['axe_1h', ['Salt-Worn Axe', 'Kapak Asin']]);
 
 /** Villagers, militia, minor clans, seasoned outlaws and hired swords come from the generated roster. */

@@ -723,7 +723,7 @@ export function forgePreview(s: CampaignState, d: Design): ForgePreview {
   const add = (k: 'damage' | 'reach' | 'speed' | 'handling' | 'weight'): number => parts.reduce((v, p) => v + p[k] * (p.slot === 'blade' ? mul[k] : 1), 0);
   const cost = { iron: 0, steel: 0, fine_steel: 0, solmar: 0, oak: 0, charcoal: 0 };
   parts.forEach((p) => { (Object.keys(cost) as (keyof typeof cost)[]).forEach((k) => { cost[k] += (p.cost as Partial<typeof cost>)[k] ?? 0; }); });
-  // The Twin-Sun blade is drawn from one bar of Solmar steel
+  // The Twin-Sun blade is drawn from one bar of Arsantara steel
   if (d.blade === 'bl_sunsplit_t5') cost.solmar += 1;
   if (z > 1.08) cost.charcoal += 1;
   const tier = Math.round(parts.reduce((v, p) => v + p.tier * (p.slot === 'blade' ? 2 : 1), 0) / 5);

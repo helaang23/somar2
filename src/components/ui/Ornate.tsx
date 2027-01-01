@@ -1,6 +1,6 @@
 import React from 'react';
 
-/** The parts every Solmar screen is built from. Colours and states live in `index.css`. */
+/** The parts every Arsantara screen is built from. Colours and states live in `index.css`. */
 
 const Knot: React.FC<{ flip?: boolean; className?: string }> = ({ flip, className = '' }) => (
   <svg width={34} height={10} viewBox="0 0 34 10" fill="none" stroke="var(--ui-accent-gold)" strokeWidth={1} className={`shrink-0 opacity-75 ${flip ? '-scale-x-100' : ''} ${className}`} aria-hidden="true">

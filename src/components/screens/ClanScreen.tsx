@@ -152,7 +152,7 @@ export const DynastyScreen: React.FC = () => {
     </Screen>
   );
 };
-const CUL: Record<string, string> = { aurelia: '#A8553A', brevand: '#4A6B95', qazari: '#D3A24E', gaeloc: '#5E8A4A', volgrad: '#8A5BA0', khorgan: '#C95D47', skarheim: '#5C8A96' };
+const CUL: Record<string, string> = { aurelia: '#8C5A99', brevand: '#B4504B', qazari: '#C9983A', gaeloc: '#7D9250', volgrad: '#54738F', khorgan: '#3B7470', skarheim: '#2F4F6F' };
 const Kin: React.FC<{ m: FamilyMember }> = ({ m }) => {
   const g = useGame();
   const { s, act } = g;

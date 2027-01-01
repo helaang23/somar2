@@ -1,5 +1,5 @@
 import { CULTURE_PROFILES, draw, mostly, weighted, type CultureProfile, type MorphKey, type MorphRange } from '../data/cultureProfiles';
-import type { CharacterAppearance, CultureId, FaceDNA, VoiceArchetype } from '../data/types';
+import type { CharacterAppearance, CultureId, FaceDNA } from '../data/types';
 
 export const SKIN_PALETTE = [0xf0cfb4, 0xe3b998, 0xd9b091, 0xcfa07c, 0xc49a78, 0xb5825c, 0xab7a58, 0x966846, 0x8a5e40, 0x6e4730, 0x55351f, 0x3f281a,
   // Olive, tanned and rosy tones, added at the end because saves keep the index
@@ -10,7 +10,6 @@ export const HAIR_STYLES = ['bald', 'short', 'slicked', 'wavy', 'long', 'bun', '
 export const BEARD_STYLES = ['none', 'stubble', 'short', 'goatee', 'moustache', 'full', 'forked', 'braided', 'sideburns'] as const;
 export const BROW_STYLES = ['arched', 'thick', 'straight', 'furrowed', 'thin', 'bushy'] as const;
 export const MARKINGS = ['none', 'scar_brow', 'scar_cheek', 'scar_nose', 'tattoo_lines', 'tattoo_spiral', 'paint_band', 'paint_streaks'] as const;
-export const VOICES: VoiceArchetype[] = ['male_deep', 'male_young', 'male_elder', 'female_noble', 'female_warm', 'gruff_bandit'];
 
 /** Every slider of the editor, grouped by tab. All run 0..1 except age. */
 export const FACE_SLIDERS = {
@@ -20,7 +19,7 @@ export const FACE_SLIDERS = {
   brows: ['browHeight', 'browTilt', 'browThickness', 'browSpacing'],
   nose: ['noseLength', 'noseWidth', 'noseBridge', 'noseTip', 'nostril', 'noseAngle'],
   mouth: ['mouthWidth', 'mouthHeight', 'upperLip', 'lowerLip', 'mouthCorner', 'earSize', 'earAngle', 'earHeight'],
-  hair: ['markingOpacity', 'voicePitch'],
+  hair: ['markingOpacity'],
 } as const satisfies Record<string, readonly (keyof FaceDNA)[]>;
 
 type SliderKey = (typeof FACE_SLIDERS)[keyof typeof FACE_SLIDERS][number];
@@ -44,7 +43,6 @@ export function defaultFace(gender: FaceDNA['gender'] = 'male'): FaceDNA {
   return {
     ...mid, gender, age: 24, skinTone: 3, irisColor: 1, browStyle: f ? 0 : 2, browColor: 2, hairStyle: f ? 4 : 1, hairColor: 2, beardStyle: 0, beardColor: 2, marking: 0, markingOpacity: 0.8,
     jawWidth: f ? 0.32 : 0.55, chinWidth: f ? 0.36 : 0.52, browThickness: f ? 0.32 : 0.55, eyeSize: f ? 0.62 : 0.48, upperLip: f ? 0.62 : 0.42, lowerLip: f ? 0.64 : 0.46, build: f ? 0.4 : 0.5, height: f ? 0.56 : 0.54, noseWidth: f ? 0.38 : 0.5,
-    voiceArchetype: f ? 'female_warm' : 'male_young',
   };
 }
 
@@ -81,6 +79,8 @@ export function faceFromSeed(seed: number, culture: CultureId, gender: FaceDNA['
     const m = shiftOf(p, k);
     f[k] = draw({ mean: Math.min(0.85, Math.max(0.15, f[k] + m.shift)), stdDev: m.stdDev, min: LIMIT[0], max: LIMIT[1] }, r);
   });
+  // One draw once went to a speaking pitch; spending it keeps every face in old campaigns as it was
+  draw({ mean: 0.5, stdDev: 0.1, min: LIMIT[0], max: LIMIT[1] }, r);
   const b = p.buildWeights;
   const [build, muscle] = BUILDS[weighted([['lean', b.lean], ['athletic', b.athletic], ['sturdy', b.sturdy]] as const, r())];
   f.build = draw({ mean: build - (gender === 'female' ? 0.07 : 0), stdDev: 0.07, min: LIMIT[0], max: LIMIT[1] }, r);
@@ -100,7 +100,6 @@ export function faceFromSeed(seed: number, culture: CultureId, gender: FaceDNA['
   f.beardStyle = gender === 'female' || f.age < 17 ? 0 : styleIndex(BEARD_STYLES, weighted(style.beards, r()));
   f.marking = f.age < 17 ? 0 : styleIndex(MARKINGS, weighted(style.markings, r()));
   f.sclera = 0.5;
-  f.voiceArchetype = gender === 'female' ? (r() < 0.5 ? 'female_noble' : 'female_warm') : f.age > 52 ? 'male_elder' : r() < 0.55 ? 'male_deep' : 'male_young';
   return f;
 }
 

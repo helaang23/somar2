@@ -27,7 +27,7 @@ const GOALS: [string, number, (i: ItemDef) => boolean][] = [
   ['Anak panah', 15, (i) => i.ammoFor === 'arrow'], ['Baut', 6, (i) => i.ammoFor === 'bolt'], ['Peluru umban', 3, (i) => i.ammoFor === 'sling_stone'], ['Panji', 45, (i) => i.category === 'banner'],
   ['Tunggangan', 50, (i) => i.category === 'mount'], ['Zirah kuda', 34, (i) => i.category === 'harness'], ['Ternak', 4, (i) => !!i.livestock],
 ];
-say('# Audit item, tunggangan, dan pohon pasukan Solmar'); say(); say('Dibuat otomatis oleh `npm run audit`. Tolok ukur: angka yang diberikan pemilik proyek.'); say();
+say('# Audit item, tunggangan, dan pohon pasukan Arsantara'); say(); say('Dibuat otomatis oleh `npm run audit`. Tolok ukur: angka yang diberikan pemilik proyek.'); say();
 say('## 1. Jumlah per kategori'); say();
 const totals = GOALS.map(([n, want, test]) => ({ n, want, have: ITEM_LIST.filter(test).length }));
 table(['Kategori', 'Solmar', 'Target', 'Selisih'], [...totals.map((t) => [t.n, t.have, t.want, diff(t.have, t.want)]), ['**Total**', totals.reduce((a, t) => a + t.have, 0), totals.reduce((a, t) => a + t.want, 0), diff(totals.reduce((a, t) => a + t.have, 0), totals.reduce((a, t) => a + t.want, 0))]]);
@@ -37,7 +37,7 @@ const TIER_GOAL = [0, 184, 180, 171, 190, 132, 185];
 const wares = GEAR;
 say('## 2. Sebaran tier'); say();
 table(['Tier', 'Solmar', 'Target', 'Selisih'], TIERS.map((t) => { const n = wares.filter((i) => i.tier === t).length; return [`T${t}`, n, TIER_GOAL[t], diff(n, TIER_GOAL[t])]; }));
-// Skarheim has no figure of its own in the brief, so it borrows the nearest northern one
+// Hravnir has no figure of its own in the brief, so it borrows the nearest northern one
 const CULTURE_GOAL: Record<CultureId, [string, number]> = { aurelia: ['Empire', 195], qazari: ['Aserai', 197], brevand: ['Vlandia', 194], gaeloc: ['Battania', 176], volgrad: ['Sturgia', 156], khorgan: ['Khuzait', 137], skarheim: ['Nord, tanpa angka; disamakan dengan Sturgia', 156] };
 const own = (c: CultureId): ItemDef[] => wares.filter((i) => i.culture === c);
 say('## 3. Item khas per kerajaan'); say();

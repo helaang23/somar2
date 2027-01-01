@@ -1,9 +1,8 @@
 import { Dices, Eye, RotateCcw, Scissors, Smile, Sparkles, User, Volume2 } from 'lucide-react';
 import React, { useState } from 'react';
-import { voice } from '../audio/voiceEngine';
 import type { CultureId, FaceDNA } from '../data/types';
 import { t } from '../i18n/translations';
-import { BEARD_STYLES, BROW_STYLES, FACE_SLIDERS, HAIR_PALETTE, HAIR_STYLES, IRIS_PALETTE, MARKINGS, SKIN_PALETTE, VOICES, faceFromSeed, heightCm, luminance, presetFace, rebase } from '../three/faceDna';
+import { BEARD_STYLES, BROW_STYLES, FACE_SLIDERS, HAIR_PALETTE, HAIR_STYLES, IRIS_PALETTE, MARKINGS, SKIN_PALETTE, faceFromSeed, heightCm, luminance, presetFace, rebase } from '../three/faceDna';
 import type { StudioShot } from '../game/SolmarEngine';
 import { Btn, Range } from './kit';
 
@@ -25,7 +24,6 @@ const Choices: React.FC<{ label: string; ids: readonly string[]; prefix: string;
 
 /** Sliders and pickers of one tab. Every change goes straight to the figure on the stage. */
 export const FaceEditor: React.FC<{ tab: FaceTab; dna: FaceDNA; set: (d: FaceDNA) => void; name?: string; genderLocked?: boolean; culture: CultureId }> = ({ tab, dna, set, name = '', genderLocked, culture }) => {
-  const [talking, setTalking] = useState(false);
   const put = (p: Partial<FaceDNA>): void => set({ ...dna, ...p });
   const slider = (k: keyof FaceDNA): React.ReactNode => {
     const age = k === 'age';
@@ -36,10 +34,6 @@ export const FaceEditor: React.FC<{ tab: FaceTab; dna: FaceDNA; set: (d: FaceDNA
         <Range label={t(`face.${k}`)} v={v} min={age ? 18 : 0} max={age ? 75 : 1} step={age ? 1 : 0.01} on={(n) => put({ [k]: n } as Partial<FaceDNA>)} />
       </div>
     );
-  };
-  const say = (): void => {
-    setTalking(true);
-    voice.speak({ text: t('voice.test', { name: name || t('ui.traveller') }), archetype: dna.voiceArchetype, seed: 7, slider: dna.voicePitch, onEnd: () => setTalking(false) });
   };
   return (
     <div>
@@ -56,9 +50,6 @@ export const FaceEditor: React.FC<{ tab: FaceTab; dna: FaceDNA; set: (d: FaceDNA
           {dna.gender === 'male' && <><Choices label={t('face.beardStyle')} ids={BEARD_STYLES} prefix="beard" cur={dna.beardStyle} set={(beardStyle) => put({ beardStyle })} /><Swatches label={t('face.beardColor')} colors={HAIR_PALETTE} cur={dna.beardColor} set={(beardColor) => put({ beardColor })} /></>}
           <Choices label={t('face.marking')} ids={MARKINGS} prefix="mark" cur={dna.marking} set={(marking) => put({ marking })} />
           {slider('markingOpacity')}
-          <Choices label={t('face.voiceArchetype')} ids={VOICES} prefix="voice" cur={VOICES.indexOf(dna.voiceArchetype)} set={(i) => put({ voiceArchetype: VOICES[i] })} />
-          {slider('voicePitch')}
-          <Btn className="w-full" onClick={say} data-voice-test><Volume2 size={15} className={talking ? 'text-lit' : ''} />{t('face.voiceTest')}</Btn>
         </>
       )}
     </div>

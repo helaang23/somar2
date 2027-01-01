@@ -11,7 +11,7 @@ type Gender = 'male' | 'female';
 interface TitleSet { surname: string; ruler: string[]; consort: string[]; heir: string[]; land: string[][]; military: string[]; navy: string; captain: string }
 const TITLES = TITLE_DB as Record<string, TitleSet>;
 /** Ruling house first; every house with its words in both tongues. */
-export const HOUSE_LIST = HOUSES as unknown as Record<string, [name: string, en: string, ind: string][]>;
+export const HOUSE_LIST = HOUSES as unknown as Record<string, [name: string, en: string, ind: string, culture?: string][]>;
 export const HOUSE_WORDS: Record<string, readonly [string, string]> = Object.fromEntries(Object.entries(HOUSE_LIST).flatMap(([k, l]) => l.map((h, i) => [`words.clan_${k}_${i}`, [h[1], h[2]] as const])));
 
 const at = <T,>(a: readonly T[], r: () => number): T => a[Math.floor(r() * a.length) % a.length];
@@ -103,7 +103,7 @@ export function officeOf(s: Court, h: NpcHero): string {
   if (s.settlements.some((f) => f.ownerClanId === clan.id && f.shipyardLevel > 0)) return set.navy;
   return i > 0 && i < 3 ? set.military[i] : '';
 }
-/** `Duke Alaric de Meroc, High Marshal of Brevand`: for dialogue, votes and the encyclopedia. */
+/** `Duke Alaric de Meroc, High Marshal of Aurelmont`: for dialogue, votes and the encyclopedia. */
 export function fullName(s: Court, h: NpcHero): Msg {
   const title = titleOf(s, h);
   const office = officeOf(s, h);
@@ -166,6 +166,6 @@ export function relabel(f: SettlementDef, ruler: CultureId, day: number, r: () =
 }
 /** `[adjective] [emblem]` for a hull or blade that has earned a name. */
 const RELIC: Record<CultureId, [string[], string[]]> = {
-  aurelia: [['Fajar', 'Mahkota', 'Taring'], ['Badai', 'Aurelis', 'Elang']], brevand: [['Fajar', 'Sumpah', 'Besi'], ['Meroc', 'Ek', 'Singa']], qazari: [['Bulan', 'Angin', 'Pedang'], ['Qazar', 'Ambar', 'Surya']], gaeloc: [['Kabut', 'Akar', 'Tanduk'], ['Dorn', 'Rusa', 'Sunyi']], volgrad: [['Es', 'Kapak', 'Malam'], ['Volna', 'Beruang', 'Putih']], khorgan: [['Langit', 'Derap', 'Panah'], ['Tengri', 'Serigala', 'Cakrawala']], skarheim: [['Ombak', 'Sayap', 'Taring'], ['Kelabu', 'Gagak', 'Fjord']],
+  aurelia: [['Fajar', 'Mahkota', 'Taring'], ['Badai', 'Valtaris', 'Elang']], brevand: [['Fajar', 'Sumpah', 'Besi'], ['Meroc', 'Ek', 'Singa']], qazari: [['Bulan', 'Angin', 'Pedang'], ['Sahran', 'Ambar', 'Surya']], gaeloc: [['Kabut', 'Akar', 'Tanduk'], ['Dorn', 'Rusa', 'Sunyi']], volgrad: [['Es', 'Kapak', 'Malam'], ['Volna', 'Beruang', 'Putih']], khorgan: [['Langit', 'Derap', 'Panah'], ['Tengri', 'Serigala', 'Cakrawala']], skarheim: [['Ombak', 'Sayap', 'Taring'], ['Kelabu', 'Gagak', 'Fjord']],
 };
 export const relicName = (c: CultureId, r: () => number): string => `${at(RELIC[c][0], r)} ${at(RELIC[c][1], r)}`;

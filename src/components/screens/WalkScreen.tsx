@@ -1,6 +1,5 @@
 import { Beer, Castle, Coins, DoorOpen, Eye, Footprints, Hammer, HelpCircle, Landmark, Lock, LogOut, MessageCircle, Scale, Shield, Skull, Store, Sword, Swords, Trophy, Users, Wheat } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { voice } from '../../audio/voiceEngine';
 import { addCrime, arenaSetup, brandish, cellmates, fineFor, freeCaptive, payFine, ransomAll, smuggle } from '../../core/actions';
 import { ransomValue } from '../../core/battleOutcome';
 import { rumor } from '../../core/dialogue';
@@ -179,15 +178,7 @@ export const WalkScreen: React.FC = () => {
     window.addEventListener('keydown', esc, true);
     return () => { window.removeEventListener('keydown', key); window.removeEventListener('keydown', esc, true); };
   }, []);
-  // Words out loud, in the speaker's own voice
   const text = chat ? msg(chat.line) : '';
-  useEffect(() => {
-    if (!chat) return;
-    const h = heroById(s, chat.p.heroId);
-    const v = h ? faceFromSeed(h.seed, h.culture, h.gender, h.age) : faceFromSeed(chat.p.seed, chat.p.culture, chat.p.gender, chat.p.age);
-    voice.speak({ text, archetype: v.voiceArchetype, seed: chat.p.seed, slider: v.voicePitch, mood: 'neutral' });
-    return () => voice.stop();
-  }, [chat, text]);
 
   if (!f) return null;
   const areas = districtsOf(f);

@@ -4,12 +4,9 @@ import type { Table } from './core';
 /** What each ruler holds to be true; shown in the encyclopedia and before a siege. */
 export const RULER_CREED: Partial<Record<KingdomId, readonly [string, string]>> = {
   aurelia_north: ['The empire belongs not to blood but to the ink of the law.', 'Kekaisaran bukan milik darah, melainkan milik tinta undang-undang.'],
-  aurelia_south: ['Without one crown sent down from heaven, the people will only worship the sword of whoever is winning.', 'Tanpa satu mahkota yang diturunkan dari langit, rakyat hanya akan menyembah pedang siapa pun yang sedang menang.'],
-  aurelia_west: ['The stone walls of Solmar are not held by silk togas but by the backs of those who carry the spear.', 'Tembok batu Solmar tidak dijaga oleh toga sutra, melainkan oleh punggung orang-orang yang memikul tombak.'],
   brevand: ['An oath given on horseback is not taken back on foot.', 'Sumpah yang diucapkan di atas kuda tidak ditarik kembali saat berjalan kaki.'],
   qazari: ['A well outlives ten victories.', 'Satu sumur berumur lebih panjang daripada sepuluh kemenangan.'],
   gaeloc: ['The forest counts its guests twice.', 'Hutan menghitung tamunya dua kali.'],
-  volgrad: ['The river takes toll from everyone, even from princes.', 'Sungai memungut bea dari semua orang, bahkan dari pangeran.'],
   khorgan: ['A tent can be moved. A grudge cannot.', 'Tenda bisa dipindahkan. Dendam tidak.'],
   skarheim: ['Winter asks no one for his title.', 'Musim dingin tidak menanyakan gelar siapa pun.'],
 };

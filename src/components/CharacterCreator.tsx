@@ -1,6 +1,5 @@
 import { ArrowLeft, ArrowRight, Check, Landmark, ScrollText } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { voice } from '../audio/voiceEngine';
 import { RULE_PRESETS } from '../core/rules';
 import { loadCreatorDraft, saveCreatorDraft } from '../core/saveManager';
 import { createInitialHero } from '../core/setup';
@@ -61,7 +60,6 @@ export const CharacterCreator: React.FC<{ engine: SolmarEngine | null; onDone: (
     if (!built.current) { built.current = true; engine.buildStudioScene(look); } else engine.updateStudio(look);
   }, [engine, look]);
   useEffect(() => { const id = window.setTimeout(() => saveCreatorDraft(appearance), 250); return () => window.clearTimeout(id); }, [appearance]);
-  useEffect(() => () => voice.stop(), []);
   const aim = (s: StudioShot): void => { setShot(s); engine?.studioCamera(s); };
   const go = (x: FaceTab | 'origin'): void => { setTab(x); aim(x === 'origin' ? 'full' : SHOT_OF[x]); };
   const done = (tutorial: boolean): void => onDone({ hero, clanName: clan.trim() || shownName.split(' ').slice(-1)[0], rules, volunteers, tutorial });

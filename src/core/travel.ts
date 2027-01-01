@@ -27,10 +27,13 @@ function open(naval: boolean, cx: number, cz: number): boolean {
 export function clearWay(naval: boolean, ax: number, az: number, bx: number, bz: number): boolean {
   const ok = naval ? navigable : walkable;
   const d = Math.hypot(bx - ax, bz - az);
-  const n = Math.ceil(d / 0.8);
+  const n = Math.ceil(d / 0.3);
   for (let i = 1; i <= n; i++) if (!ok(ax + ((bx - ax) * i) / n, az + ((bz - az) * i) / n)) return false;
   return true;
 }
+
+/** Steps between neighbouring squares that turned out to cross a thin bar of the wrong ground; learned as ways are tried. */
+const shut = { land: new Set<number>(), sea: new Set<number>() };
 
 /** Shortest way round water (or land, for a ship). Where there is none, the nearest point that can be reached. */
 export function plotWay(naval: boolean, ax: number, az: number, tx: number, tz: number): Way {
@@ -38,6 +41,7 @@ export function plotWay(naval: boolean, ax: number, az: number, tx: number, tz: 
   const sx = cellOf(ax); const sz = cellOf(az);
   const gx = cellOf(tx); const gz = cellOf(tz);
   const goal = gz * N + gx;
+  const bars = naval ? shut.sea : shut.land;
   const cost = new Float32Array(N * N).fill(Infinity);
   const from = new Int32Array(N * N).fill(-1);
   const done = new Uint8Array(N * N);
@@ -79,12 +83,20 @@ export function plotWay(naval: boolean, ax: number, az: number, tx: number, tz: 
       // No cutting a corner between two closed squares
       if (dx && dz && (!open(naval, cx + dx, cz) || !open(naval, cx, cz + dz))) continue;
       const j = z * N + x;
+      if (bars.size && bars.has(i * N * N + j)) continue;
       const c = cost[i] + (dx && dz ? 1.414 : 1);
       if (c < cost[j]) { cost[j] = c; from[j] = i; push(j, c + guess(j)); }
     }
   }
   const cells: { x: number; z: number }[] = [];
   for (let i = best; i !== -1 && i !== start; i = from[i]) cells.unshift({ x: mid(i % N), z: mid(Math.floor(i / N)) });
+  // Two open squares can still have a bar between their middles: note it and look for another way
+  const known = bars.size;
+  for (let k = 1; k < cells.length; k++) if (!clearWay(naval, cells[k - 1].x, cells[k - 1].z, cells[k].x, cells[k].z)) {
+    const a = cellOf(cells[k - 1].z) * N + cellOf(cells[k - 1].x); const b = cellOf(cells[k].z) * N + cellOf(cells[k].x);
+    bars.add(a * N * N + b); bars.add(b * N * N + a);
+  }
+  if (bars.size > known) return plotWay(naval, ax, az, tx, tz);
   const end = cells[cells.length - 1] ?? { x: ax, z: az };
   // A quay or a shore village may lie in a square whose middle is closed
   const reach = guess(best) < 3 && clearWay(naval, end.x, end.z, tx, tz);
@@ -129,8 +141,10 @@ export function heroMarch(s: CampaignState, march: number): March {
     if (d <= THERE) { route.pts.shift(); continue; }
     if (left <= 0) return 'moving';
     const go = Math.min(d, left);
-    const x = s.partyX + ((p.x - s.partyX) / d) * go;
-    const z = s.partyZ + ((p.z - s.partyZ) / d) * go;
+    let x = s.partyX + ((p.x - s.partyX) / d) * go;
+    let z = s.partyZ + ((p.z - s.partyZ) / d) * go;
+    // A sliver thinner than the way was checked at is stepped over
+    for (let over = 0.1; over < 0.45 && go + over <= d && !ok(x, z); over += 0.1) { x = s.partyX + ((p.x - s.partyX) / d) * (go + over); z = s.partyZ + ((p.z - s.partyZ) / d) * (go + over); }
     // Standing off the passable ground already (an old save, a landing), any step out of it is allowed
     if (!ok(x, z) && ok(s.partyX, s.partyZ)) return halt('blocked');
     s.partyX = stood.x = x;
