@@ -1,330 +1,130 @@
-import React, { useState } from 'react';
-import { Award, Coins, Crown, Info, Plus, Shield, Users } from 'lucide-react';
-import { ATTRIBUTES, SKILLS, SKILL_MAP, TRAIT_DEFS, learningRateForSkill, xpForNextSkillLevel } from '../../data/skills';
-import { getPartyCapacity, getPartyCounts } from '../../core/gameState';
-import type { AttributeId, CampaignState, SkillId } from '../../data/types';
+import { Activity, Pencil, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { spendAttribute, spendFocus, takePerk } from '../../core/actions';
+import { findItem } from '../../core/economy';
+import { xpForLevel } from '../../core/gameState';
+import { ATTRIBUTES, SKILLS, SKILL_MAP, learningRateForSkill, xpForNextSkillLevel } from '../../data/skills';
+import type { FaceDNA, SkillId } from '../../data/types';
+import { heroLook } from '../../game/characterEquipmentSync';
+import type { StudioShot } from '../../game/SolmarEngine';
+import { num, t } from '../../i18n/translations';
+import { appearanceOf } from '../../three/faceDna';
+import { FACE_TABS, FaceEditor, FaceTools, SHOT_OF, ShotBar, TAB_ICON, type FaceTab } from '../FaceEditor';
+import { useGame } from '../game';
+import { Bar, Btn, Head, Screen, Stage, Tab, Tip, Traits, TurnButton } from '../kit';
+import { CircleMedallion, GoldDivider } from '../ui/Ornate';
 import { SkillGeometricIcon } from '../ui/OrnatePrimitives';
 
-interface Props {
-  state: CampaignState;
-  onAddAttribute: (attr: AttributeId) => void;
-  onAddFocus: (skill: SkillId) => void;
-  onUnlockPerk: (skill: SkillId, perkId: string) => void;
-  onClose: () => void;
-}
+export const CharacterScreen: React.FC = () => {
+  const g = useGame();
+  const { s, act, engine } = g;
+  const h = s.hero;
+  const [pick, setPick] = useState<SkillId>('one_handed');
+  const [edit, setEdit] = useState<FaceDNA | null>(null);
+  const [tab, setTab] = useState<FaceTab>('shape');
+  const [shot, setShot] = useState<StudioShot>('full');
+  const shown = edit ? { ...h, appearance: appearanceOf(edit) } : h;
+  const look = useMemo(() => heroLook(shown, findItem(s), { onFoot: true, portrait: !!edit, colors: { cloth: h.banner.primaryColor, trim: h.banner.secondaryColor } }), [edit, h.appearance, JSON.stringify(h.loadouts[h.activeLoadout])]);
+  const [built, setBuilt] = useState(false);
+  useEffect(() => { if (!engine) return; if (!built) { engine.buildStudioScene(look); setBuilt(true); } else engine.updateStudio(look); if (!edit) engine.studioCamera('full', -0.42); }, [engine, look]);
+  const aim = (x: StudioShot): void => { setShot(x); engine?.studioCamera(x, x === 'full' && !edit ? -0.42 : undefined); };
+  const sk = SKILL_MAP[pick];
+  const st = h.skills[pick];
+  const rate = learningRateForSkill(h.attributes[sk.attribute], st.focus, st.level);
 
-const MILESTONES = [25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275];
-
-export const CharacterScreen: React.FC<Props> = ({
-  state,
-  onAddAttribute,
-  onAddFocus,
-  onUnlockPerk,
-  onClose,
-}) => {
-  const [selectedSkill, setSelectedSkill] = useState<SkillId>('medicine');
-  const [hoveredPerkId, setHoveredPerkId] = useState<string | null>(null);
-
-  const hero = state.hero;
-  const skDef = SKILL_MAP[selectedSkill];
-  const skState = hero.skills[selectedSkill];
-  const attrVal = hero.attributes[skDef.attribute];
-  const needXp = xpForNextSkillLevel(skState.level);
-  const xpPct = Math.min(100, (skState.xp / Math.max(1, needXp)) * 100);
-  const learnRate = learningRateForSkill(attrVal, skState.focus, skState.level);
-  const activePerk = skDef.perks.find((p) => p.id === hoveredPerkId) || skDef.perks[0];
-  const partyCount = getPartyCounts(state.troops);
-  const partyCap = getPartyCapacity(state);
-
-  // Needle position along the 25..275 amber milestone ribbon
-  const needlePct = Math.max(0, Math.min(100, ((skState.level - 10) / 270) * 100));
+  const ribbon = useRef<HTMLDivElement>(null);
+  const rungs = [...new Set(sk.perks.map((p) => p.levelReq))];
+  // Opens at the rung the hero has reached
+  useEffect(() => { const el = ribbon.current; if (el) el.scrollLeft = Math.max(0, rungs.filter((r) => r <= st.level).length - 1) * RUNG; }, [pick, edit]);
+  const saveFace = (): void => { if (!edit) { setEdit({ ...h.appearance.dna }); aim('face'); return; } act((d) => { d.hero.appearance = appearanceOf(edit); }, { k: 'char.faceSaved' }); setEdit(null); aim('full'); };
 
   return (
-    <div className="fixed inset-0 z-30 flex flex-col justify-between p-2.5 md:p-4 pointer-events-none">
-      {/* Top Arched Nameplate + Shield + Level + SP */}
-      <div className="flex flex-col items-center pointer-events-auto">
-        <div className="bronze-frame-solid rounded-b-lg px-8 py-1.5 flex items-center gap-3 border-t-0">
-          <span className="font-serif-display text-lg font-bold text-[#F2E0BA] tracking-wide">{hero.name}</span>
-          <Shield className="w-4 h-4 text-[#C9A45C]" />
-        </div>
-        <div className="text-[11px] text-[#C9A45C] tabular-nums mt-0.5 bg-[#16120E]/85 px-3 py-0.5 rounded border border-[#5B4728]/60">
-          Level {hero.level} · SP {Math.round(hero.xp)} / {180 + hero.level * 140}
-        </div>
-      </div>
-
-      {/* Main 3-Column Layout (Screenshot #5 parity) */}
-      <div className="flex-1 grid grid-cols-1 lg:grid-cols-[360px_1fr_210px] gap-3 my-2 min-h-0">
-        {/* Left: Skills Header with Attribute/Focus Counters + 6x3 Mosaic-Parchment Grid */}
-        <div className="bronze-frame rounded flex flex-col overflow-hidden pointer-events-auto bg-[#17120E]/95">
-          <div className="px-3 py-2 border-b border-[#7A6035]/70 bg-gradient-to-b from-[#2E2318] to-[#1A140F] flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-xs tabular-nums" title="Attribute Points">
-              <span className="w-5 h-5 rounded-full bg-[#3A2D1E] border border-[#E0B866] flex items-center justify-center text-[10px] font-bold text-[#F6DC92]">
-                {hero.attributePoints}
-              </span>
-            </div>
-            <h2 className="font-serif-display text-lg font-bold text-[#F2E0BA] tracking-wide">Skills</h2>
-            <div className="flex items-center gap-1.5 text-xs tabular-nums" title="Focus Points">
-              <span className="text-[#E09A42] font-bold">{hero.focusPoints}</span>
-              <span className="w-5 h-5 rounded-full bg-[#5A3A18] border border-[#E09A42] flex items-center justify-center text-[10px] text-[#FFF0C2]">
-                +
-              </span>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto solmar-scroll p-2 space-y-1.5">
-            {ATTRIBUTES.map((attr) => {
-              const attrSkills = SKILLS.filter((s) => s.attribute === attr.id);
-              const val = hero.attributes[attr.id];
-              return (
-                <div key={attr.id} className="flex items-stretch gap-1">
-                  <button
-                    disabled={hero.attributePoints <= 0}
-                    onClick={() => onAddAttribute(attr.id)}
-                    className="w-10 shrink-0 rounded-sm bg-[#251C14] border border-[#7A6035] flex flex-col items-center justify-center py-1 cursor-pointer disabled:cursor-default hover:border-[#E09A42]"
-                    title={`${attr.fullName}: ${attr.desc}`}
-                  >
-                    <span className="font-serif-display text-[9px] font-bold text-[#C9A45C]">{attr.name}</span>
-                    <span className="text-sm font-bold text-[#F2E0BA] tabular-nums">{val}</span>
-                  </button>
-
-                  <div className="flex-1 grid grid-cols-3 gap-1">
-                    {attrSkills.map((sk) => {
-                      const st = hero.skills[sk.id];
-                      const active = selectedSkill === sk.id;
+    <Screen title={h.name} topic="character" clear right={<>{edit && <Btn small onClick={() => { setEdit(null); aim('full'); }}>{t('ui.cancel')}</Btn>}<Btn small primary={!!edit} data-edit-face onClick={saveFace}><Pencil size={12} />{t(edit ? 'char.saveFace' : 'char.editFace')}</Btn></>}>
+      <div className="relative isolate flex h-full min-h-0"><div className="stage-warmth pointer-events-none absolute inset-0 -z-10" />
+        {edit ? (
+          <>
+            <aside className="hall pointer-events-auto m-2 flex w-[340px] shrink-0 flex-col p-3 short:m-1 short:w-[270px] short:p-2">
+              <div className="mb-1 flex">{FACE_TABS.map((x) => <Tab key={x} on={tab === x} title={t(`facetab.${x}`)} onClick={() => { setTab(x); aim(SHOT_OF[x]); }}>{TAB_ICON[x]}</Tab>)}</div>
+              <Head right={<FaceTools dna={edit} culture={h.culture} set={setEdit} />}>{t(`facetab.${tab}`)}</Head>
+              <div className="solmar-scroll min-h-0 flex-1 overflow-y-auto pr-1"><FaceEditor tab={tab} dna={edit} set={setEdit} name={h.name} culture={h.culture} genderLocked /></div>
+            </aside>
+            <div className="relative min-w-0 flex-1"><Stage className="absolute inset-0" /><div className="absolute inset-x-1 bottom-2 flex justify-center"><ShotBar shot={shot} set={aim} /></div></div>
+          </>
+        ) : (
+          <>
+            <aside className="hall pointer-events-auto m-2 mr-0 flex w-[37%] max-w-[560px] shrink-0 flex-col p-2.5 short:m-1 short:mr-0 short:w-[320px] short:p-1.5" data-skills>
+              <div className="flex shrink-0 items-center gap-2 pb-1 text-[11px]"><b className="shrink-0">{t('char.level', { n: h.level })}</b><Bar v={h.xp} max={xpForLevel(h.level)} h={5} label={t('char.level', { n: h.level })} /><span className="shrink-0 tabular-nums text-muted">{num(h.xp)}/{num(xpForLevel(h.level))}</span></div>
+              <div className="shrink-0 pb-1 text-[11px] tabular-nums text-gold">{t('char.pointsShort', { a: h.attributePoints, f: h.focusPoints })}</div>
+              <GoldDivider className="shrink-0" />
+              <div className="solmar-scroll grid min-h-0 flex-1 auto-rows-[minmax(41px,1fr)] gap-1 overflow-y-auto pt-1.5">
+                {ATTRIBUTES.map((a) => (
+                  <div key={a.id} className="grid grid-cols-[62px_repeat(4,minmax(0,1fr))] gap-1 short:grid-cols-[56px_repeat(4,minmax(0,1fr))]">
+                    <div className="relative flex min-w-0 flex-col justify-center border-r border-gold/40 bg-gradient-to-r from-gold/15 to-transparent pl-1.5 pr-1">
+                      <Tip side="right" body={<><b className="font-serif-display text-gold">{t(`attr.${a.id}`)}</b><br />{t(`attr.${a.id}.d`)}</>}><span className="min-w-0"><span className="trunc block text-[10px] leading-tight text-soft">{t(`attr.${a.id}`)}</span><b className="font-serif-display block text-base leading-tight text-gold short:text-sm">{h.attributes[a.id]}</b></span></Tip>
+                      {h.attributePoints > 0 && <button data-attr={a.id} onClick={() => act((d) => spendAttribute(d, a.id))} aria-label={t('char.addAttr', { a: `@attr.${a.id}` })} className="btn-solmar-primary !absolute bottom-1 right-1 h-5 w-5 text-xs leading-none">+</button>}
+                    </div>
+                    {SKILLS.filter((k) => k.attribute === a.id).map((k) => {
+                      const v = h.skills[k.id];
+                      const free = k.perks.some((p) => v.level >= p.levelReq && !v.unlockedPerks.some((u) => k.perks.find((q) => q.id === u)?.levelReq === p.levelReq));
                       return (
-                        <button
-                          key={sk.id}
-                          onClick={() => setSelectedSkill(sk.id)}
-                          className={`p-1 rounded-sm border text-left cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-[#3D2C1B] border-[#E09A42]'
-                              : 'bg-[#1D1712] border-[#5B4728] hover:border-[#8A6B39]'
-                          }`}
-                        >
-                          <div className="text-[9px] text-[#E6D9C2] truncate leading-tight mb-0.5">{sk.name}</div>
-                          <div className="flex items-center justify-between gap-1">
-                            <div className="w-9 h-8 rounded-[2px] border border-[#8A6D3F] bg-[#C8B99D]/25 flex items-center justify-center shrink-0">
-                              <SkillGeometricIcon icon={sk.icon} size={18} color={active ? '#FFF0C2' : '#E2D0A8'} />
-                            </div>
-                            <div className="flex flex-col items-end flex-1 min-w-0">
-                              <span className="text-xs font-bold text-[#E09A42] tabular-nums leading-none">{st.level}</span>
-                              <div className="flex gap-[2px] mt-1 w-full justify-end">
-                                {[0, 1, 2, 3, 4].map((bar) => (
-                                  <span
-                                    key={bar}
-                                    className={`w-1 h-2.5 rounded-[1px] ${bar < st.focus ? 'bg-[#E09A42]' : 'bg-[#2B2219]'}`}
-                                  />
-                                ))}
-                              </div>
-                            </div>
-                          </div>
+                        <button key={k.id} data-skill={k.id} aria-pressed={pick === k.id} aria-label={`${t(`skill.${k.id}`)} ${v.level}`} title={t(`skill.${k.id}`)} onClick={() => setPick(k.id)} className={`plate plate-hover skill-tile relative min-w-0 overflow-hidden ${pick === k.id ? 'plate-on' : ''}`}>
+                          <span className="absolute inset-0 flex items-center justify-center pb-0.5 opacity-70 min-[1200px]:pb-4"><SkillGeometricIcon icon={k.icon} size={30} color={pick === k.id ? '#d98a3d' : '#9a8a6c'} /></span>
+                          <b className="absolute right-1 top-0.5 text-[13px] leading-none tabular-nums">{v.level}</b>
+                          <span className="absolute bottom-1 left-1 flex gap-[2px] min-[1200px]:bottom-auto min-[1200px]:top-1" aria-hidden="true">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={`h-2.5 w-[3px] ${i < v.focus ? 'bg-gold' : 'bg-white/12'}`} />)}</span>
+                          {free && <Sparkles size={11} className="absolute bottom-0.5 right-0.5 text-lit" />}
+                          <span className="trunc absolute inset-x-1 bottom-1 hidden text-center text-[11px] text-soft min-[1200px]:block">{t(`skill.${k.id}`)}</span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Center: Active Skill Mosaic Icon, Dual-Row Perk Ribbon, XP, Learning Rate & Tall Vertical Focus Bars */}
-        <div className="bronze-frame rounded p-4 flex flex-col justify-between gap-3 pointer-events-auto overflow-y-auto solmar-scroll bg-[#14100C]/90">
-          {/* Active Skill Header */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-16 h-16 rounded-sm border-2 border-[#C9A45C] bg-[#C8B99D]/20 flex items-center justify-center shrink-0">
-                <SkillGeometricIcon icon={skDef.icon} size={36} color="#F2E0BA" />
+                ))}
               </div>
-              <div className="space-y-0.5">
-                <h3 className="font-serif-display text-2xl font-bold text-[#F2E0BA] leading-none">{skDef.name}</h3>
-                <div className="text-[11px] text-[#C8B99E] tabular-nums">
-                  ({skDef.passiveLabel}) {skDef.passivePerPoint} — Current Level {skState.level}
-                </div>
-                <div className="text-[10px] text-[#A8967B]">
-                  (Governor) Town bonus active when assigned · ({skDef.attribute.toUpperCase()}) Attribute {attrVal}
-                </div>
+            </aside>
+            <section className="pointer-events-auto relative m-2 flex min-w-0 flex-1 flex-col short:m-1" data-perks>
+              <div className="smoke-glass shrink-0 px-3 py-2 short:px-2 short:py-1">
+                <div className="flex items-center gap-2.5"><CircleMedallion size={38} on><SkillGeometricIcon icon={sk.icon} size={22} /></CircleMedallion><div className="min-w-0 flex-1"><div className="flex items-baseline gap-2"><b className="font-serif-display trunc text-base text-gold short:text-sm">{t(`skill.${pick}`)}</b><b className="tabular-nums">{st.level}</b></div><Bar v={st.xp} max={xpForNextSkillLevel(st.level)} h={4} label={t('char.next')} /></div><Btn small data-focus disabled={h.focusPoints <= 0 || st.focus >= 5} onClick={() => act((d) => spendFocus(d, pick))} aria-label={t('char.addFocus')}><span className="flex gap-[2px]">{[0, 1, 2, 3, 4].map((i) => <i key={i} className={`h-3 w-[3px] ${i < st.focus ? 'bg-gold' : 'bg-white/20'}`} />)}</span>+</Btn></div>
+                <div className="mt-1 flex items-center justify-between gap-3 text-[11px] text-muted"><div className="min-w-0 flex-1 short:hidden"><p className="clamp2 leading-snug">{t(`skill.${pick}.d`)}</p></div><span className="hidden tabular-nums short:block">{num(st.xp)}/{num(xpForNextSkillLevel(st.level))}</span><Tip className="shrink-0" body={t('char.rate.d')}><span className="flex items-center gap-1 whitespace-nowrap"><Activity size={12} />{t('char.rate')} <b className="tabular-nums text-main">×{num(rate, 2)}</b></span></Tip></div>
               </div>
-            </div>
-            <div className="flex flex-col gap-1.5 text-[#C9A45C]">
-              <button
-                disabled={hero.focusPoints <= 0 || skState.focus >= 5}
-                onClick={() => onAddFocus(skDef.id)}
-                className="w-7 h-7 rounded-full border border-[#8A6D3F] bg-[#211A13] flex items-center justify-center hover:border-[#F6DC92] cursor-pointer disabled:opacity-40"
-                title="Invest Focus Point"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              <div className="w-7 h-7 rounded-full border border-[#5B4728] bg-[#1A140F] flex items-center justify-center" title={skDef.description}>
-                <Info className="w-3.5 h-3.5" />
-              </div>
-            </div>
-          </div>
-
-          {/* Sliding Green-Gold Level Needle over Horizontal Amber Dual-Row Perk Ribbon */}
-          <div className="space-y-2">
-            <div className="text-center font-serif-display text-xl font-bold text-[#EBC266] tabular-nums leading-none">
-              {skState.level}
-            </div>
-            <div className="relative overflow-x-auto solmar-scroll pb-1">
-              <div className="relative min-w-[540px] px-4 py-3 rounded border border-[#8C6429]" style={{ background: 'linear-gradient(90deg, rgba(168,108,28,0.42) 0%, rgba(196,132,38,0.34) 55%, rgba(92,64,28,0.28) 100%)' }}>
-                {/* Green-gold sliding vertical level needle */}
-                <div
-                  className="absolute top-0 bottom-0 w-1 bg-[#6FA352] z-10 pointer-events-none"
-                  style={{ left: `${needlePct}%` }}
-                >
-                  <div className="absolute -top-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#F6DC92] border border-[#3B5C29]" />
-                  <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-[#F6DC92] border border-[#3B5C29]" />
-                </div>
-
-                {/* 11 milestone columns x 2 rows */}
-                <div className="grid grid-cols-11 gap-2 relative z-20">
-                  {MILESTONES.map((req) => {
-                    const topPerk = skDef.perks.find((p) => p.levelReq === req && (p.row === 0 || p.row === undefined));
-                    const botPerk = skDef.perks.find((p) => p.levelReq === req && p.row === 1);
-                    return (
-                      <div key={req} className="flex flex-col items-center gap-1.5">
-                        {[topPerk, botPerk].map((pk, idx) => {
-                          if (!pk) return <div key={idx} className="w-8 h-8" />;
-                          const unlocked = skState.unlockedPerks.includes(pk.id);
-                          const eligible = skState.level >= pk.levelReq && !unlocked;
-                          return (
-                            <button
-                              key={pk.id}
-                              onMouseEnter={() => setHoveredPerkId(pk.id)}
-                              onClick={() => eligible && onUnlockPerk(skDef.id, pk.id)}
-                              className={`w-8 h-8 rounded-b-lg border flex items-center justify-center cursor-pointer transition-transform ${
-                                unlocked
-                                  ? 'bg-[#D69D3A] border-[#FFF2C6] text-[#1D140B]'
-                                  : eligible
-                                  ? 'bg-[#3C5C2A] border-[#8BD164] text-[#F0FCE8] hover:scale-110'
-                                  : 'bg-[#241C15]/85 border-[#6E5634] text-[#9E8B6C]'
-                              }`}
-                              title={`${pk.name} (${pk.levelReq})`}
-                            >
-                              <Shield className="w-3.5 h-3.5" />
-                            </button>
-                          );
-                        })}
-                        <span className="text-[9px] text-[#E6D6B8] tabular-nums">{req}</span>
-                      </div>
+              <div ref={ribbon} className="solmar-scroll relative mt-1.5 min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
+                <div className="relative mx-0 flex h-full max-h-[430px]" style={{ width: rungs.length * RUNG + 40 }}>
+                  <BrushRibbon reached={(rungs.filter((r) => r <= st.level).length * RUNG - RUNG / 2 + 20) / (rungs.length * RUNG + 40)} />
+                  {rungs.map((rung) => {
+                    const pair = sk.perks.filter((p) => p.levelReq === rung);
+                    const taken = pair.find((p) => st.unlockedPerks.includes(p.id));
+                    const can = st.level >= rung;
+                    const card = (p: (typeof pair)[number] | undefined): React.ReactNode => p && (
+                      <button key={p.id} type="button" data-perk={p.id} disabled={!can || !!taken} onClick={() => act((d) => takePerk(d, pick, p.id))} className={`perk-card solmar-scroll flex min-h-0 flex-1 flex-col overflow-y-auto p-2 text-left ${taken === p ? 'perk-taken' : taken ? 'opacity-50' : can ? 'perk-open' : 'perk-far'}`}>
+                        <span className="mb-0.5 flex w-full items-baseline justify-between gap-1"><b className="font-serif-display text-[11px] leading-tight text-main">{t(`perk.${p.id}`)}</b>{taken === p && <span className="num-up shrink-0">✔</span>}</span>
+                        <span className="block text-[11px] leading-snug text-soft">{perkText(p.statKey, p.value)}</span><span className="block text-[10px] text-muted">{t(`perkrole.${p.role}`)}</span>
+                      </button>
                     );
+                    return <div key={rung} data-rung={rung} className="relative flex flex-col gap-1 px-1 py-1" style={{ width: RUNG }}>{card(pair[0])}<span className={`flex h-5 shrink-0 items-center justify-center gap-1 text-[11px] font-bold tabular-nums ${can ? 'shade text-main' : 'text-muted'}`}><i className={`h-2 w-2 rotate-45 border border-gold ${can ? 'bg-gold' : 'bg-ink'}`} />{rung}</span>{card(pair[1])}</div>;
                   })}
                 </div>
               </div>
+            </section>
+            <div className="relative w-[24%] min-w-[150px] shrink-0">
+              <Stage className="absolute inset-x-0 bottom-12 top-9" />
+              <div className="pointer-events-auto absolute right-2 top-2"><Traits traits={h.traits} all /></div>
+              <div className="pointer-events-auto absolute bottom-2 left-1/2 -translate-x-1/2"><TurnButton /></div>
             </div>
-
-            {activePerk && (
-              <div className="bronze-inset px-3 py-2 rounded text-xs flex items-center justify-between gap-3">
-                <div>
-                  <div className="font-serif-display text-sm text-[#F2E0BA]">
-                    {activePerk.name}{' '}
-                    <span className="text-[10px] text-[#E09A42] font-sans ml-1">({activePerk.role})</span>
-                  </div>
-                  <div className="text-[11px] text-[#89C268]">{activePerk.bonusText}</div>
-                </div>
-                <div className="text-[10px] text-[#B8AA92] tabular-nums shrink-0">
-                  Req. {activePerk.levelReq}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* XP Bar, Learning Rate & 5 Tall Vertical Focus Bars */}
-          <div className="flex flex-col items-center gap-2 pt-2 border-t border-[#5B4728]/70">
-            <div className="w-full max-w-md">
-              <div className="h-2 bg-[#16120E] border border-[#7A6035] rounded-xs overflow-hidden">
-                <div className="h-full bg-gradient-to-r from-[#A66E24] to-[#EBC266]" style={{ width: `${xpPct}%` }} />
-              </div>
-              <div className="text-center text-[10px] text-[#C8B99E] tabular-nums mt-0.5">
-                {Math.round(skState.xp)} / {needXp} xp
-              </div>
-            </div>
-
-            <div className="text-xs font-serif-display text-[#F2E0BA]">
-              Learning Rate: <span className="text-[#EBC266] tabular-nums">x {learnRate.toFixed(2)}</span>
-            </div>
-
-            <div className="text-[10px] text-[#C9A45C]">Focus Points</div>
-            <div className="flex items-end gap-1.5">
-              {[0, 1, 2, 3, 4].map((b) => (
-                <div
-                  key={b}
-                  className={`w-3.5 h-9 rounded-[2px] border ${
-                    b < skState.focus
-                      ? 'bg-gradient-to-b from-[#F6D078] to-[#9E651E] border-[#FFF0C2]'
-                      : 'bg-[#18130E] border-[#6E542E]'
-                  }`}
-                />
-              ))}
-            </div>
-            <button
-              disabled={hero.focusPoints <= 0 || skState.focus >= 5}
-              onClick={() => onAddFocus(skDef.id)}
-              className="w-9 h-9 rounded-full btn-solmar flex items-center justify-center cursor-pointer disabled:opacity-40"
-              title="Add Focus Point"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        {/* Right: Trait(s) gold emblems beside open 3D hero viewport */}
-        <div className="flex flex-col items-center justify-between pointer-events-auto">
-          <div className="bronze-frame rounded p-3 w-full space-y-2 bg-[#16120E]/82">
-            <div className="text-center font-serif-display text-xs text-[#E0B866] border-b border-[#5B4728] pb-1">
-              Trait(s)
-            </div>
-            <div className="flex flex-wrap justify-center gap-2">
-              {TRAIT_DEFS.map((t) => {
-                const v = hero.traits[t.id];
-                return (
-                  <div
-                    key={t.id}
-                    className={`w-12 h-12 rounded border flex flex-col items-center justify-center text-center p-0.5 ${
-                      v > 0
-                        ? 'bg-[#3C2D18] border-[#EBC266] text-[#FFF0C2]'
-                        : v < 0
-                        ? 'bg-[#361E1C] border-[#C8655B] text-[#F2C6C2]'
-                        : 'bg-[#18130E] border-[#4A3820] text-[#8E7D66]'
-                    }`}
-                    title={`${t.name}: ${v > 0 ? t.posLabel : v < 0 ? t.negLabel : 'Neutral'}`}
-                  >
-                    <Award className="w-4 h-4" />
-                    <span className="text-[8px] truncate w-full">{t.name}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-          <div className="hidden lg:block text-[10px] text-[#9E8B6C] bg-[#140F0B]/70 px-2 py-1 rounded">
-            Traits shift through battle &amp; council choices
-          </div>
-        </div>
+          </>
+        )}
       </div>
-
-      {/* Bottom Cancel / Green Done + Compact Resource Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
-        <div className="flex items-center gap-2 mx-auto lg:mx-0">
-          <button onClick={onClose} className="btn-solmar px-8 py-1.5 rounded text-xs cursor-pointer">
-            Cancel
-          </button>
-          <button
-            onClick={onClose}
-            className="px-9 py-1.5 rounded text-xs font-serif-display font-semibold border border-[#8BD164] bg-[#4A6E31] hover:bg-[#5B853D] text-[#F4FCEB] cursor-pointer"
-          >
-            Done
-          </button>
-        </div>
-
-        <div className="bronze-frame rounded px-3 py-1.5 flex items-center gap-3 text-[11px] tabular-nums">
-          <span className="flex items-center gap-1 text-[#E0B866]"><Coins className="w-3.5 h-3.5" /> {hero.gold.toLocaleString()}</span>
-          <span className="flex items-center gap-1 text-[#C9A45C]"><Crown className="w-3.5 h-3.5" /> {Math.round(hero.influence)}</span>
-          <span className="flex items-center gap-1 text-[#F0E4CE]"><Users className="w-3.5 h-3.5 text-[#89C268]" /> {partyCount.total}/{partyCap}</span>
-          <span className="text-[#B8AA92]">Food {state.foodDays}d</span>
-          <span className="text-[#89C268]">Morale {state.morale}</span>
-        </div>
-      </div>
-    </div>
+    </Screen>
   );
 };
+const RUNG = 138;
+/** Amber laid down with a dry brush: bright as far as the hero has come, thinning out to the right. */
+const BrushRibbon: React.FC<{ reached: number }> = ({ reached }) => (
+  <svg viewBox="0 0 1000 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 top-[14%] h-[72%] w-full" aria-hidden="true">
+    <defs>
+      <linearGradient id="brush-a"><stop offset="0" stopColor="#d8963a" stopOpacity={0.62} /><stop offset={Math.max(0.02, reached)} stopColor="#c98730" stopOpacity={0.55} /><stop offset={Math.min(1, reached + 0.07)} stopColor="#8a6228" stopOpacity={0.2} /><stop offset="1" stopColor="#6b4d22" stopOpacity={0} /></linearGradient>
+      <linearGradient id="brush-b"><stop offset="0" stopColor="#f0bd66" stopOpacity={0.5} /><stop offset={Math.max(0.02, reached)} stopColor="#e2a848" stopOpacity={0.3} /><stop offset={Math.min(1, reached + 0.05)} stopColor="#e2a848" stopOpacity={0} /></linearGradient>
+    </defs>
+    <path d="M0 9 Q120 3 260 8 T560 6 T1000 14 L1000 88 Q820 96 600 91 T240 95 T0 90Z" fill="url(#brush-a)" />
+    {STROKES.map(([y, h, x, w], i) => <path key={i} d={`M${x} ${y} q${w / 2} ${i % 2 ? -2.4 : 2.2} ${w} 0 l-3 ${h} q${-w / 2} ${i % 3 ? 1.8 : -1.6} ${-w + 5} 0Z`} fill={i % 3 === 0 ? '#1a120a' : 'url(#brush-b)'} opacity={i % 3 === 0 ? 0.2 : 0.8} />)}
+  </svg>
+);
+const STROKES: [number, number, number, number][] = Array.from({ length: 34 }, (_, i) => [8 + ((i * 37) % 82), 0.8 + ((i * 13) % 5) * 0.55, (i * 61) % 240 - 10, 240 + ((i * 97) % 560)]);
+export const perkText = (key: string, v: number): string => t(`eff.${key}`, { v: Math.abs(v) < 1 ? `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}%` : `${v > 0 ? '+' : '−'}${Math.abs(v)}` });

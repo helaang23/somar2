@@ -1,0 +1,848 @@
+{
+ "aurelia": {
+  "place": {
+   "syllables_prefix": [
+    "Aqu",
+    "Flav",
+    "Mar",
+    "Sept",
+    "Vall",
+    "Cor",
+    "Lav",
+    "Pin",
+    "Host",
+    "Ter",
+    "Fabr",
+    "Nov",
+    "Arc",
+    "Salv",
+    "Pal",
+    "Tib"
+   ],
+   "syllables_mid": [
+    "en",
+    "in",
+    "er",
+    "ell",
+    "on",
+    "an"
+   ],
+   "syllables_suffix": [
+    "ia",
+    "um",
+    "is",
+    "ona",
+    "aria",
+    "ium"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Castrum ",
+    "Arx ",
+    "Murus ",
+    "Turris ",
+    "Porta "
+   ],
+   "syllables_suffix": [
+    "Novum",
+    "Corvi",
+    "Aurea",
+    "Longa",
+    "Hiberna",
+    "Fortis",
+    "Aquilae",
+    "Vetus"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Cass",
+    "Luc",
+    "Mar",
+    "Dec",
+    "Val",
+    "Aur",
+    "Sev",
+    "Quint",
+    "Tib",
+    "Fab",
+    "Oct",
+    "Jul",
+    "Cor",
+    "Ser",
+    "Gal"
+   ],
+   "syllables_suffix": [
+    "ius",
+    "ian",
+    "us",
+    "ianus"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Hel",
+    "Aem",
+    "Oct",
+    "Val",
+    "Liv",
+    "Dom",
+    "Sab",
+    "Cor",
+    "Fla",
+    "Jun",
+    "Ter",
+    "Aur",
+    "Vit"
+   ],
+   "syllables_suffix": [
+    "ena",
+    "ilia",
+    "avia",
+    "eria",
+    "ina",
+    "itia"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "Valt",
+    "Corv",
+    "Serr",
+    "Aquil",
+    "Domit",
+    "Flavr"
+   ],
+   "syllables_suffix": [
+    "ar",
+    "ian",
+    "ano",
+    "ari",
+    "en"
+   ]
+  }
+ },
+ "brevand": {
+  "place": {
+   "syllables_prefix": [
+    "Ash",
+    "Elm",
+    "Stone",
+    "Fox",
+    "Long",
+    "Hazel",
+    "Martin",
+    "Beck",
+    "Thorn",
+    "Lark",
+    "West",
+    "Cold",
+    "Brook",
+    "Apple",
+    "Raven",
+    "Swan"
+   ],
+   "syllables_mid": [
+    "er",
+    "en",
+    "ing"
+   ],
+   "syllables_suffix": [
+    "ford",
+    "ville",
+    "field",
+    "wick",
+    "mont",
+    "mere",
+    "bridge",
+    "garde"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Fort-",
+    "Garde-",
+    "Mont-",
+    "Roche-",
+    "Haut-"
+   ],
+   "syllables_suffix": [
+    "Clair",
+    "Royal",
+    "Vert",
+    "Rouge",
+    "Lion",
+    "Cerf",
+    "Vaillant",
+    "Gris"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Al",
+    "Rol",
+    "Gui",
+    "Ber",
+    "Ed",
+    "Hugh",
+    "Thi",
+    "Gau",
+    "Ray",
+    "Os",
+    "God",
+    "Rein",
+    "Am"
+   ],
+   "syllables_suffix": [
+    "aric",
+    "and",
+    "laume",
+    "trand",
+    "mund",
+    "bault",
+    "tier",
+    "mond",
+    "win",
+    "ard"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Is",
+    "El",
+    "Ade",
+    "Mar",
+    "Ros",
+    "Ave",
+    "Cla",
+    "Beat",
+    "Mel",
+    "Gen"
+   ],
+   "syllables_suffix": [
+    "olde",
+    "eanor",
+    "line",
+    "got",
+    "amund",
+    "rice",
+    "isande",
+    "ora",
+    "ette"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "Mer",
+    "Clair",
+    "Alden",
+    "Roch",
+    "Val"
+   ],
+   "syllables_suffix": [
+    "oc",
+    "mont",
+    "ford",
+    "en",
+    "court"
+   ]
+  }
+ },
+ "qazari": {
+  "place": {
+   "syllables_prefix": [
+    "Ain-",
+    "Bir-",
+    "Wadi-",
+    "Tell-",
+    "Suk-",
+    "Dar-",
+    "Umm-",
+    "Kafr-"
+   ],
+   "syllables_mid": [
+    "Sa",
+    "Ra",
+    "Na",
+    "Zu",
+    "Ha",
+    "Ma",
+    "Ja",
+    "Fa",
+    "Qa",
+    "La"
+   ],
+   "syllables_suffix": [
+    "mira",
+    "had",
+    "fir",
+    "wan",
+    "bil",
+    "yad",
+    "khla",
+    "dir",
+    "riya",
+    "sun"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Qasr ",
+    "Hisn-",
+    "Burj ",
+    "Qalat "
+   ],
+   "syllables_suffix": [
+    "Al-Nasr",
+    "Al-Fahd",
+    "Zubair",
+    "Marjan",
+    "Al-Asad",
+    "Rimal",
+    "Safwan",
+    "Al-Badr"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Ta",
+    "Ha",
+    "Na",
+    "Ra",
+    "Fa",
+    "Ja",
+    "Sa",
+    "Ya",
+    "Za",
+    "Ka",
+    "Ma"
+   ],
+   "syllables_suffix": [
+    "riq",
+    "kim",
+    "dir",
+    "shid",
+    "ris",
+    "mal",
+    "lim",
+    "sir",
+    "hir",
+    "reem",
+    "jid"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Ya",
+    "La",
+    "Za",
+    "Na",
+    "Sa",
+    "Ra",
+    "Ma",
+    "Fa",
+    "Ha"
+   ],
+   "syllables_suffix": [
+    "smin",
+    "yla",
+    "hra",
+    "dia",
+    "mira",
+    "nia",
+    "ryam",
+    "tima",
+    "lima"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "Banu-",
+    "Al-"
+   ],
+   "syllables_suffix": [
+    "Hulyan",
+    "Rashid",
+    "Zahir",
+    "Marwan",
+    "Samir",
+    "Jazira"
+   ]
+  }
+ },
+ "gaeloc": {
+  "place": {
+   "syllables_prefix": [
+    "Fern",
+    "Moss",
+    "Heath",
+    "Rowan",
+    "Alder",
+    "Stag",
+    "Hollow",
+    "Briar",
+    "Sedge",
+    "Loch",
+    "Otter",
+    "Crag",
+    "Bracken",
+    "Thistle",
+    "Heron",
+    "Holly"
+   ],
+   "syllables_mid": [
+    "en",
+    "a"
+   ],
+   "syllables_suffix": [
+    "moor",
+    "glen",
+    "fold",
+    "brook",
+    "wick",
+    "burn",
+    "cross",
+    "leigh"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Dun-",
+    "Cairn-",
+    "Tor-",
+    "Caer-"
+   ],
+   "syllables_suffix": [
+    "Mor",
+    "Sgian",
+    "Bran",
+    "Liath",
+    "Righ",
+    "Fada",
+    "Conn",
+    "Eilean"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Cae",
+    "Con",
+    "Fin",
+    "Bra",
+    "Ru",
+    "Ai",
+    "Ea",
+    "Mur",
+    "Lor",
+    "Tad"
+   ],
+   "syllables_suffix": [
+    "lan",
+    "all",
+    "nan",
+    "airc",
+    "dan",
+    "den",
+    "mon",
+    "dach",
+    "can",
+    "hg"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Mae",
+    "Nia",
+    "Sio",
+    "Bri",
+    "Ais",
+    "Or",
+    "Ei",
+    "Mui",
+    "Cao",
+    "Deir"
+   ],
+   "syllables_suffix": [
+    "ve",
+    "mh",
+    "bhan",
+    "gid",
+    "ling",
+    "laith",
+    "thne",
+    "reann",
+    "ilin",
+    "dre"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "fen-"
+   ],
+   "syllables_suffix": [
+    "Dorn",
+    "Carrick",
+    "Lorcan",
+    "Tarran",
+    "Brae",
+    "Munro"
+   ]
+  }
+ },
+ "volgrad": {
+  "place": {
+   "syllables_prefix": [
+    "Ber",
+    "Kal",
+    "Sosn",
+    "Medv",
+    "Rech",
+    "Star",
+    "Zim",
+    "Lis",
+    "Vetr",
+    "Kamen",
+    "Sok",
+    "Orl",
+    "Gorn",
+    "Dub",
+    "Ryb",
+    "Sol"
+   ],
+   "syllables_mid": [
+    "in",
+    "ov",
+    "en"
+   ],
+   "syllables_suffix": [
+    "ovka",
+    "ino",
+    "sk",
+    "ov",
+    "ye",
+    "itsa",
+    "evka"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Kreml-",
+    "Gora-",
+    "Tor-",
+    "Ostrog-"
+   ],
+   "syllables_suffix": [
+    "Severny",
+    "Vysoky",
+    "Cherny",
+    "Zolot",
+    "Ledyan",
+    "Volka",
+    "Sokol",
+    "Beloy"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Dmi",
+    "Vla",
+    "Bor",
+    "Ste",
+    "Yar",
+    "Mir",
+    "Rad",
+    "Sve",
+    "Kon",
+    "Rosti",
+    "Vse"
+   ],
+   "syllables_suffix": [
+    "tri",
+    "dimir",
+    "is",
+    "pan",
+    "opolk",
+    "oslav",
+    "omir",
+    "toslav",
+    "stantin",
+    "slav",
+    "volod"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Ka",
+    "Lyu",
+    "Ol",
+    "Svet",
+    "Zor",
+    "Mil",
+    "Yel",
+    "Vas",
+    "Dar"
+   ],
+   "syllables_suffix": [
+    "tya",
+    "dmila",
+    "ga",
+    "lana",
+    "ina",
+    "ena",
+    "ilisa",
+    "ya"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "Volk",
+    "Bel",
+    "Sever",
+    "Gorsk",
+    "Morev"
+   ],
+   "syllables_suffix": [
+    "ovich",
+    "ovich",
+    "ovich",
+    "ovich",
+    "ovich"
+   ]
+  }
+ },
+ "khorgan": {
+  "place": {
+   "syllables_prefix": [
+    "Ak-",
+    "Kara-",
+    "Kok-",
+    "Sary-",
+    "Altan-",
+    "Tuz-",
+    "Bor-",
+    "Ulu-"
+   ],
+   "syllables_mid": [
+    "Bu",
+    "Ta",
+    "Ku",
+    "Su",
+    "Jai",
+    "To"
+   ],
+   "syllables_suffix": [
+    "lak",
+    "qan",
+    "rgan",
+    "mak",
+    "tai",
+    "la",
+    "buk"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Orda-",
+    "Aul-",
+    "Qara-",
+    "Tash-"
+   ],
+   "syllables_suffix": [
+    "Temir",
+    "Bori",
+    "Tulpar",
+    "Kuray",
+    "Berkut",
+    "Arslan",
+    "Sulde",
+    "Tobe"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Te",
+    "Ba",
+    "Al",
+    "To",
+    "Og",
+    "Ar",
+    "Ku",
+    "Jo",
+    "Bu",
+    "Se"
+   ],
+   "syllables_suffix": [
+    "mur",
+    "tu",
+    "tan",
+    "ghrul",
+    "edei",
+    "slan",
+    "bilai",
+    "chi",
+    "rilgi"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Al",
+    "Bor",
+    "Sa",
+    "Oy",
+    "Tu",
+    "Ay",
+    "Kho",
+    "Na"
+   ],
+   "syllables_suffix": [
+    "tani",
+    "te",
+    "rnai",
+    "un",
+    "rakina",
+    "lun",
+    "ran",
+    "mulun"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "Urkh",
+    "Bork",
+    "Khong",
+    "Jal",
+    "Oir"
+   ],
+   "syllables_suffix": [
+    "un",
+    "tai",
+    "irat",
+    "air",
+    "at"
+   ]
+  }
+ },
+ "skarheim": {
+  "place": {
+   "syllables_prefix": [
+    "Ash",
+    "Salt",
+    "Gull",
+    "Seal",
+    "Storm",
+    "Birch",
+    "Wolf",
+    "Oar",
+    "Kelp",
+    "Sund",
+    "Haug",
+    "Frost",
+    "Stein",
+    "Tor",
+    "Eik",
+    "Lang"
+   ],
+   "syllables_mid": [
+    "e",
+    "a"
+   ],
+   "syllables_suffix": [
+    "vik",
+    "holt",
+    "ey",
+    "strand",
+    "nes",
+    "heim",
+    "dal",
+    "fjord"
+   ]
+  },
+  "keep": {
+   "syllables_prefix": [
+    "Brim-",
+    "Frost-",
+    "Hrafn-",
+    "Sker-",
+    "Jarl-"
+   ],
+   "syllables_suffix": [
+    "Borg",
+    "Halla",
+    "Garð",
+    "Vakt",
+    "Klif",
+    "Tinn",
+    "Hald",
+    "Varg"
+   ]
+  },
+  "male": {
+   "syllables_prefix": [
+    "Hal",
+    "Tor",
+    "Sig",
+    "Ei",
+    "Rag",
+    "Gun",
+    "Bjor",
+    "Leif",
+    "Ul",
+    "As",
+    "Ing"
+   ],
+   "syllables_suffix": [
+    "dor",
+    "sten",
+    "urd",
+    "nar",
+    "nar",
+    "n",
+    "ric",
+    "f",
+    "mund",
+    "var"
+   ]
+  },
+  "female": {
+   "syllables_prefix": [
+    "Frey",
+    "As",
+    "Sig",
+    "Ra",
+    "Gud",
+    "Ing",
+    "Hel",
+    "Thor",
+    "Yr"
+   ],
+   "syllables_suffix": [
+    "ja",
+    "trid",
+    "rid",
+    "gna",
+    "run",
+    "rid",
+    "ga",
+    "dis",
+    "sa"
+   ]
+  },
+  "house": {
+   "syllables_prefix": [
+    "Thor",
+    "Hjal",
+    "Skar",
+    "Ulf",
+    "Grim"
+   ],
+   "syllables_suffix": [
+    "son",
+    "son",
+    "ring",
+    "son",
+    "ring"
+   ]
+  }
+ }
+}

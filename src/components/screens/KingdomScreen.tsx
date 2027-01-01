@@ -1,665 +1,148 @@
+import { Crown, Handshake, Swords } from 'lucide-react';
+import { companyBanner } from '../../data/liveries';
 import React, { useState } from 'react';
-import {
-  ArrowLeft,
-  Crown,
-  Handshake,
-  Landmark,
-  Shield,
-  Store,
-  Swords,
-  Users,
-  X,
-} from 'lucide-react';
-import {
-  computeFinanceBreakdown,
-  getClanTierInfo,
-  getPartyCapacity,
-  getPartyCounts,
-} from '../../core/gameState';
-import { KINGDOM_POLICIES, TROOPS } from '../../data/cultures';
-import { WORKSHOP_TYPES } from '../../data/items';
-import { CLAN_ROLES } from '../../data/skills';
-import type { CampaignState, ClanRoleId, KingdomId } from '../../data/types';
-import { BannerCrest } from '../ui/OrnatePrimitives';
+import { ALLIANCE_COST, armyCanActNow, armyFood, armyMissing, boostCohesion, VOTE_STAKES, FOUNDING_LAWS, buyTruce, ennoble, formAlliance, grantFief, overrideCost, overrideVote, truceCost, backVote, callToArmy, canFound, closeVote, cohesionLoss, declareWar, defectChance, disbandArmy, foundKingdom, hireMinor, inviteClan, inviteCost, leaveService, makePeace, myArmy, proposeVote, realmPower, tributeTerms, voteSubject, voteTally } from '../../core/kingdom';
+import { POLICIES, realmAxes, type PolicyDef } from '../../core/policies';
+import { absDay, mapHour } from '../../core/clock';
+import { allegiance, atWar, clanTier, getClanTierInfo, heroById, kingdomOf, myFiefs } from '../../core/gameState';
+import type { CampaignState, KingdomId } from '../../data/types';
+import { fullName } from '../../data/nameGenerator';
+import { house, msg, num, signed, t } from '../../i18n/translations';
+import { useGame } from '../game';
+import { BannerCrest, Bar, Btn, Coin, Head, NpcPortrait, RelationBar, Screen, Stat, Tab, Tip } from '../kit';
 
-interface Props {
-  state: CampaignState;
-  onClose: () => void;
-  onAssignRole: (companionId: string, role: ClanRoleId | null) => void;
-  onSpawnSubParty: (companionId: string) => void;
-  onBuyWorkshop: (settlementId: string, type: (typeof WORKSHOP_TYPES)[number]['type']) => void;
-  onLaunchCaravan: (settlementId: string) => void;
-  onVote: (voteId: string, optionIdx: number) => void;
-  onDiplomacy: (targetKingdom: KingdomId, action: 'war' | 'peace' | 'mercenary' | 'vassal' | 'exile') => void;
-  onHireMinorClan: (clanId: string) => void;
-  onFoundKingdom: () => void;
-  onRansomCaptives: () => void;
-  onRetireSuccession: () => void;
-  onTogglePolicy?: (policyId: string) => void;
-  onFormArmy?: () => void;
-  onMaintainArmy?: (armyId: string) => void;
-  onSetSettlementProject?: (settlementId: string, projectId?: string, continuous?: 'irrigation' | 'festival' | 'militia' | 'housing') => void;
-  onSetGarrisonCap?: (settlementId: string, cap: number) => void;
-  onRecruitPrisoner?: () => void;
-}
+type View = 'realm' | 'lands' | 'policies' | 'clans' | 'diplomacy' | 'army' | 'council';
+/** One voice in the council: the head of the house by full title, the house itself on hover. */
+const Voter: React.FC<{ s: CampaignState; clan: string }> = ({ s, clan }) => {
+  const h = heroById(s, s.nobleClans.find((c) => c.name === clan)?.leaderId);
+  return <span className="block" title={house(clan)}>{h ? msg(fullName(s, h)) : house(clan)}</span>;
+};
 
-export const KingdomScreen: React.FC<Props> = ({
-  state,
-  onClose,
-  onAssignRole,
-  onSpawnSubParty,
-  onBuyWorkshop,
-  onLaunchCaravan,
-  onVote,
-  onDiplomacy,
-  onHireMinorClan,
-  onFoundKingdom,
-  onRansomCaptives,
-  onRetireSuccession,
-  onTogglePolicy,
-  onFormArmy,
-  onMaintainArmy,
-  onSetSettlementProject,
-  onSetGarrisonCap,
-  onRecruitPrisoner,
-}) => {
-  const [tab, setTab] = useState<'roles' | 'fiefs' | 'economy' | 'policies' | 'diplomacy' | 'dynasty'>('roles');
-  const [pickerRole, setPickerRole] = useState<ClanRoleId | null>(null);
-
-  const majorTowns = state.settlements.filter((s) => s.type !== 'village');
-  const recruited = state.companions.filter((c) => c.recruited);
-  const captiveCount = state.captives.reduce((s, c) => s + c.count, 0);
-  const partyCounts = getPartyCounts(state.troops);
-  const partyCap = getPartyCapacity(state);
-  const clanTier = getClanTierInfo(state.hero.renown);
-  const finance = computeFinanceBreakdown(state);
-  const playerKingdom = state.kingdoms.find((k) => k.id === state.hero.kingdom);
-  const playerFiefs = state.settlements.filter((s) => s.ownerKingdom === 'player_kingdom' && s.type !== 'village');
-
-  // 4 troop class breakdown for Clan & Roles center card (Ref #10)
-  const classCounts = state.troops.reduce(
-    (acc, s) => {
-      const role = TROOPS[s.troopId]?.role || 'infantry';
-      acc[role] += s.count;
-      return acc;
-    },
-    { infantry: 0, archer: 0, cavalry: 0, horse_archer: 0 }
-  );
-
-  // Reference #10: Transparent left side on Clan & Roles tab so 3D hero + warhorse stay visible!
-  const isRolesView = tab === 'roles';
-
+export const realmName = (s: CampaignState, k: KingdomId): string => (k === 'player_kingdom' ? kingdomOf(s, k)?.name ?? t('kingdom.player_kingdom') : t(`kingdom.${k}`));
+export const KingdomScreen: React.FC = () => {
+  const g = useGame();
+  const { s, act } = g;
+  const realm = allegiance(s);
+  const k = kingdomOf(s, realm);
+  const [tab, setTab] = useState<View>('realm');
+  if (!realm || !k) return <Roadmap />;
+  const sworn = s.service.kind === 'vassal' || s.service.kind === 'ruler';
+  const open = s.councilVotes.filter((v) => !v.resolved);
+  const ruler = s.heroes.find((h) => h.kingdom === realm && h.role === 'ruler' && !h.fallen);
+  const views: View[] = ['realm', 'lands', 'policies', 'clans', 'diplomacy', 'army', 'council'];
   return (
-    <div className={`fixed inset-0 z-30 flex flex-col p-3 md:p-5 pointer-events-none ${isRolesView ? 'bg-transparent' : 'bg-[#120E0A]/86'}`}>
-      {/* Top Navigation Header */}
-      <div className="bronze-frame-solid rounded px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
-        <div className="flex items-center gap-3">
-          <BannerCrest banner={state.hero.banner} width={30} height={38} />
-          <div>
-            <h2 className="font-serif-display text-lg font-bold text-[#F2E0BA] leading-tight">
-              {state.hero.name}&apos;s Clan <span className="text-xs text-[#E0B866] font-normal ml-1">Tier {clanTier.tier}</span>
-            </h2>
-            <div className="text-[10px] text-[#C9A45C] tabular-nums">
-              Renown {state.hero.renown} / {clanTier.nextRenownReq} · Influence {Math.round(state.hero.influence)} · Gold {state.hero.gold.toLocaleString()}
-            </div>
+    <Screen title={realmName(s, realm)} topic="kingdom" icon={<BannerCrest banner={k.banner} width={24} height={31} />} tabs={views.map((x) => <Tab key={x} id={x} on={tab === x} onClick={() => setTab(x)}>{t(`king.${x}`)}{x === 'council' && open.length > 0 && <b className="text-lit">{open.length}</b>}</Tab>)} right={<span className="whitespace-nowrap text-xs tabular-nums">★ {num(s.hero.influence)}</span>}>
+      <div className="solmar-scroll h-full overflow-y-auto p-3 short:p-2"><div className="mx-auto max-w-5xl">
+        {!sworn && tab !== 'realm' && tab !== 'diplomacy' && tab !== 'lands' && <p className="parch mb-3 rounded p-3 text-xs">{t('king.mercNote')}</p>}
+        {tab === 'realm' && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <section><Head>{t('king.realm')}</Head><div className="plate flex gap-3 rounded p-3"><BannerCrest banner={k.banner} width={72} height={94} className="shrink-0" /><div className="min-w-0 flex-1"><p className="mb-2 text-xs leading-relaxed text-soft">{t(k.id === 'player_kingdom' ? 'lore.player' : `lore.${k.id}`)}</p><Stat k={t('king.power')} v={num(realmPower(s, realm))} /><Stat k={t('king.fiefs')} v={s.settlements.filter((f) => f.ownerKingdom === realm && f.type !== 'village').length} /><Stat k={t('clan.service')} v={t(`service.${s.service.kind}`)} />{s.service.kind === 'mercenary' && <Stat k={t('king.pay')} v={num(s.service.payPerInfluence)} />}</div></div>
+              {s.service.kind !== 'ruler' && <Btn className="mt-2" onClick={() => act(leaveService)}>{t('king.leave')}</Btn>}
+              {s.service.kind === 'vassal' && canFound(s).tier && <FoundBox />}</section>
+            <section><Head>{t('king.ruler')}</Head>{s.service.kind === 'ruler' ? <p className="plate rounded p-3 text-xs">{t('king.youRule')}</p> : ruler && <div className="plate flex items-center gap-3 rounded p-3"><NpcPortrait h={ruler} w={70} /><div className="min-w-0 flex-1"><b className="font-serif-display text-sm text-main">{ruler.name}</b><RelationBar v={ruler.relation} /><Btn small className="mt-2" onClick={() => g.talk(ruler.id)}>{t('ui.talk')}</Btn></div></div>}
+              <Head className="mt-3">{t('king.axes')}</Head><div className="plate rounded p-3">{(Object.entries(realmAxes(k)) as [string, number][]).map(([a, v]) => <div key={a} className="mb-1.5"><div className="flex justify-between text-xs"><span>{t(`axis.${a}`)}</span><span className="tabular-nums">{signed(v * 100, 0)}</span></div><RelationBar v={Math.round(v * 100)} /></div>)}</div></section>
           </div>
-        </div>
+        )}
+        {tab === 'lands' && <Lands realm={realm} onVote={() => setTab('council')} />}
+        {tab === 'policies' && <div className="grid gap-2 md:grid-cols-2">{POLICIES.map((p) => { const on = k.policies.includes(p.id); return (
+          <div key={p.id} data-policy={p.id} className={`plate rounded p-2.5 ${on ? 'plate-on' : ''}`}><div className="flex items-center gap-2"><b className="font-serif-display trunc flex-1 text-[13px] text-main">{t(`policy.${p.id}`)}</b>{on && <span className="num-up shrink-0 text-[11px]">{t('king.inForce')}</span>}<Btn small disabled={!sworn} onClick={() => { if (act((d) => proposeVote(d, 'policy', p.id, on))) setTab('council'); }}>{t(on ? 'king.repeal' : 'king.propose')}</Btn></div><Effects p={p} /></div>); })}</div>}
+        {tab === 'clans' && <>
+          <Head>{t('king.houses')}</Head>
+          <div className="grid gap-2 md:grid-cols-2">{s.nobleClans.filter((c) => (s.service.kind === 'ruler' ? true : c.kingdom === realm)).sort((a, b) => Number(b.kingdom === realm) - Number(a.kingdom === realm)).map((c) => { const h = heroById(s, c.leaderId); const chance = defectChance(s, c); return <div key={c.id} className="plate flex items-center gap-2.5 rounded p-2">{h && <NpcPortrait h={h} w={46} />}<div className="min-w-0 flex-1"><b className="font-serif-display trunc block text-[13px] text-main">{house(c.name)}</b><span className="trunc block text-[11px] text-muted">{realmName(s, c.kingdom)} · {t('ui.tier', { n: c.tier })} · {t('king.holds', { n: c.fiefIds.length })}</span><RelationBar v={h?.relation ?? c.relation} /></div>{s.service.kind === 'ruler' && c.kingdom !== realm && h?.role !== 'ruler' ? <Btn small disabled={s.hero.gold < 2000} onClick={() => act((d) => inviteClan(d, c.id, 2000), { k: 'king.joined', p: { clan: c.name } })}>{t('king.invite', { c: Math.round((chance + 0.05) * 100) })}</Btn> : h && <span className="flex shrink-0 gap-1"><Btn small onClick={() => g.talk(h.id)}>{t('ui.talk')}</Btn>{sworn && h.role !== 'ruler' && <Btn small data-expel={c.id} onClick={() => { if (act((d) => proposeVote(d, 'expel', c.id))) setTab('council'); }}>{t('king.expel')}</Btn>}</span>}</div>; })}</div>
+          {s.service.kind === 'ruler' && <Ennoble />}
+          <Head className="mt-3">{t('king.minor')}</Head>
+          <div className="grid gap-2 md:grid-cols-2">{s.minorClans.map((m) => <div key={m.id} className="plate flex items-center gap-2 rounded p-2 text-xs"><BannerCrest banner={companyBanner(m.id, m.culture)} width={26} height={34} className="shrink-0" /><div className="min-w-0 flex-1"><b className="trunc block">{m.name}</b><span className="trunc block text-[11px] text-muted">{t(`minor.${m.id}`)}</span></div>{m.hiredBy ? <span className="trunc max-w-24 text-[11px]">{realmName(s, m.hiredBy)}</span> : <Btn small disabled={s.service.kind !== 'ruler'} title={s.service.kind !== 'ruler' ? t('err.youMustRule') : undefined} onClick={() => act((d) => hireMinor(d, m.id))}><Coin size={10} />{num(m.feePerDay * 10)}</Btn>}</div>)}</div></>}
+        {tab === 'diplomacy' && s.kingdoms.filter((x) => x.id !== realm).map((x) => { const war = atWar(s, realm, x.id); const terms = tributeTerms(s, realm, x.id); const mine = realmPower(s, realm); const theirs = realmPower(s, x.id); return (
+          <div key={x.id} data-realm={x.id} className="plate mb-1.5 flex items-center gap-3 rounded p-2"><BannerCrest banner={x.banner} width={32} height={42} className="shrink-0" /><div className="min-w-0 flex-1"><b className="font-serif-display trunc block text-[13px] text-main">{realmName(s, x.id)} <span className={`text-[11px] ${war ? 'num-down' : 'num-up'}`}>{t(war ? 'king.war' : 'king.peace')}</span></b><div className="flex h-2 overflow-hidden rounded-sm border border-black"><div style={{ width: `${(mine / Math.max(1, mine + theirs)) * 100}%`, background: '#7FA862' }} /><div className="flex-1 bg-neg" /></div><span className="text-[11px] text-muted">{war ? t(terms > 0 ? 'king.wePay' : 'king.theyPay', { n: Math.abs(terms) }) : k.tribute[x.id] ? t('king.wePay', { n: k.tribute[x.id]! }) : x.tribute[realm] ? t('king.theyPay', { n: x.tribute[realm]! }) : t('king.noTribute')}{(k.allies ?? []).includes(x.id) && <b className="ml-2 text-ally">{t('king.allied')}</b>}{(s.truces[x.id] ?? 0) > absDay(s.clock) && <b className="ml-2 text-gold">{t('king.truce', { n: Math.ceil(s.truces[x.id]! - absDay(s.clock)) })}</b>}</span></div>
+            {s.service.kind === 'ruler' && !war && !(k.allies ?? []).includes(x.id) && <Btn small data-ally={x.id} title={t('king.ally.d')} onClick={() => act((d) => formAlliance(d, x.id))}>{t('king.ally')} ★ {ALLIANCE_COST}</Btn>}
+            {s.service.kind === 'ruler' ? <Btn small onClick={() => act((d) => (war ? makePeace(d, realm, x.id, terms) : declareWar(d, realm, x.id)))}>{war ? <Handshake size={12} /> : <Swords size={12} />}{t(war ? 'king.makePeace' : 'king.declare')}</Btn> : <Btn small disabled={!sworn} onClick={() => { if (act((d) => proposeVote(d, war ? 'peace' : 'war', x.id))) setTab('council'); }}>{t(war ? 'king.askPeace' : 'king.askWar')}</Btn>}</div>); })}
+        {tab === 'army' && <Army ok={sworn} />}
+        {tab === 'council' && <>
+          {sworn && <div className="mb-3"><Head>{t('king.landClaims')}</Head><div className="flex flex-wrap gap-1.5">{s.settlements.filter((f) => f.ownerKingdom === realm && f.type !== 'village' && f.ownerClanId !== 'player' && f.id !== k.homeSettlementId).map((f) => <Btn key={f.id} small onClick={() => act((d) => proposeVote(d, 'fief', f.id))}>{t('king.claim', { place: f.name })}</Btn>)}</div>{s.service.kind !== 'ruler' && <Btn small className="mt-2" data-crown onClick={() => act((d) => proposeVote(d, 'ruler', 'player'))}><Crown size={12} />{t('king.crownMe')}</Btn>}</div>}
+          <Head>{t('king.votes')}</Head>{!s.councilVotes.length && <p className="plate rounded p-3 text-xs">{t('king.noVotes')}</p>}
+          {s.councilVotes.map((v) => { const pct = voteTally(v); return (
+            <div key={v.id} data-vote={v.id} className="plate mb-2 rounded p-3"><div className="mb-1 flex justify-between gap-2 text-xs"><b className="font-serif-display text-[13px] text-main">{t(`vote.${v.type}${v.repeal ? '.repeal' : ''}`, { what: v.type === 'fief' ? s.settlements.find((f) => f.id === v.subject)?.name ?? '' : v.type === 'expel' ? v.candidate ?? '' : voteSubject(v) })}</b><b className={pct >= 50 ? 'num-up' : 'num-down'}>{pct}%</b></div>
+              <div className="relative"><Bar v={pct} h={12} color={pct >= 50 ? '#7FA862' : '#B4524A'} label={t('king.support')} />{[30, 50, 70].map((x) => <i key={x} className="absolute top-0 h-3 w-px bg-gold/15" style={{ left: `${x}%` }} />)}<div className="relative h-3 text-[9px] tabular-nums text-muted">{[0, 30, 70].map((x) => <span key={x} className="absolute -translate-x-1/2" style={{ left: `${Math.max(1.5, x)}%` }}>{x}%</span>)}</div></div>
+              <div className="my-1 grid grid-cols-2 gap-3 text-[11px]"><span className="num-up">✔ {v.supporters.map((n) => <Voter key={n} s={s} clan={n} />)}{!v.supporters.length && '—'}</span><span className="num-down text-right">✘ {v.opponents.map((n) => <Voter key={n} s={s} clan={n} />)}{!v.opponents.length && '—'}</span></div>
+              {v.resolved ? <span className="text-xs font-semibold">{t((pct >= 50) !== !!v.overridden ? 'king.passed' : 'king.failed')}{v.overridden && ` · ${t('king.overridden')}`}</span> : <div className="flex flex-wrap items-center gap-1.5"><span className="text-[11px] text-soft">{t('king.stake')}</span>
+                <Btn small onClick={() => act((d) => backVote(d, v.id, 0, false))} aria-pressed={!v.stake}>0%</Btn>
+                {([false, true] as const).map((no) => VOTE_STAKES.slice(1).map((x) => <Btn key={`${no}${x.weight}`} small primary={v.stake === x.weight && !!v.against === no} onClick={() => act((d) => backVote(d, v.id, x.weight, no))}>{no ? '✘' : '✔'} {x.weight}% · ★{x.cost}</Btn>))}
+                <span className="flex-1" />{s.service.kind === 'ruler' && <Btn small data-override title={t('king.override.d')} onClick={() => act((d) => overrideVote(d, v.id))}><Crown size={11} />{t('king.override')} ★ {overrideCost(s, v)}</Btn>}<Btn small primary data-close-vote onClick={() => act((d) => { closeVote(d, v.id); })}>{t('king.count')}</Btn></div>}
+            </div>); })}</>}
+      </div></div>
+    </Screen>
+  );
+};
+const PCT = new Set(['tax', 'wages', 'garrisonWages', 'partySize', 'production', 'armyCost']);
+export const Effects: React.FC<{ p: PolicyDef }> = ({ p }) => <div className="mt-1 flex flex-wrap gap-1">{Object.entries(p.effect).map(([k, v]) => { const good = (['wages', 'garrisonWages', 'armyCost'].includes(k) ? -v : v) > 0; return <span key={k} className={`rounded bg-black/35 px-1.5 text-[11px] tabular-nums ${good ? 'num-up' : 'num-down'}`}>{t(`poleff.${k}`)} {PCT.has(k) ? `${signed(v * 100, 0)}%` : signed(v)}</span>; })}</div>;
 
-        <div className="flex flex-wrap items-center gap-1">
-          {[
-            { id: 'roles', label: 'Clan & Roles', icon: Users },
-            { id: 'fiefs', label: 'Fiefs & Projects', icon: Landmark },
-            { id: 'economy', label: 'Economy', icon: Store },
-            { id: 'policies', label: 'Kingdom & Policies', icon: Crown },
-            { id: 'diplomacy', label: 'Diplomacy & Mercs', icon: Handshake },
-            { id: 'dynasty', label: 'Family', icon: Shield },
-          ].map((t) => {
-            const Icon = t.icon;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id as typeof tab)}
-                className={`px-2.5 py-1.5 rounded text-[11px] font-serif-display flex items-center gap-1 border cursor-pointer ${
-                  tab === t.id
-                    ? 'bg-[#3D2C1B] border-[#E09A42] text-[#FFF4DC]'
-                    : 'bg-[#19130E] border-[#4A3820] text-[#B8AA92] hover:text-[#F0E4CE]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" /> <span className="hidden sm:inline">{t.label}</span>
-              </button>
-            );
-          })}
-          <button onClick={onClose} className="btn-solmar px-3 py-1.5 rounded text-xs flex items-center gap-1 cursor-pointer ml-1">
-            <ArrowLeft className="w-3.5 h-3.5" /> Done
-          </button>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      {isRolesView ? (
-        // Reference #10: Left open 3D hero+horse | Center Party & Roles | Right Finance Ledger
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[280px_1fr_290px] gap-4 mt-3 min-h-0">
-          {/* Open Left Viewport for 3D Studio Hero + Warhorse */}
-          <div className="hidden lg:flex flex-col justify-end pointer-events-none">
-            <div className="text-[11px] text-[#C8B99E] bg-[#140F0B]/70 border border-[#6E542E]/50 px-3 py-1 rounded self-start">
-              Drag to inspect hero &amp; mount
-            </div>
-          </div>
-
-          {/* Center Party Size, 4 Classes, Members Row & 4 Roles Picker */}
-          <div className="bronze-frame-solid rounded p-4 overflow-y-auto solmar-scroll pointer-events-auto space-y-4 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#5B4728] pb-2.5">
-              <div>
-                <h3 className="font-serif-display text-xl text-[#F2E0BA]">{state.hero.name}&apos;s Party</h3>
-                <div className="text-[11px] text-[#C9A45C] tabular-nums">
-                  Party Size: <strong className="text-[#F6DC92]">{partyCounts.total} / {partyCap}</strong> · Daily Party Wage:{' '}
-                  <strong className="text-[#E09A42]">{finance.partyWages}d</strong>
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {(state.prisonerRecruitPool || 0) > 0 && onRecruitPrisoner && (
-                  <button onClick={onRecruitPrisoner} className="btn-solmar-primary px-2.5 py-1 rounded text-[10px] cursor-pointer">
-                    Recruit Prisoner ({state.prisonerRecruitPool})
-                  </button>
-                )}
-                <button
-                  disabled={captiveCount === 0}
-                  onClick={onRansomCaptives}
-                  className="btn-solmar px-2.5 py-1 rounded text-[10px] cursor-pointer"
-                >
-                  Ransom ({captiveCount})
-                </button>
-              </div>
-            </div>
-
-            {/* 4 Class Icons */}
-            <div className="grid grid-cols-4 gap-2 text-center tabular-nums">
-              {[
-                { label: 'Infantry', count: classCounts.infantry, icon: Shield },
-                { label: 'Archers', count: classCounts.archer, icon: Swords },
-                { label: 'Cavalry', count: classCounts.cavalry, icon: Crown },
-                { label: 'H. Archers', count: classCounts.horse_archer, icon: Users },
-              ].map((cls) => {
-                const Icon = cls.icon;
-                return (
-                  <div key={cls.label} className="bronze-inset rounded py-2 px-1">
-                    <Icon className="w-4 h-4 mx-auto text-[#C9A45C] mb-1" />
-                    <div className="text-sm font-serif-display text-[#F2E0BA]">{cls.count}</div>
-                    <div className="text-[9px] text-[#A8967B]">{cls.label}</div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Members Portrait Row with Crown */}
-            <div className="space-y-1.5">
-              <div className="font-serif-display text-sm text-[#E0B866]">Members</div>
-              <div className="flex flex-wrap gap-2">
-                <div className="bronze-inset p-2 rounded flex flex-col items-center w-20 relative">
-                  <Crown className="w-3.5 h-3.5 text-[#EBC266] absolute -top-1.5 -right-1.5" />
-                  <div className="w-10 h-10 rounded-full border-2 border-[#EBC266] bg-[#3B2A1A] flex items-center justify-center font-serif-display text-sm text-[#FFF0C2]">
-                    {state.hero.name.slice(0, 1)}
-                  </div>
-                  <div className="text-[10px] text-[#F2E0BA] truncate w-full text-center mt-1">{state.hero.name.split(' ')[0]}</div>
-                </div>
-                {recruited.map((cmp) => (
-                  <div key={cmp.id} className="bronze-inset p-2 rounded flex flex-col items-center w-20">
-                    <div className="w-10 h-10 rounded-full border border-[#9C7B42] bg-[#2B2017] flex items-center justify-center font-serif-display text-sm text-[#E6D6B8]">
-                      {cmp.name.slice(0, 1)}
-                    </div>
-                    <div className="text-[10px] text-[#F2E0BA] truncate w-full text-center mt-1">{cmp.name.split(' ')[0]}</div>
-                    <div className="text-[8px] text-[#C9A45C] uppercase">{cmp.role || 'Member'}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* 4 Clan Roles Assignment (Quartermaster / Scout / Surgeon / Engineer) */}
-            <div className="space-y-2">
-              <div className="font-serif-display text-sm text-[#E0B866]">Roles</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {CLAN_ROLES.map((r) => {
-                  const holder = recruited.find((c) => c.role === r.id);
-                  const picking = pickerRole === r.id;
-                  return (
-                    <div key={r.id} className="bronze-inset rounded p-2.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="font-serif-display text-xs text-[#F2E0BA]">{r.label}</div>
-                          <div className="text-[9px] text-[#A8967B]">{r.effect}</div>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <button
-                            onClick={() => setPickerRole(picking ? null : r.id)}
-                            className="px-2 py-1 rounded border border-[#7A6035] bg-[#261D14] text-[10px] text-[#E6D6B8] hover:border-[#E09A42] cursor-pointer"
-                          >
-                            {holder ? holder.name.split(' ')[0] : 'Assign'}
-                          </button>
-                          {holder && (
-                            <button
-                              onClick={() => onAssignRole(holder.id, null)}
-                              className="w-6 h-6 rounded border border-[#7A443E] bg-[#2E1A18] text-[#E68278] flex items-center justify-center cursor-pointer"
-                              title="Clear Role"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                      {picking && (
-                        <div className="grid grid-cols-2 gap-1 pt-1 border-t border-[#4A3820]">
-                          {recruited.map((c) => (
-                            <button
-                              key={c.id}
-                              onClick={() => {
-                                onAssignRole(c.id, r.id);
-                                setPickerRole(null);
-                              }}
-                              className="px-2 py-1 rounded bg-[#18130E] border border-[#5B4728] hover:border-[#E0B866] text-left text-[10px] cursor-pointer truncate"
-                            >
-                              {c.name.split(' ')[0]} ({r.skill.slice(0, 3)} {c.skills[r.skill] || 15})
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* Right Finance Ledger Card (Ref #10) */}
-          <div className="bronze-frame-solid rounded p-4 pointer-events-auto flex flex-col justify-between gap-3 text-xs">
-            <div className="space-y-3">
-              <div className="font-serif-display text-lg text-[#F2E0BA] border-b border-[#7A6035]/60 pb-2 text-center">
-                Finance
-              </div>
-
-              <div className="space-y-1.5 tabular-nums">
-                <div className="text-[10px] uppercase tracking-wider text-[#89C268]">Daily Income</div>
-                <div className="flex justify-between">
-                  <span className="text-[#C8B99E]">Fief Taxes</span>
-                  <span className="text-[#89C268]">+{finance.fiefTaxes}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#C8B99E]">Workshops ({state.workshops.length})</span>
-                  <span className="text-[#89C268]">+{finance.workshopIncome}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#C8B99E]">Caravans ({state.caravans.length})</span>
-                  <span className="text-[#89C268]">+{finance.caravanIncome}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#C8B99E]">Mercenary Stipend</span>
-                  <span className="text-[#89C268]">+{finance.mercStipend}</span>
-                </div>
-                <div className="flex justify-between border-t border-[#4A3820] pt-1 font-semibold">
-                  <span className="text-[#F2E0BA]">Total Income</span>
-                  <span className="text-[#89C268]">+{finance.totalIncome}</span>
-                </div>
-              </div>
-
-              <div className="space-y-1.5 tabular-nums pt-2">
-                <div className="text-[10px] uppercase tracking-wider text-[#E07970]">Daily Expenses</div>
-                <div className="flex justify-between">
-                  <span className="text-[#C8B99E]">Party Wages</span>
-                  <span className="text-[#E07970]">-{finance.partyWages}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-[#C8B99E]">Garrison Wages</span>
-                  <span className="text-[#E07970]">-{finance.garrisonWages}</span>
-                </div>
-                <div className="flex justify-between border-t border-[#4A3820] pt-1 font-semibold">
-                  <span className="text-[#F2E0BA]">Total Expenses</span>
-                  <span className="text-[#E07970]">-{finance.totalExpenses}</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bronze-inset rounded p-3 space-y-1.5 tabular-nums">
-              <div className="flex justify-between">
-                <span className="text-[#C8B99E]">Expected Change</span>
-                <span className={finance.netChange >= 0 ? 'text-[#89C268] font-bold' : 'text-[#E07970] font-bold'}>
-                  {finance.netChange >= 0 ? `+${finance.netChange}` : finance.netChange}
-                </span>
-              </div>
-              <div className="flex justify-between border-t border-[#4A3820] pt-1.5">
-                <span className="text-[#F2E0BA] font-serif-display">Treasury</span>
-                <span className="text-[#EBC266] font-bold">{state.hero.gold.toLocaleString()}d</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="flex-1 bronze-frame-solid rounded mt-3 p-5 overflow-y-auto solmar-scroll pointer-events-auto space-y-4 text-xs">
-          {tab === 'economy' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bronze-inset rounded p-4 space-y-2.5">
-                <h3 className="font-serif-display text-sm text-[#E0B866]">Workshops &amp; Caravans</h3>
-                <div className="space-y-1.5">
-                  {state.workshops.map((w) => (
-                    <div key={w.id} className="flex justify-between bg-[#18130F] border border-[#5B4728] px-2.5 py-1.5 rounded tabular-nums">
-                      <span>{w.name} ({w.rawMaterial})</span>
-                      <span className="text-[#89C268]">+{w.dailyProfit}d/day</span>
-                    </div>
-                  ))}
-                  {state.caravans.map((c) => (
-                    <div key={c.id} className="flex justify-between bg-[#18130F] border border-[#5B4728] px-2.5 py-1.5 rounded tabular-nums">
-                      <span>Caravan: {c.leaderName}</span>
-                      <span className="text-[#89C268]">+{c.dailyProfit}d/day</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 pt-2">
-                  {WORKSHOP_TYPES.map((wt) => (
-                    <button
-                      key={wt.type}
-                      disabled={state.hero.gold < wt.cost}
-                      onClick={() => onBuyWorkshop(majorTowns[0].id, wt.type)}
-                      className="btn-solmar py-1.5 px-2 rounded text-[10px] cursor-pointer tabular-nums"
-                    >
-                      + {wt.name} ({wt.cost}d)
-                    </button>
-                  ))}
-                </div>
-                <button
-                  disabled={state.hero.gold < (state.hero.culture === 'qazari' ? 1400 : 2000)}
-                  onClick={() => onLaunchCaravan(majorTowns[0].id)}
-                  className="btn-solmar-primary w-full py-2 rounded text-xs cursor-pointer tabular-nums"
-                >
-                  Launch Caravan ({state.hero.culture === 'qazari' ? '1,400d Qazari -30%' : '2,000d'})
-                </button>
-              </div>
-
-              <div className="bronze-inset rounded p-4 space-y-2">
-                <h3 className="font-serif-display text-sm text-[#E0B866]">Companion Sub-Parties</h3>
-                {recruited.map((cmp) => (
-                  <div key={cmp.id} className="flex items-center justify-between bg-[#18130F] border border-[#5B4728] px-2.5 py-2 rounded">
-                    <div>
-                      <div className="text-[#F2E0BA]">{cmp.name}</div>
-                      <div className="text-[10px] text-[#A8967B]">{cmp.leadingSubParty ? 'Leading field party' : 'In commander party'}</div>
-                    </div>
-                    <button
-                      disabled={cmp.leadingSubParty}
-                      onClick={() => onSpawnSubParty(cmp.id)}
-                      className="btn-solmar px-2.5 py-1 rounded text-[10px] cursor-pointer"
-                    >
-                      {cmp.leadingSubParty ? 'Active' : 'Raise Party'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {tab === 'fiefs' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap justify-between items-center gap-2">
-                <p className="text-[#B8AA92]">Manage 54 Towns, 68 Castles, and construction projects across Benua Solmar.</p>
-                <button
-                  disabled={state.hero.renown < 60}
-                  onClick={onFoundKingdom}
-                  className="btn-solmar-primary px-3.5 py-1.5 rounded text-xs cursor-pointer"
-                >
-                  Proclaim Sovereign Kingdom (60 Renown)
-                </button>
-              </div>
-
-              {playerFiefs.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="font-serif-display text-sm text-[#E0B866]">Your Controlled Fiefs</h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {playerFiefs.map((s) => (
-                      <div key={s.id} className="bronze-inset p-3 rounded space-y-2">
-                        <div className="flex justify-between">
-                          <span className="font-serif-display text-sm text-[#F2E0BA]">{s.name}</span>
-                          <span className="text-[10px] text-[#E0B866] uppercase">{s.type}</span>
-                        </div>
-                        <div className="flex flex-wrap gap-1">
-                          {(['irrigation', 'festival', 'militia', 'housing'] as const).map((cp) => (
-                            <button
-                              key={cp}
-                              onClick={() => onSetSettlementProject?.(s.id, undefined, cp)}
-                              className={`px-2 py-0.5 rounded border text-[10px] capitalize cursor-pointer ${
-                                s.continuousProject === cp ? 'bg-[#5A3E1D] border-[#E0B866] text-[#FFF4DC]' : 'bg-[#18130E] border-[#4A3820] text-[#B8AA92]'
-                              }`}
-                            >
-                              {cp}
-                            </button>
-                          ))}
-                        </div>
-                        {onSetGarrisonCap && (
-                          <div className="flex items-center gap-2 text-[10px] tabular-nums">
-                            <span className="text-[#A8967B]">Wage Cap:</span>
-                            <input
-                              type="range" min="100" max="2000" step="50"
-                              value={s.garrisonWageCap ?? 800}
-                              onChange={(e) => onSetGarrisonCap(s.id, Number(e.target.value))}
-                              className="solmar-range flex-1"
-                            />
-                            <span className="text-[#F2E0BA]">{s.garrisonWageCap ?? 800}d</span>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-                {majorTowns.slice(0, 60).map((s) => {
-                  const k = state.kingdoms.find((kg) => kg.id === s.ownerKingdom);
-                  return (
-                    <div key={s.id} className="bronze-inset p-2.5 rounded flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-serif-display text-xs text-[#F2E0BA] truncate">{s.name}</div>
-                        <div className="text-[10px] text-[#C9A45C] truncate">{k?.shortName || 'Player'} · {s.type.toUpperCase()}</div>
-                        <div className="text-[9px] text-[#B8AA92] tabular-nums">
-                          Prosp {s.prosperity} · Gar {s.garrison} · Mil {s.militia}
-                        </div>
-                      </div>
-                      {s.shipyardLevel > 0 && (
-                        <span className="text-[9px] text-[#6FA3C8] border border-[#6FA3C8]/50 px-1.5 py-0.5 rounded shrink-0">
-                          Port {s.shipyardLevel}
-                        </span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {tab === 'policies' && (
-            <div className="space-y-5">
-              {/* Armies Section */}
-              <div className="bronze-inset rounded p-3.5 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-serif-display text-sm text-[#E0B866]">Active Field Armies ({(state.armies || []).length})</h3>
-                  {onFormArmy && (
-                    <button onClick={onFormArmy} className="btn-solmar-primary px-3 py-1 rounded text-[11px] cursor-pointer">
-                      Form Royal Army (15 Influence)
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {(state.armies || []).map((army) => (
-                    <div key={army.id} className="bg-[#18130F] border border-[#5B4728] rounded p-2.5 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-serif-display text-xs text-[#F2E0BA] truncate">{army.name}</div>
-                        <div className="text-[10px] text-[#B8AA92] tabular-nums">
-                          {army.totalTroops} troops · Cohesion {Math.round(army.cohesion)}%
-                        </div>
-                      </div>
-                      {army.isPlayerArmy && onMaintainArmy && (
-                        <button
-                          disabled={state.hero.influence < 10}
-                          onClick={() => onMaintainArmy(army.id)}
-                          className="btn-solmar px-2 py-1 rounded text-[10px] cursor-pointer shrink-0"
-                        >
-                          +Cohesion
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* 14 Kingdom Policies */}
-              <div className="space-y-2">
-                <h3 className="font-serif-display text-sm text-[#E0B866]">Realm Policies (14 Active Statutes)</h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {KINGDOM_POLICIES.map((pol) => {
-                    const active = playerKingdom?.policies.includes(pol.id) || playerKingdom?.policies.includes(pol.name);
-                    return (
-                      <div key={pol.id} className="bronze-inset rounded p-2.5 flex items-start justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <div className="font-serif-display text-xs text-[#F2E0BA]">{pol.name}</div>
-                          <div className="text-[10px] text-[#A8967B]">{pol.summary}</div>
-                          <div className="text-[10px] text-[#89C268]">{pol.pros.join(' · ')}</div>
-                          <div className="text-[10px] text-[#E07970]">{pol.cons.join(' · ')}</div>
-                        </div>
-                        <button
-                          onClick={() => onTogglePolicy?.(pol.id)}
-                          className={`px-2.5 py-1 rounded text-[10px] border shrink-0 cursor-pointer ${
-                            active ? 'bg-[#4A6E31] border-[#8BD164] text-[#F4FCEB]' : 'bg-[#1A140F] border-[#5B4728] text-[#B8AA92]'
-                          }`}
-                        >
-                          {active ? 'Enacted' : 'Propose'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Council Votes */}
-              <div className="space-y-2">
-                <h3 className="font-serif-display text-sm text-[#E0B866]">Pending Council Votes</h3>
-                {state.councilVotes.map((v) => (
-                  <div key={v.id} className="bronze-inset p-3.5 rounded space-y-2.5">
-                    <div className="flex justify-between items-center">
-                      <span className="font-serif-display text-sm text-[#F2E0BA]">{v.title}</span>
-                      <span className="text-[10px] text-[#E09A42] tabular-nums">
-                        {v.resolved ? 'Resolved' : `${v.costInfluence} Influence`}
-                      </span>
-                    </div>
-                    {v.options.map((opt, idx) => (
-                      <div key={opt.label} className="flex items-center gap-2 text-[11px]">
-                        <span className="w-36 truncate">{opt.label}</span>
-                        <div className="flex-1 h-2 bg-[#16120E] border border-[#5B4728] rounded-xs overflow-hidden">
-                          <div className="h-full bg-gradient-to-r from-[#8A642D] to-[#EBC266]" style={{ width: `${opt.supportPct}%` }} />
-                        </div>
-                        <span className="w-9 text-right tabular-nums text-[#E0B866]">{opt.supportPct}%</span>
-                        {!v.resolved && (
-                          <button
-                            disabled={state.hero.influence < v.costInfluence}
-                            onClick={() => onVote(v.id, idx)}
-                            className="btn-solmar px-2 py-0.5 rounded text-[10px] cursor-pointer"
-                          >
-                            Vote
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {tab === 'diplomacy' && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                {state.kingdoms.map((k) => {
-                  const rel = state.relations[k.id] ?? 0;
-                  return (
-                    <div key={k.id} className="bronze-inset p-3 rounded space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2.5">
-                          <BannerCrest banner={k.banner} width={28} height={36} />
-                          <div>
-                            <div className="font-serif-display text-sm text-[#F2E0BA]">{k.name}</div>
-                            <div className="text-[10px] text-[#B8AA92]">{k.rulerName}</div>
-                          </div>
-                        </div>
-                        <span className={`tabular-nums font-semibold ${rel >= 0 ? 'text-[#89C268]' : 'text-[#E07970]'}`}>
-                          {rel >= 0 ? `+${rel}` : rel}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button onClick={() => onDiplomacy(k.id, 'mercenary')} className="btn-solmar px-2 py-1 rounded text-[10px] cursor-pointer">Merc Contract</button>
-                        <button onClick={() => onDiplomacy(k.id, 'vassal')} className="btn-solmar px-2 py-1 rounded text-[10px] cursor-pointer">Swear Vassalage</button>
-                        <button onClick={() => onDiplomacy(k.id, 'peace')} className="btn-solmar px-2 py-1 rounded text-[10px] cursor-pointer">Truce</button>
-                        <button onClick={() => onDiplomacy(k.id, 'war')} className="btn-solmar px-2 py-1 rounded text-[10px] cursor-pointer text-[#E07970]">Declare War</button>
-                        <button onClick={() => onDiplomacy(k.id, 'exile')} className="btn-solmar px-2 py-1 rounded text-[10px] cursor-pointer text-[#C8655B]">Exile/Disgrace</button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div>
-                <h3 className="font-serif-display text-sm text-[#E0B866] mb-2">14 Minor Mercenary Clans</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                  {state.minorClans.map((mc) => (
-                    <div key={mc.id} className="bronze-inset p-2.5 rounded flex items-center justify-between gap-2 text-[11px]">
-                      <div className="min-w-0">
-                        <div className="text-[#F2E0BA] truncate font-medium">{mc.name}</div>
-                        <div className="text-[10px] text-[#B8AA92] truncate">{mc.specialty} · {mc.feePerDay}d/day</div>
-                      </div>
-                      <button
-                        onClick={() => onHireMinorClan(mc.id)}
-                        disabled={mc.hiredBy === 'player_kingdom'}
-                        className="btn-solmar px-2 py-1 rounded text-[10px] shrink-0 cursor-pointer"
-                      >
-                        {mc.hiredBy === 'player_kingdom' ? 'Hired' : 'Hire'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === 'dynasty' && (
-            <div className="space-y-4">
-              <div className="bronze-inset p-4 rounded space-y-2">
-                <h3 className="font-serif-display text-base text-[#E0B866]">House Lineage &amp; Heirs</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="bg-[#18130F] border border-[#5B4728] p-3 rounded">
-                    <div className="text-[10px] text-[#C9A45C]">Parents</div>
-                    <div className="text-[#F2E0BA] mt-0.5">{state.hero.fatherName} &amp; {state.hero.motherName}</div>
-                  </div>
-                  <div className="bg-[#18130F] border border-[#5B4728] p-3 rounded">
-                    <div className="text-[10px] text-[#C9A45C]">Spouse</div>
-                    <div className="text-[#F2E0BA] mt-0.5">{state.hero.spouseId ? 'Wedded Noble Consort' : 'Unmarried — Court via Keep dialogue'}</div>
-                  </div>
-                </div>
-                <div className="pt-2">
-                  <div className="text-[11px] text-[#C9A45C] mb-1">Children ({state.hero.children.length})</div>
-                  {state.hero.children.length === 0 ? (
-                    <div className="text-[#B8AA92]">No heirs yet. Children grow as seasons pass.</div>
-                  ) : (
-                    <div className="grid grid-cols-2 gap-2">
-                      {state.hero.children.map((ch) => (
-                        <div key={ch.id} className="bg-[#18130F] border border-[#5B4728] p-2 rounded">
-                          <div className="text-[#F2E0BA]">{ch.name} {ch.twin ? '(Twin)' : ''}</div>
-                          <div className="text-[10px] text-[#B8AA92] capitalize">{ch.gender} · Age {ch.age}</div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <button onClick={onRetireSuccession} className="btn-solmar px-4 py-2 rounded text-xs cursor-pointer">
-                Retire &amp; Pass Banner to Heir (Succession)
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+const Army: React.FC<{ ok: boolean }> = ({ ok }) => {
+  const { s, act } = useGame();
+  const a = myArmy(s);
+  const realm = allegiance(s);
+  const free = s.mapParties.filter((p) => p.kind === 'lord' && p.kingdom === realm && !p.armyId);
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      <section><Head>{t('king.myArmy')}</Head>{a ? <div className="plate rounded p-3"><Stat k={t('king.cohesion')} v={num(a.cohesion)} /><Bar v={a.cohesion} h={9} color={a.cohesion < 35 ? '#C95D47' : '#8DA84E'} label={t('king.cohesion')} /><p className="my-1.5 text-[11px] text-soft">{t('king.cohesion.d', { n: num(cohesionLoss(s, a.memberPartyIds.length), 1) })}</p><p className={`mb-1.5 text-[11px] ${armyCanActNow(s, a) ? 'num-up' : 'text-gold'}`} data-gather>{armyCanActNow(s, a) ? t('king.armyReady') : t('king.armyWait', { n: armyMissing(s, a), h: Math.max(0, Math.ceil((a.gatherUntil ?? 0) - mapHour(s))) })} · {t('king.armyFood', { n: num(armyFood(s), 1) })}</p>{a.memberPartyIds.map((id) => { const p = s.mapParties.find((x) => x.id === id); return p && <div key={id} className="flex justify-between text-xs"><span>{p.name}</span><span className="tabular-nums">{p.size}</span></div>; })}<div className="mt-2 flex gap-1.5"><Btn small onClick={() => act(boostCohesion)}>{t('king.boost')}</Btn><Btn small onClick={() => act((d) => disbandArmy(d, a.id))}>{t('king.disband')}</Btn></div></div> : <p className="plate rounded p-3 text-xs leading-relaxed">{t('king.noArmy')}</p>}</section>
+      <section><Head>{t('king.call')}</Head>{free.length ? free.map((p) => { const h = heroById(s, p.heroId); return <div key={p.id} className="plate mb-1.5 flex items-center gap-2 rounded p-2">{h && <NpcPortrait h={h} w={36} crest={false} />}<div className="min-w-0 flex-1 text-xs"><b className="trunc block">{p.name}</b>{t('ui.men', { n: p.size })}</div><Btn small disabled={!ok} onClick={() => act((d) => callToArmy(d, p.id))}>★ {inviteCost(s, p.id)}</Btn></div>; }) : <p className="plate rounded p-3 text-xs">{t('king.nobodyFree')}</p>}</section>
     </div>
+  );
+};
+/** Every town and castle of the realm: who holds it and how it fares. A ruler may hand out their own. */
+const Lands: React.FC<{ realm: KingdomId; onVote: () => void }> = ({ realm, onVote }) => {
+  const g = useGame();
+  const { s, act } = g;
+  const [give, setGive] = useState<string | null>(null);
+  const sworn = s.service.kind === 'vassal' || s.service.kind === 'ruler';
+  const holder = (id?: string): string => (id === 'player' ? s.clanName : house(s.nobleClans.find((c) => c.id === id)?.name ?? '—'));
+  const list = s.settlements.filter((f) => f.ownerKingdom === realm && f.type !== 'village').sort((a, b) => Number(b.ownerClanId === 'player') - Number(a.ownerClanId === 'player') || b.prosperity - a.prosperity);
+  return (
+    <div className="grid gap-1.5" data-lands>{list.map((f) => { const own = f.ownerClanId === 'player'; return (
+      <div key={f.id} className={`plate rounded px-2.5 py-1.5 text-xs ${own ? 'plate-on' : ''}`}><div className="flex items-center gap-3"><div className="w-40 min-w-0 short:w-32"><b className="font-serif-display trunc block text-[13px] text-main">{f.name}</b><span className="trunc block text-[11px] text-muted">{t(`place.${f.type}`)} · {holder(f.ownerClanId)}</span></div>
+        <div className="grid flex-1 grid-cols-5 gap-2 tabular-nums short:grid-cols-3">{([['loyalty', f.loyalty], ['security', f.security], ['prosperity', f.prosperity], ['garrison', f.garrison], ['militia', f.militia]] as const).map(([k, v], i) => <span key={k} className={`min-w-0 ${i > 2 ? 'short:hidden' : ''}`}><span className="trunc block text-[10px] text-muted">{t(`fief.${k}`)}</span><b className={(k === 'loyalty' || k === 'security') && v < 35 ? 'num-down' : ''}>{num(Math.round(v))}</b></span>)}</div>
+        {f.siege && <b className="num-down">{t('town.besieged')}</b>}
+        {own ? <span className="flex gap-1"><Btn small onClick={() => g.open('clan', `fief:${f.id}`)}>{t('king.manage')}</Btn>{s.service.kind === 'ruler' && <Btn small data-grant={f.id} aria-expanded={give === f.id} onClick={() => setGive(give === f.id ? null : f.id)}>{t('king.grant')}</Btn>}</span> : sworn && <Btn small onClick={() => { if (act((d) => proposeVote(d, 'fief', f.id))) onVote(); }}>{t('king.claimShort')}</Btn>}</div>
+        {give === f.id && <div className="mt-1.5 flex flex-wrap gap-1 border-t border-line/60 pt-1.5">{s.nobleClans.filter((c) => c.kingdom === realm).map((c) => <Btn key={c.id} small onClick={() => { act((d) => grantFief(d, f.id, c.id)); setGive(null); }}>{house(c.name)} · {c.fiefIds.length}</Btn>)}</div>}
+      </div>); })}</div>
+  );
+};
+/** Raising a companion to a house of their own, with one of the ruler's fiefs to live from. */
+const Ennoble: React.FC = () => {
+  const { s, act } = useGame();
+  const [who, setWho] = useState<string | null>(null);
+  const free = s.companions.filter((c) => c.recruited && !c.leadingSubParty);
+  const lands = myFiefs(s).filter((f) => f.type !== 'village');
+  return (
+    <><Head className="mt-3">{t('king.ennoble')}</Head><div className="plate rounded p-2.5 text-xs" data-ennoble><p className="mb-1.5 text-[11px] text-soft">{t('king.ennoble.d')}</p>
+      {!free.length ? <p>{t('clan.noCompanions')}</p> : <div className="flex flex-wrap gap-1">{free.map((c) => <button key={c.id} aria-pressed={who === c.id} onClick={() => setWho(c.id)} className={`plate plate-hover min-h-8 rounded px-2 text-[11px] ${who === c.id ? 'plate-on' : ''}`}>{c.name}</button>)}</div>}
+      {who && <div className="mt-1.5 flex flex-wrap gap-1">{lands.map((f) => <Btn key={f.id} small primary onClick={() => { if (act((d) => ennoble(d, who, f.id))) setWho(null); }}>{f.name}</Btn>)}</div>}</div></>
+  );
+};
+const FoundBox: React.FC = () => {
+  const { s, act } = useGame();
+  const [name, setName] = useState(s.clanName);
+  const [laws, setLaws] = useState<string[]>([]);
+  const c = canFound(s);
+  return (
+    <div className="parch mt-3 rounded p-3 text-xs"><b className="font-serif-display text-sm">{t('king.found')}</b><div className="my-1">{(['tier', 'land', 'free'] as const).map((x) => <div key={x}>{c[x] ? '✔' : '✘'} {t(`king.need.${x}`)}</div>)}</div><b>{t('king.laws', { n: laws.length, m: FOUNDING_LAWS })}</b><div className="solmar-scroll my-1 flex max-h-28 flex-wrap gap-1 overflow-y-auto" data-laws>{POLICIES.map((p) => { const on = laws.includes(p.id); return <button key={p.id} data-law={p.id} aria-pressed={on} disabled={!on && laws.length >= FOUNDING_LAWS} title={t(`policy.${p.id}`)} onClick={() => setLaws(on ? laws.filter((x) => x !== p.id) : [...laws, p.id])} className={`rounded border px-1.5 py-1 text-[11px] ${on ? 'border-line bg-on text-[#FFF1D0]' : 'border-line bg-black/25 disabled:opacity-45'}`}>{t(`policy.${p.id}`)}</button>; })}</div><div className="flex gap-2"><input aria-label={t('king.name')} className="bronze-inset h-9 min-w-0 flex-1 rounded px-2 text-main" maxLength={24} value={name} onChange={(e) => setName(e.target.value)} /><Btn primary data-found disabled={!c.tier || !c.land || !c.free || laws.length !== FOUNDING_LAWS} onClick={() => act((d) => foundKingdom(d, name, laws))}><Crown size={13} />{t('king.foundGo')}</Btn></div></div>
+  );
+};
+/** No liege yet: where the hero stands on the way to a crown, and every realm that might take them. */
+const Roadmap: React.FC = () => {
+  const g = useGame();
+  const { s } = g;
+  const tier = clanTier(s);
+  const info = getClanTierInfo(s.hero.renown);
+  const steps = [{ n: 1, r: 50, ok: tier >= 1 }, { n: 2, r: 150, ok: tier >= 2 }, { n: 4, r: 900, ok: tier >= 4 && myFiefs(s).some((f) => f.type !== 'village') }];
+  return (
+    <Screen title={t('nav.kingdom')} topic="kingdom" icon={<Crown size={20} className="text-gold" />}>
+      <div className="solmar-scroll h-full overflow-y-auto p-3 short:p-2"><div className="mx-auto max-w-5xl">
+        <div className="parch mb-3 rounded p-4 short:p-3" data-empty="kingdom"><b className="font-serif-display text-base">{t('king.none')}</b><p className="mt-1 text-[13px] leading-relaxed">{t(tier < 1 ? 'king.none.t0' : tier < 2 ? 'king.none.t1' : 'king.none.t2', { n: Math.round(s.hero.renown), m: info.next ?? 0 })}</p><Btn className="mt-2" onClick={() => g.open('encyclopedia', 'guide:politics')}>{t('ui.roadmap')}</Btn></div>
+        <div className="mb-3 grid grid-cols-3 gap-2">{steps.map((x) => <div key={x.n} className={`plate rounded p-2.5 ${x.ok ? 'plate-on' : ''}`}><b className="font-serif-display text-[13px] text-main">{x.ok ? '✔ ' : ''}{t(`king.road${x.n}`)}</b><p className="my-1 text-[11px] leading-snug text-soft">{t(`king.road${x.n}.d`)}</p><Bar v={s.hero.renown} max={x.r} label={t('clan.renown')} /><span className="text-[11px] tabular-nums">{num(Math.min(x.r, s.hero.renown))}/{x.r}</span></div>)}</div>
+        {tier >= 4 && <FoundBox />}
+        <Head className="mt-3">{t('king.realms')}</Head>
+        <div className="grid gap-2 md:grid-cols-2">{s.kingdoms.map((k) => { const h = s.heroes.find((x) => x.kingdom === k.id && x.role === 'ruler' && !x.fallen); return <Tip key={k.id} block body={t(`lore.${k.id}`)}><div className="plate flex items-center gap-2.5 rounded p-2"><BannerCrest banner={k.banner} width={30} height={39} className="shrink-0" /><div className="min-w-0 flex-1"><b className="font-serif-display trunc block text-xs text-main">{realmName(s, k.id)}</b><RelationBar v={s.relations[k.id] ?? 0} /></div>{atWar(s, null, k.id) && <Btn small data-truce={k.id} onClick={() => g.act((d) => buyTruce(d, k.id))}><Handshake size={11} /><Coin size={10} />{num(truceCost(s, k.id))}</Btn>}{h && <NpcPortrait h={h} w={34} crest={false} />}</div></Tip>; })}</div>
+      </div></div>
+    </Screen>
   );
 };

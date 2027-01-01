@@ -1,0 +1,13 @@
+[
+{"type":"brewery","en":"Brewery","ind":"Tempat Bir","raw":"good_grain","out":["good_beer"],"baseProfit":90,"cost":8300},
+{"type":"linen_weavery","en":"Linen Weavery","ind":"Penenunan Linen","raw":"good_flax","out":["good_linen"],"baseProfit":92,"cost":8600},
+{"type":"olive_press","en":"Olive Press","ind":"Pemerasan Zaitun","raw":"good_olives","out":["good_oil"],"baseProfit":105,"cost":10100},
+{"type":"pottery","en":"Pottery Shop","ind":"Bengkel Tembikar","raw":"good_clay","out":["good_pottery"],"baseProfit":88,"cost":8000},
+{"type":"silversmith","en":"Silversmith","ind":"Pandai Perak","raw":"good_silver_ore","out":["good_jewelry"],"baseProfit":124,"cost":13200},
+{"type":"smithy","en":"Smithy","ind":"Pandai Besi","raw":"good_iron_ore","out":["good_tools","@melee","@armor"],"baseProfit":110,"cost":11000},
+{"type":"tannery","en":"Tannery","ind":"Penyamakan Kulit","raw":"good_hides","out":["good_leather"],"baseProfit":95,"cost":9000},
+{"type":"velvet_weavery","en":"Velvet Weavery","ind":"Penenunan Beledu","raw":"good_raw_silk","out":["good_velvet"],"baseProfit":122,"cost":12800},
+{"type":"wine_press","en":"Wine Press","ind":"Pemerasan Anggur","raw":"good_grapes","out":["good_wine"],"baseProfit":98,"cost":9300},
+{"type":"carpenter","en":"Wood Workshop","ind":"Bengkel Kayu","raw":"good_timber","out":["good_planks","@ranged","@shield"],"baseProfit":118,"cost":11800},
+{"type":"weaver","en":"Wool Weavery","ind":"Penenunan Wol","raw":"good_wool","out":["good_felt","good_garment"],"baseProfit":100,"cost":9400}
+]

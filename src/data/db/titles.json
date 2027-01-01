@@ -1,0 +1,289 @@
+{
+ "aurelia": {
+  "surname": "Wangsa {n}",
+  "ruler": [
+   "Kaisar",
+   "Kaisarina"
+  ],
+  "consort": [
+   "Sebastokrator",
+   "Augusta"
+  ],
+  "heir": [
+   "Caesar",
+   "Caesarissa"
+  ],
+  "land": [
+   [
+    "Doux",
+    "Doukissa"
+   ],
+   [
+    "Archon",
+    "Archontissa"
+   ],
+   [
+    "Komes",
+    "Komitissa"
+   ],
+   [
+    "Kyrios",
+    "Kyria"
+   ]
+  ],
+  "military": [
+   "Strategos",
+   "Tagmatarch",
+   "Centurion",
+   "Decanus"
+  ],
+  "navy": "Navarch",
+  "captain": "Kapitanos"
+ },
+ "brevand": {
+  "surname": "House {n}",
+  "ruler": [
+   "King",
+   "Queen"
+  ],
+  "consort": [
+   "Prince Consort",
+   "Queen"
+  ],
+  "heir": [
+   "Crown Prince",
+   "Crown Princess"
+  ],
+  "land": [
+   [
+    "Duke",
+    "Duchess"
+   ],
+   [
+    "Count",
+    "Countess"
+   ],
+   [
+    "Baron",
+    "Baroness"
+   ],
+   [
+    "Chevalier",
+    "Dame"
+   ]
+  ],
+  "military": [
+   "Marshal",
+   "Banneret",
+   "Captain",
+   "Sergeant"
+  ],
+  "navy": "High Admiral",
+  "captain": "Captain"
+ },
+ "qazari": {
+  "surname": "{n}",
+  "ruler": [
+   "Emir",
+   "Emirah"
+  ],
+  "consort": [
+   "Emir Consort",
+   "Emirah Consort"
+  ],
+  "heir": [
+   "Amir-ul-Ahd",
+   "Amirat-ul-Ahd"
+  ],
+  "land": [
+   [
+    "Shaykh",
+    "Shaykhah"
+   ],
+   [
+    "Wali",
+    "Waliyah"
+   ],
+   [
+    "Qa'id",
+    "Qa'idah"
+   ],
+   [
+    "Sayyid",
+    "Sayyidah"
+   ]
+  ],
+  "military": [
+   "Sardar",
+   "Muqaddam",
+   "Naqib",
+   "Faris"
+  ],
+  "navy": "Rais al-Bahr",
+  "captain": "Sardar"
+ },
+ "gaeloc": {
+  "surname": "Klan {n}",
+  "ruler": [
+   "Ard Rí",
+   "Ard Banríon"
+  ],
+  "consort": [
+   "Rí Consort",
+   "Banríon"
+  ],
+  "heir": [
+   "Tánaiste",
+   "Tánaiste"
+  ],
+  "land": [
+   [
+    "Mormaer",
+    "Bantiarna"
+   ],
+   [
+    "Warden",
+    "High Chief"
+   ],
+   [
+    "Thane",
+    "Dúnach"
+   ],
+   [
+    "Flaith",
+    "Banflaith"
+   ]
+  ],
+  "military": [
+   "Ríoch",
+   "Taoiseach",
+   "Spear-Leader",
+   "Kernsman"
+  ],
+  "navy": "Sea-Warden",
+  "captain": "Taoiseach"
+ },
+ "volgrad": {
+  "surname": "Wangsa {n}",
+  "ruler": [
+   "Grand Prince",
+   "Grand Princess"
+  ],
+  "consort": [
+   "Prince Consort",
+   "Princess Consort"
+  ],
+  "heir": [
+   "Knyazhich",
+   "Knyazhna"
+  ],
+  "land": [
+   [
+    "Knyaz",
+    "Knyaginya"
+   ],
+   [
+    "Boyar",
+    "Boyarynya"
+   ],
+   [
+    "Voivode",
+    "Voivodeva"
+   ],
+   [
+    "Druzhina Noble",
+    "Druzhina Noble"
+   ]
+  ],
+  "military": [
+   "Tysyatsky",
+   "Sotnik",
+   "Desyatnik",
+   "Ratnik"
+  ],
+  "navy": "River-Lord",
+  "captain": "Sotnik"
+ },
+ "khorgan": {
+  "surname": "Ordu {n}",
+  "ruler": [
+   "Khagan",
+   "Khatun"
+  ],
+  "consort": [
+   "Khan Consort",
+   "Khanum"
+  ],
+  "heir": [
+   "Jinong",
+   "Jinong"
+  ],
+  "land": [
+   [
+    "Khan",
+    "Khanum"
+   ],
+   [
+    "Noyan",
+    "Noyan"
+   ],
+   [
+    "Beg",
+    "Begum"
+   ],
+   [
+    "Baghatur",
+    "Baghatur"
+   ]
+  ],
+  "military": [
+   "Tumen-Bashi",
+   "Mingghan",
+   "Jaghun",
+   "Arban"
+  ],
+  "navy": "Tumen-Bashi",
+  "captain": "Tarkhan"
+ },
+ "skarheim": {
+  "surname": "Wangsa {n}",
+  "ruler": [
+   "Great Jarl",
+   "Great Jarl"
+  ],
+  "consort": [
+   "Consort",
+   "Frú"
+  ],
+  "heir": [
+   "Konungsson",
+   "Konungsdóttir"
+  ],
+  "land": [
+   [
+    "High Jarl",
+    "High Jarl"
+   ],
+   [
+    "Hersir",
+    "Hersir"
+   ],
+   [
+    "Thegn",
+    "Hirdmann"
+   ],
+   [
+    "Herra",
+    "Frú"
+   ]
+  ],
+  "military": [
+   "Stýrimaðr",
+   "Skeppare",
+   "Merkismaðr",
+   "Huscarl"
+  ],
+  "navy": "Stýrimaðr",
+  "captain": "Hersir"
+ }
+}

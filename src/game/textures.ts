@@ -1,5 +1,7 @@
+import { EMBLEM_ART } from '../data/emblems';
 import * as THREE from 'three';
 import type { BannerConfig } from '../data/types';
+import { clamp01, fbm, smoothstep, valueNoise } from './noise';
 
 export interface ProceduralTextureSet {
   chainmailMap: THREE.CanvasTexture;
@@ -17,7 +19,25 @@ export interface ProceduralTextureSet {
   sandstoneMap: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   sparkSprite: THREE.CanvasTexture;
+  /** Tangent-space water ripple normals. */
   waterNormal: THREE.CanvasTexture;
+  /** Tangent-space normals and roughness derived from each surface's relief. */
+  stoneNormal: THREE.CanvasTexture;
+  stoneRough: THREE.CanvasTexture;
+  oakNormal: THREE.CanvasTexture;
+  oakRough: THREE.CanvasTexture;
+  leatherNormal: THREE.CanvasTexture;
+  leatherRough: THREE.CanvasTexture;
+  roofMap: THREE.CanvasTexture;
+  roofNormal: THREE.CanvasTexture;
+  roofRough: THREE.CanvasTexture;
+  /** Street setts: colour, normals, and a mask of height (r), roughness (g) and a tone per stone (b). */
+  paveMap: THREE.CanvasTexture;
+  paveNormal: THREE.CanvasTexture;
+  paveMask: THREE.CanvasTexture;
+  strawMap: THREE.CanvasTexture;
+  steelNormal: THREE.CanvasTexture;
+  steelRough: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -40,6 +60,47 @@ function finishTex(canvas: HTMLCanvasElement, isColor: boolean, repeat = 1, maxA
   }
   tex.needsUpdate = true;
   return tex;
+}
+
+/** Wrapping Sobel filter: greyscale relief to a tangent-space normal map. */
+function reliefToNormal(src: HTMLCanvasElement, strength: number): HTMLCanvasElement {
+  const { width: w, height: h } = src;
+  const inp = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
+  const [out, ctx] = makeCanvas(w, h);
+  const img = ctx.createImageData(w, h);
+  const at = (x: number, y: number): number => inp[(((y + h) % h) * w + ((x + w) % w)) * 4] / 255;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1) - at(x + 1, y - 1) - 2 * at(x + 1, y) - at(x + 1, y + 1)) * strength;
+      // Canvas rows run downwards while V runs upwards
+      const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1)) * strength;
+      const inv = 1 / Math.hypot(dx, dy, 1);
+      const o = (y * w + x) * 4;
+      img.data[o] = (dx * inv * 0.5 + 0.5) * 255;
+      img.data[o + 1] = (dy * inv * 0.5 + 0.5) * 255;
+      img.data[o + 2] = (inv * 0.5 + 0.5) * 255;
+      img.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return out;
+}
+
+/** Low relief (mortar, cracks, grain) reads rougher than worn high points. */
+function reliefToRoughness(src: HTMLCanvasElement, low: number, high: number): HTMLCanvasElement {
+  const { width: w, height: h } = src;
+  const inp = src.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
+  const [out, ctx] = makeCanvas(w, h);
+  const img = ctx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const v = Math.max(0, Math.min(1, high + (low - high) * (inp[i * 4] / 255))) * 255;
+    img.data[i * 4] = v;
+    img.data[i * 4 + 1] = v;
+    img.data[i * 4 + 2] = v;
+    img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  return out;
 }
 
 export function createProceduralTextures(maxAniso = 4): ProceduralTextureSet {
@@ -187,38 +248,169 @@ export function createProceduralTextures(maxAniso = 4): ProceduralTextureSet {
   const oakMap = finishTex(okC, true, 2, maxAniso);
   const oakBump = finishTex(okB, false, 2, maxAniso);
 
-  // 7. Rough Castle Masonry Stone
-  const [snC, snCtx] = makeCanvas(256, 256);
-  const [snB, snBCtx] = makeCanvas(256, 256);
-  snCtx.fillStyle = '#3B3630';
-  snCtx.fillRect(0, 0, 256, 256);
-  snBCtx.fillStyle = '#222222';
-  snBCtx.fillRect(0, 0, 256, 256);
-  const rowH = 32;
-  for (let r = 0; r < 8; r++) {
-    const offset = (r % 2) * 28;
-    for (let c = -1; c < 6; c++) {
-      const bx = c * 52 + offset;
-      const by = r * rowH;
-      const tone = 112 + Math.floor(Math.random() * 38);
-      const warm = Math.floor(Math.random() * 14);
-      snCtx.fillStyle = `rgb(${tone + warm},${tone + 4},${tone - 4})`;
-      snCtx.fillRect(bx + 2, by + 2, 48, rowH - 4);
-      snBCtx.fillStyle = `rgb(${160 + Math.floor(Math.random() * 60)},${160 + Math.floor(Math.random() * 60)},${160 + Math.floor(Math.random() * 60)})`;
-      snBCtx.fillRect(bx + 2, by + 2, 48, rowH - 4);
-      // subtle speckle
-      for (let s = 0; s < 14; s++) {
-        snCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,248,230,0.09)' : 'rgba(20,18,16,0.12)';
-        snCtx.fillRect(bx + 4 + Math.random() * 44, by + 4 + Math.random() * (rowH - 8), 3, 2);
-      }
+  // 7. Rough Castle Masonry Stone: irregular dressed blocks with weathered faces
+  const SN = 512;
+  const [snC, snCtx] = makeCanvas(SN, SN);
+  const [snB, snBCtx] = makeCanvas(SN, SN);
+  const snImg = snCtx.createImageData(SN, SN);
+  const snRelief = snBCtx.createImageData(SN, SN);
+  const courses = 8;
+  const rowPx = SN / courses;
+  for (let y = 0; y < SN; y++) {
+    const row = Math.floor(y / rowPx);
+    const perRow = 5 + (row % 2);
+    for (let x = 0; x < SN; x++) {
+      const u = x / SN;
+      const v = y / SN;
+      const wob = (fbm(u * 10, v * 10, 3, 81, 10) - 0.5) * 0.09;
+      const bx = (u + (row % 2) * 0.07 + wob * 0.18) * perRow;
+      const col = ((Math.floor(bx) % perRow) + perRow) % perRow;
+      const fx = bx - Math.floor(bx);
+      const fy = y / rowPx - row + wob;
+      const edge = Math.min(fx * 1.25, (1 - fx) * 1.25, fy, 1 - fy);
+      const face = smoothstep(0.02, 0.11, edge);
+      const block = valueNoise(col * 7.3 + 0.5, row * 3.1 + 0.5, 83);
+      const grain = fbm(u * 28, v * 28, 4, 82, 28);
+      const stain = fbm(u * 4, v * 4, 3, 84, 4);
+      const lum = (0.4 + block * 0.17 + grain * 0.16 - (1 - face) * 0.22) * (0.8 + stain * 0.32);
+      const warm = 0.02 + block * 0.035;
+      const o = (y * SN + x) * 4;
+      snImg.data[o] = (lum + warm) * 255;
+      snImg.data[o + 1] = (lum + warm * 0.35) * 255;
+      snImg.data[o + 2] = (lum - warm * 0.9) * 255;
+      snImg.data[o + 3] = 255;
+      const relief = (face * (0.62 + block * 0.16) + grain * 0.22) * 255;
+      snRelief.data[o] = relief;
+      snRelief.data[o + 1] = relief;
+      snRelief.data[o + 2] = relief;
+      snRelief.data[o + 3] = 255;
     }
   }
+  snCtx.putImageData(snImg, 0, 0);
+  snBCtx.putImageData(snRelief, 0, 0);
   const stoneMap = finishTex(snC, true, 3, maxAniso);
   const stoneBump = finishTex(snB, false, 3, maxAniso);
+  const stoneNormal = finishTex(reliefToNormal(snB, 1.5), false, 3, maxAniso);
+  const stoneRough = finishTex(reliefToRoughness(snB, 0.76, 1), false, 3, maxAniso);
+  const oakNormal = finishTex(reliefToNormal(okB, 0.9), false, 2, maxAniso);
+  const oakRough = finishTex(reliefToRoughness(okB, 0.66, 0.98), false, 2, maxAniso);
+  const leatherNormal = finishTex(reliefToNormal(ltB, 0.6), false, 1, maxAniso);
+  const leatherRough = finishTex(reliefToRoughness(ltB, 0.62, 0.92), false, 1, maxAniso);
+  const steelNormal = finishTex(reliefToNormal(stC, 0.35), false, 1, maxAniso);
+  const steelRough = finishTex(reliefToRoughness(stC, 0.62, 1), false, 1, maxAniso);
+
+  // Overlapping clay / slate roof tiles (tinted by the roof material colour)
+  const RF = 256;
+  const [rfC, rfCtx] = makeCanvas(RF, RF);
+  const [rfB, rfBCtx] = makeCanvas(RF, RF);
+  const rfImg = rfCtx.createImageData(RF, RF);
+  const rfRelief = rfBCtx.createImageData(RF, RF);
+  for (let y = 0; y < RF; y++) {
+    const row = Math.floor((y / RF) * 8);
+    for (let x = 0; x < RF; x++) {
+      const fx = ((x / RF) * 8 + (row % 2) * 0.5) % 1;
+      const col = Math.floor((x / RF) * 8 + (row % 2) * 0.5) % 8;
+      const fy = (y / RF) * 8 - row;
+      const round = Math.sqrt(Math.max(0, 1 - Math.pow((fx - 0.5) * 2, 2)));
+      const g = fbm((x / RF) * 16, (y / RF) * 16, 3, 91, 16);
+      const hgt = clamp01(round * 0.55 + fy * 0.4) * (fy > 0.94 ? 0.3 : 1);
+      const lum = (0.62 + valueNoise(col + 0.5, row + 0.5, 93) * 0.28 + g * 0.14) * (0.45 + 0.55 * smoothstep(0, 0.35, hgt));
+      const o = (y * RF + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        rfImg.data[o + k] = lum * 255;
+        rfRelief.data[o + k] = (hgt * 0.88 + g * 0.12) * 255;
+      }
+      rfImg.data[o + 3] = 255;
+      rfRelief.data[o + 3] = 255;
+    }
+  }
+  rfCtx.putImageData(rfImg, 0, 0);
+  rfBCtx.putImageData(rfRelief, 0, 0);
+  const roofMap = finishTex(rfC, true, 1, maxAniso);
+  const roofNormal = finishTex(reliefToNormal(rfB, 1.4), false, 1, maxAniso);
+  const roofRough = finishTex(reliefToRoughness(rfB, 0.7, 0.98), false, 1, maxAniso);
+
+  // Street setts: uneven rows of worn stones, wrapped so the sheet repeats without a seam
+  const PV = 512;
+  const [pvC, pvCtx] = makeCanvas(PV, PV);
+  const [pvB, pvBCtx] = makeCanvas(PV, PV);
+  const [pvM, pvMCtx] = makeCanvas(PV, PV);
+  const pvImg = pvCtx.createImageData(PV, PV);
+  const pvRelief = pvBCtx.createImageData(PV, PV);
+  const pvMask = pvMCtx.createImageData(PV, PV);
+  const LANES = 10;
+  const lanes = Array.from({ length: LANES }, (_, r) => {
+    const n = 7 + Math.floor(valueNoise(r + 0.5, 3.5, 61) * 3);
+    const shift = valueNoise(r + 0.5, 8.5, 62);
+    const cuts = Array.from({ length: n }, (__, i) => (i + (valueNoise(i + 0.5, r * 5.1, 63) - 0.5) * 0.6 + shift) / n);
+    return { n, cuts };
+  });
+  for (let y = 0; y < PV; y++) {
+    for (let x = 0; x < PV; x++) {
+      const u = x / PV;
+      const v = y / PV;
+      const wx = (valueNoise(u * 12, v * 12, 64, 12) - 0.5) * 0.022;
+      const wy = (valueNoise(u * 6, v * 6, 65, 6) - 0.5) * 0.5;
+      const ly = (v * LANES + wy + LANES) % LANES;
+      const row = Math.floor(ly);
+      const { n, cuts } = lanes[row];
+      const lx = (u + wx + 1) % 1;
+      let col = n - 1;
+      for (let i = 0; i < n; i++) if (lx >= cuts[i]) col = i;
+      if (lx < cuts[0]) col = n - 1;
+      const from = cuts[col];
+      const to = col + 1 < n ? cuts[col + 1] : cuts[0] + 1;
+      const at = lx < from ? lx + 1 : lx;
+      const w = (to - from) * LANES;
+      // Rounded-box distance in lane heights, so every stone has soft shoulders
+      const dx = Math.abs(((at - from) / (to - from) - 0.5) * w) - w / 2 + 0.2;
+      const dy = Math.abs(ly - row - 0.5) - 0.5 + 0.2;
+      const d = Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - 0.2;
+      const face = smoothstep(-0.015, -0.12, d);
+      const id = valueNoise(col * 3.7 + 0.5, row * 5.3 + 0.5, 66);
+      const grain = fbm(u * 32, v * 32, 3, 67, 32);
+      const lum = (0.3 + id * 0.16 + grain * 0.24) * (0.52 + 0.48 * face);
+      const o = (y * PV + x) * 4;
+      const h = face * (0.68 + id * 0.16) + grain * 0.16;
+      pvImg.data[o] = lum * 262;
+      pvImg.data[o + 1] = lum * 252;
+      pvImg.data[o + 2] = lum * 236;
+      for (let k = 0; k < 3; k++) pvRelief.data[o + k] = h * 255;
+      pvMask.data[o] = h * 255;
+      pvMask.data[o + 1] = (0.97 - face * 0.2 + (grain - 0.5) * 0.14) * 255;
+      pvMask.data[o + 2] = id * 255;
+      pvImg.data[o + 3] = pvRelief.data[o + 3] = pvMask.data[o + 3] = 255;
+    }
+  }
+  pvCtx.putImageData(pvImg, 0, 0);
+  pvBCtx.putImageData(pvRelief, 0, 0);
+  pvMCtx.putImageData(pvMask, 0, 0);
+  const paveMap = finishTex(pvC, true, 1, maxAniso);
+  const paveNormal = finishTex(reliefToNormal(pvB, 1.5), false, 1, maxAniso);
+  const paveMask = finishTex(pvM, false, 1, maxAniso);
+
+  // Straw: stalks along v over near-black gaps
+  const [swC, swCtx] = makeCanvas(128, 128);
+  swCtx.fillStyle = '#3a2c18';
+  swCtx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 460; i++) {
+    const k = i / 460;
+    const x = valueNoise(i + 0.5, 1.5, 72) * 150 - 11;
+    const y = valueNoise(i + 0.5, 9.5, 73) * 128;
+    const l = 26 + valueNoise(i + 0.5, 4.5, 74) * 46;
+    const lean = (valueNoise(i + 0.5, 6.5, 75) - 0.5) * 16;
+    const t = 0.3 + k * 0.62 + (valueNoise(i + 0.5, 2.5, 76) - 0.5) * 0.25;
+    swCtx.strokeStyle = `rgb(${Math.round(255 * t)},${Math.round(246 * t)},${Math.round(224 * t)})`;
+    swCtx.lineWidth = 1 + valueNoise(i + 0.5, 7.5, 77) * 1.2;
+    swCtx.beginPath();
+    [-128, 0, 128].forEach((dy) => { swCtx.moveTo(x, y + dy - l / 2); swCtx.lineTo(x + lean, y + dy + l / 2); });
+    swCtx.stroke();
+  }
+  const strawMap = finishTex(swC, true, 1, maxAniso);
 
   // Sandstone variant
   const [ssC, ssCtx] = makeCanvas(256, 256);
-  ssCtx.drawImage(snC, 0, 0);
+  ssCtx.drawImage(snC, 0, 0, 256, 256);
   ssCtx.globalCompositeOperation = 'multiply';
   ssCtx.fillStyle = '#E6C896';
   ssCtx.fillRect(0, 0, 256, 256);
@@ -245,35 +437,41 @@ export function createProceduralTextures(maxAniso = 4): ProceduralTextureSet {
   spCtx.fillRect(0, 0, 64, 64);
   const sparkSprite = new THREE.CanvasTexture(spC);
 
-  // 10. Water Ripple Bump Map
-  const [wC, wCtx] = makeCanvas(256, 256);
-  wCtx.fillStyle = '#808080';
-  wCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 180; i++) {
-    const x = Math.random() * 256;
-    const y = Math.random() * 256;
-    const r = 10 + Math.random() * 26;
-    const g = wCtx.createRadialGradient(x, y, 2, x, y, r);
-    g.addColorStop(0, 'rgba(220,220,220,0.22)');
-    g.addColorStop(0.5, 'rgba(70,70,70,0.18)');
-    g.addColorStop(1, 'rgba(128,128,128,0)');
-    wCtx.fillStyle = g;
-    wCtx.beginPath();
-    wCtx.arc(x, y, r, 0, Math.PI * 2);
-    wCtx.fill();
+  // 10. Water ripple normals: tileable multi-octave swell and chop
+  const WN = 256;
+  const [wC, wCtx] = makeCanvas(WN, WN);
+  const wImg = wCtx.createImageData(WN, WN);
+  for (let y = 0; y < WN; y++) {
+    for (let x = 0; x < WN; x++) {
+      const u = x / WN;
+      const v = y / WN;
+      const warp = fbm(u * 4, v * 4, 3, 95, 4);
+      const ridge = 1 - Math.abs(fbm(u * 6 + warp * 0.6, v * 6, 4, 96, 6) * 2 - 1);
+      const val = (ridge * 0.6 + fbm(u * 12, v * 12, 3, 97, 12) * 0.4) * 255;
+      const o = (y * WN + x) * 4;
+      wImg.data[o] = val;
+      wImg.data[o + 1] = val;
+      wImg.data[o + 2] = val;
+      wImg.data[o + 3] = 255;
+    }
   }
-  const waterNormal = finishTex(wC, false, 14, maxAniso);
+  wCtx.putImageData(wImg, 0, 0);
+  const waterNormal = finishTex(reliefToNormal(wC, 1.1), false, 1, maxAniso);
 
   const all = [
     chainmailMap, chainmailBump, lamellarMap, lamellarBump,
     steelMap, brassMap, leatherMap, leatherBump, oakMap, oakBump,
     stoneMap, stoneBump, sandstoneMap, contactShadow, sparkSprite, waterNormal,
+    stoneNormal, stoneRough, oakNormal, oakRough, leatherNormal, leatherRough,
+    roofMap, roofNormal, roofRough, steelNormal, steelRough, paveMap, paveNormal, paveMask, strawMap,
   ];
 
   return {
     chainmailMap, chainmailBump, lamellarMap, lamellarBump,
     steelMap, brassMap, leatherMap, leatherBump, oakMap, oakBump,
     stoneMap, stoneBump, sandstoneMap, contactShadow, sparkSprite, waterNormal,
+    stoneNormal, stoneRough, oakNormal, oakRough, leatherNormal, leatherRough,
+    roofMap, roofNormal, roofRough, steelNormal, steelRough, paveMap, paveNormal, paveMask, strawMap,
     dispose: () => all.forEach((t) => t.dispose()),
   };
 }
@@ -321,6 +519,9 @@ export function createBannerTexture(banner: BannerConfig): THREE.CanvasTexture {
   ctx.fillStyle = banner.emblemColor;
   ctx.save();
   ctx.translate(64, 88);
+  // A dark hem lets one charge sit on both halves of a split cloth
+  ctx.shadowColor = 'rgba(20,14,10,.75)';
+  ctx.shadowBlur = 7;
   if (banner.emblem === 'sun') {
     ctx.beginPath();
     ctx.arc(0, 0, 20, 0, Math.PI * 2);
@@ -350,26 +551,9 @@ export function createBannerTexture(banner: BannerConfig): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(10, -4, 19, 0, Math.PI * 2);
     ctx.fill();
-  } else if (banner.emblem === 'shield' || banner.emblem === 'tower') {
-    ctx.beginPath();
-    ctx.moveTo(-22, -22);
-    ctx.lineTo(22, -22);
-    ctx.lineTo(22, 6);
-    ctx.lineTo(0, 28);
-    ctx.lineTo(-22, 6);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    // Stylized crest diamond / winged emblem
-    ctx.beginPath();
-    ctx.moveTo(0, -28);
-    ctx.lineTo(24, -4);
-    ctx.lineTo(14, 24);
-    ctx.lineTo(0, 12);
-    ctx.lineTo(-14, 24);
-    ctx.lineTo(-24, -4);
-    ctx.closePath();
-    ctx.fill();
+  } else if (EMBLEM_ART[banner.emblem]) {
+    ctx.scale(2.1, 2.1);
+    ctx.fill(new Path2D(EMBLEM_ART[banner.emblem]));
   }
   ctx.restore();
 

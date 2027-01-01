@@ -1,93 +1,103 @@
-import React from 'react';
-import { Play, Settings, Shield, Swords, RotateCcw } from 'lucide-react';
-import { LORE_SUMMARY } from '../../data/cultures';
-import { BronzeDivider, SunsplitEmblem } from '../ui/OrnatePrimitives';
+import { BookOpen, Flame, Languages, Play, Save, Settings, Sparkles, Swords, Trash2 } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { AUTO_SLOT, deleteSaveSlot, latestSlot, listSaveSlots } from '../../core/saveManager';
+import { CULTURES } from '../../data/cultures';
+import type { BattleType, CultureId } from '../../data/types';
+import { num, t, useLanguage } from '../../i18n/translations';
+import { clanTierOf } from '../../core/gameState';
+import { heroLook } from '../../game/characterEquipmentSync';
+import { createInitialHero } from '../../core/setup';
+import { Btn, Modal, Portrait } from '../kit';
+import { SunsplitEmblem } from '../ui/OrnatePrimitives';
 
-interface Props {
-  hasContinue: boolean;
-  onNewCampaign: () => void;
-  onContinue: () => void;
-  onQuickBattle: () => void;
-  onQuickArena: () => void;
-  onOpenSettings: () => void;
-}
-
-export const MainMenu: React.FC<Props> = ({
-  hasContinue,
-  onNewCampaign,
-  onContinue,
-  onQuickBattle,
-  onQuickArena,
-  onOpenSettings,
-}) => {
+export interface QuickPick { mode: BattleType; mine: CultureId; foe: CultureId; size: number; tier: number; round: number }
+export const LanguageSwitch: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const [lang, set] = useLanguage();
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-6 md:p-12 pointer-events-none">
-      {/* Calm scrim on left for readable serif title over live 3D citadel */}
-      <div className="fixed inset-0 bg-gradient-to-r from-[#140F0B]/88 via-[#18120D]/45 to-transparent pointer-events-none" />
-
-      <div className="relative z-10 max-w-md flex flex-col items-start gap-5 pt-4 md:pt-10 pointer-events-auto">
-        <div className="flex items-center gap-3">
-          <SunsplitEmblem size={68} />
-          <div>
-            <h1 className="font-serif-display text-4xl md:text-5xl font-bold tracking-wider text-[#F0E4CE] leading-tight">
-              Sunsplit
-            </h1>
-            <p className="font-serif-display text-sm md:text-base tracking-[0.22em] text-[#D9A74A]">
-              Realms of Solmar
-            </p>
-          </div>
-        </div>
-
-        <BronzeDivider />
-
-        <p className="text-xs md:text-sm text-[#D6C8AE] leading-relaxed">
-          {LORE_SUMMARY.body}
-        </p>
-
-        <div className="w-full max-w-xs flex flex-col gap-2.5 pt-2">
-          <button
-            onClick={onNewCampaign}
-            className="btn-solmar-primary w-full py-3.5 px-6 rounded text-sm font-semibold flex items-center justify-center gap-2.5 cursor-pointer"
-          >
-            <Play className="w-4 h-4" /> New Campaign
-          </button>
-
-          <button
-            onClick={onContinue}
-            disabled={!hasContinue}
-            className="btn-solmar w-full py-3 px-6 rounded text-sm flex items-center justify-center gap-2.5 cursor-pointer"
-          >
-            <RotateCcw className="w-4 h-4" /> Continue
-          </button>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              onClick={onQuickBattle}
-              className="btn-solmar py-2.5 px-3 rounded text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Swords className="w-3.5 h-3.5 text-[#E09A42]" /> Quick Battle
-            </button>
-            <button
-              onClick={onQuickArena}
-              className="btn-solmar py-2.5 px-3 rounded text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-            >
-              <Shield className="w-3.5 h-3.5 text-[#C9A45C]" /> Quick Arena
-            </button>
-          </div>
-
-          <button
-            onClick={onOpenSettings}
-            className="btn-solmar w-full py-2.5 px-5 rounded text-xs flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Settings className="w-3.5 h-3.5" /> Settings
-          </button>
-        </div>
-      </div>
-
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#B8AA92]/90">
-        <span>{LORE_SUMMARY.title} ({LORE_SUMMARY.subtitle})</span>
-        <span>WASD Move · LMB 4-Dir Strike · RMB Block · R Camera · F1–F3 Orders</span>
-      </div>
+    <div className={`bronze-inset inline-flex items-center rounded p-0.5 ${className}`} role="group" aria-label={t('set.language')} data-lang>
+      <Languages size={14} className="mx-1.5 text-gold" />
+      {(['id', 'en'] as const).map((l) => <button key={l} data-set-lang={l} aria-pressed={lang === l} onClick={() => set(l)} className={`min-h-7 rounded px-2.5 text-[11px] font-semibold ${lang === l ? 'plate plate-on text-gold' : 'text-muted hover:text-main'}`}>{l === 'id' ? 'Indonesia' : 'English'}</button>)}
     </div>
+  );
+};
+
+export const SaveList: React.FC<{ onLoad: (slot: number) => void; onSave?: (slot: number) => void; ironman?: boolean }> = ({ onLoad, onSave, ironman }) => {
+  const [tick, setTick] = useState(0);
+  const [sure, setSure] = useState<number | null>(null);
+  const slots = useMemo(() => listSaveSlots(), [tick]);
+  return (
+    <div className="grid gap-2 sm:grid-cols-2">
+      {slots.map((x) => (
+        <div key={x.slot} className="plate flex items-center gap-2.5 rounded p-2">
+          {x.empty || !x.appearance || !x.culture ? <div className="bronze-inset h-14 w-12 shrink-0 rounded" /> : <SlotFace name={x.heroName!} culture={x.culture} appearance={x.appearance} />}
+          <div className="min-w-0 flex-1">
+            <div className="font-serif-display trunc text-[13px] font-semibold text-main">{x.empty ? t('save.empty') : x.heroName}</div>
+            <div className="trunc text-[11px] text-muted">{x.slot === AUTO_SLOT ? t('save.auto') : t('save.slot', { n: x.slot })}{!x.empty && ` · ${t('ui.tier', { n: clanTierOf(x.renown ?? 0) })}`}{x.ironman ? ` · ${t('rule.ironman')}` : ''}</div>
+            {!x.empty && <div className="trunc text-[11px] tabular-nums text-muted">{t('ui.date', { d: x.day!, s: `@season.${x.season}`, y: String(x.year) })} · {num(x.gold ?? 0)} ¤</div>}
+          </div>
+          <div className="flex shrink-0 flex-col gap-1">
+            {!x.empty && <Btn small onClick={() => onLoad(x.slot)}>{t('save.load')}</Btn>}
+            {onSave && x.slot !== AUTO_SLOT && !ironman && <Btn small onClick={() => { onSave(x.slot); setTick((v) => v + 1); }}>{t('save.save')}</Btn>}
+            {!x.empty && <Btn small aria-label={t('save.delete')} title={t('save.delete')} onClick={() => { if (sure === x.slot) { deleteSaveSlot(x.slot); setSure(null); setTick((v) => v + 1); } else setSure(x.slot); }}>{sure === x.slot ? t('ui.sure') : <Trash2 size={12} />}</Btn>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+};
+const SlotFace: React.FC<{ name: string; culture: CultureId; appearance: Parameters<typeof createInitialHero>[3] }> = ({ name, culture, appearance }) => {
+  const look = useMemo(() => heroLook(createInitialHero(name, culture, [], appearance, { pattern: 'plain', primaryColor: CULTURES[culture].palette.clothTint, secondaryColor: CULTURES[culture].palette.secondary, emblem: 'sun', emblemColor: '#EBC266', motto: '' }), undefined, { portrait: true }), [name, culture]);
+  return <Portrait look={look} name={name} w={48} />;
+};
+
+export const MainMenu: React.FC<{ onNew: () => void; onLoad: (slot: number) => void; onQuick: (q: QuickPick) => void; onSettings: () => void; onGuide: () => void }> = ({ onNew, onLoad, onQuick, onSettings, onGuide }) => {
+  const [dlg, setDlg] = useState<'load' | 'quick' | 'arena' | null>(null);
+  const last = useMemo(() => latestSlot(), [dlg]);
+  const item = (icon: React.ReactNode, text: string, fn: () => void, primary = false, name?: string): React.ReactNode => (
+    <button data-menu={name} onClick={fn} className={`${primary ? 'btn-solmar-primary' : 'btn-solmar'} flex min-h-11 w-full items-center gap-3 rounded px-4 text-left text-sm font-semibold short:min-h-9 short:gap-2 short:px-2.5 short:text-[11px] short:tracking-normal`}>{icon}<span className="trunc">{text}</span></button>
+  );
+  return (
+    <main className="fixed inset-0 z-30 flex" data-screen="menu">
+      <div className="flex h-full w-[min(400px,48vw)] flex-col justify-center gap-4 overflow-hidden bg-gradient-to-r from-black/70 via-black/40 to-transparent px-8 short:gap-2 short:px-5">
+        <div className="flex items-center gap-3">
+          <SunsplitEmblem size={64} className="shrink-0 short:h-10 short:w-10" />
+          <div className="min-w-0"><h1 className="font-serif-display shade text-3xl font-extrabold leading-none tracking-wider text-gold short:text-xl">SOLMAR</h1><p className="font-serif-display shade mt-1 text-xs tracking-[0.18em] text-soft short:text-[10px]">{t('menu.tagline')}</p></div>
+        </div>
+        <nav className="flex flex-col gap-2 short:grid short:grid-cols-2 short:gap-1.5">
+          {last !== null && item(<Play size={17} />, t('menu.continue'), () => onLoad(last), true, 'continue')}
+          {item(<Sparkles size={17} />, t('menu.new'), onNew, last === null, 'new')}
+          {last !== null && item(<Save size={17} />, t('menu.load'), () => setDlg('load'))}
+          {item(<Swords size={17} />, t('menu.quick'), () => setDlg('quick'), false, 'quick')}
+          {item(<Flame size={17} />, t('menu.arena'), () => setDlg('arena'), false, 'arena')}
+          {item(<BookOpen size={17} />, t('menu.guide'), onGuide, false, 'guide')}
+          {item(<Settings size={17} />, t('menu.settings'), onSettings, false, 'settings')}
+        </nav>
+        <LanguageSwitch className="self-start" />
+      </div>
+      {dlg === 'load' && <Modal title={t('menu.load')} onClose={() => setDlg(null)} wide><SaveList onLoad={onLoad} /></Modal>}
+      {(dlg === 'quick' || dlg === 'arena') && <Quick arena={dlg === 'arena'} onClose={() => setDlg(null)} onStart={onQuick} />}
+    </main>
+  );
+};
+
+const CULTURE_IDS = Object.keys(CULTURES) as CultureId[];
+const Quick: React.FC<{ arena: boolean; onClose: () => void; onStart: (q: QuickPick) => void }> = ({ arena, onClose, onStart }) => {
+  const [q, setQ] = useState<QuickPick>({ mode: arena ? 'arena' : 'field', mine: 'aurelia', foe: 'volgrad', size: 30, tier: 4, round: 1 });
+  const row = <T extends string | number>(name: string, opts: T[], cur: T, set: (v: T) => void, show: (v: T) => string): React.ReactNode => (
+    <div className="mb-3 short:mb-2"><div className="mb-1 text-[11px] text-muted">{name}</div><div className="flex flex-wrap gap-1.5">{opts.map((o) => <button key={o} aria-pressed={o === cur} onClick={() => set(o)} className={`plate plate-hover min-h-8 rounded px-2.5 text-xs ${o === cur ? 'plate-on font-semibold' : ''}`}>{show(o)}</button>)}</div></div>
+  );
+  return (
+    <Modal title={t(arena ? 'menu.arena' : 'menu.quick')} onClose={onClose} foot={<Btn primary onClick={() => onStart(q)}><Swords size={14} />{t('quick.start')}</Btn>}>
+      <p className="mb-3 text-xs text-soft">{t(arena ? 'quick.arenaNote' : 'quick.note')}</p>
+      {arena ? row(t('quick.round'), [0, 1, 2, 3, 4], q.round, (round) => setQ({ ...q, round }), (r) => t(`arena.round${r}`)) : (
+        <>
+          {row(t('quick.mode'), ['field', 'siege', 'naval'] as BattleType[], q.mode, (mode) => setQ({ ...q, mode }), (m) => t(`quick.${m}`))}
+          {row(t('quick.mine'), CULTURE_IDS, q.mine, (mine) => setQ({ ...q, mine }), (c) => t(`culture.${c}`))}
+          {row(t('quick.foe'), CULTURE_IDS, q.foe, (foe) => setQ({ ...q, foe }), (c) => t(`culture.${c}`))}
+          {row(t('quick.size'), [15, 30, 60, 100, 250, 600], q.size, (size) => setQ({ ...q, size }), (n) => t('ui.men', { n }))}
+          {row(t('quick.tier'), [3, 4, 5], q.tier, (tier) => setQ({ ...q, tier }), (n) => t('ui.tier', { n }))}
+        </>
+      )}
+    </Modal>
   );
 };

@@ -1,0 +1,17 @@
+[
+{"id":"roof_plain","en":"Canvas Awning","ind":"Tenda Kanvas","color":"#B9A988"},
+{"id":"roof_imperial","en":"Imperial Purple Canopy","ind":"Kanopi Ungu Kekaisaran","color":"#5B2A5A"},
+{"id":"roof_senate","en":"Senate Stripe","ind":"Garis Senat","color":"#7A2D2A"},
+{"id":"roof_oak","en":"Oak Shingle Roof","ind":"Atap Sirap Ek","color":"#6B4A2B"},
+{"id":"roof_heraldic","en":"Heraldic Quarters","ind":"Kuarter Heraldik","color":"#2F4A7A"},
+{"id":"roof_silk","en":"Amber Silk","ind":"Sutra Ambar","color":"#C98A3A"},
+{"id":"roof_bazaar","en":"Bazaar Patchwork","ind":"Tambal Sulam Pasar","color":"#A5533A"},
+{"id":"roof_desert","en":"Bleached Dune Cloth","ind":"Kain Pasir Pudar","color":"#D8C49A"},
+{"id":"roof_moss","en":"Moss and Thatch","ind":"Lumut dan Ilalang","color":"#5A6B3C"},
+{"id":"roof_tartan","en":"Clan Weave","ind":"Tenunan Klan","color":"#3F5B4A"},
+{"id":"roof_birch","en":"Birch Bark","ind":"Kulit Birch","color":"#CFC8B8"},
+{"id":"roof_fur","en":"White Fox Fur","ind":"Bulu Rubah Putih","color":"#E6E3DC"},
+{"id":"roof_felt","en":"Steppe Felt","ind":"Felt Stepa","color":"#8A7F6E"},
+{"id":"roof_raven","en":"Raven Wing","ind":"Sayap Gagak","color":"#23262B"},
+{"id":"roof_whale","en":"Whalebone Ribs","ind":"Rusuk Tulang Paus","color":"#D9D2BF"}
+]

@@ -1,186 +1,277 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { QualityPreset, TimeMood } from '../data/types';
+import { CSM } from 'three/addons/csm/CSM.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { TimeMood } from '../data/types';
+import { MOOD_CONFIGS, type MoodConfig } from './GraphicsProfile';
+import { SkySystem } from './SkySystem';
 
-export const IS_SOFTWARE_GL = (() => {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-})();
+export { IS_SOFTWARE_GL, MOOD_CONFIGS, getQualitySpec, isMobileViewport, resolveGraphics, type GradeConfig, type MoodConfig, type QualitySpec, type ResolvedQuality } from './GraphicsProfile';
 
-export interface QualitySpec {
-  dpr: number;
-  shadowSize: number;
-  fogDensity: number;
-  maxActiveUnits: number;
-  label: string;
-}
-
-export function getQualitySpec(preset: QualityPreset): QualitySpec {
-  const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
-  const resolved =
-    preset === 'auto'
-      ? isMobile ? 'medium' : IS_SOFTWARE_GL ? 'medium' : 'high'
-      : preset;
-
-  const baseDpr = IS_SOFTWARE_GL ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-  switch (resolved) {
-    case 'low':
-      return { dpr: Math.min(baseDpr, 1), shadowSize: 512, fogDensity: 0.0085, maxActiveUnits: 24, label: 'Low' };
-    case 'medium':
-      return { dpr: Math.min(baseDpr, 1.35), shadowSize: 1024, fogDensity: 0.0068, maxActiveUnits: 40, label: 'Medium' };
-    case 'ultra':
-      return { dpr: baseDpr, shadowSize: 2048, fogDensity: 0.0052, maxActiveUnits: 80, label: 'Ultra' };
-    case 'high':
-    default:
-      return { dpr: Math.min(baseDpr, 1.75), shadowSize: 1024, fogDensity: 0.006, maxActiveUnits: 64, label: 'High' };
-  }
-}
-
-export interface MoodConfig {
-  sky: number;
-  fog: number;
-  sunColor: number;
-  sunIntensity: number;
-  sunPos: [number, number, number];
-  hemiSky: number;
-  hemiGround: number;
-  hemiIntensity: number;
-  rimColor: number;
-  rimIntensity: number;
-  exposure: number;
-}
-
-export const MOOD_CONFIGS: Record<TimeMood, MoodConfig> = {
-  daylight: {
-    sky: 0xC8D8E4,
-    fog: 0xC9D2C8,
-    sunColor: 0xFFF2D6,
-    sunIntensity: 2.35,
-    sunPos: [48, 76, 40],
-    hemiSky: 0xA8C8E8,
-    hemiGround: 0x6E644C,
-    hemiIntensity: 1.05,
-    rimColor: 0xDCE8FF,
-    rimIntensity: 0.45,
-    exposure: 1.08,
-  },
-  golden: {
-    sky: 0xD8BA8E,
-    fog: 0xCBB086,
-    sunColor: 0xFFD08A,
-    sunIntensity: 2.55,
-    sunPos: [62, 34, 42],
-    hemiSky: 0xE6C296,
-    hemiGround: 0x564834,
-    hemiIntensity: 0.95,
-    rimColor: 0xFFBC70,
-    rimIntensity: 0.6,
-    exposure: 1.12,
-  },
-  sunset: {
-    sky: 0x9C654F,
-    fog: 0x8C5E4E,
-    sunColor: 0xFF9655,
-    sunIntensity: 2.25,
-    sunPos: [-68, 22, 38],
-    hemiSky: 0xC47E6A,
-    hemiGround: 0x3C2C22,
-    hemiIntensity: 0.85,
-    rimColor: 0xFFAE70,
-    rimIntensity: 0.72,
-    exposure: 1.05,
-  },
-  night: {
-    sky: 0x1A2E3A,
-    fog: 0x1B2F3B,
-    sunColor: 0x88B4D4,
-    sunIntensity: 0.95,
-    sunPos: [-36, 52, -32],
-    hemiSky: 0x2F5266,
-    hemiGround: 0x1F1E1A,
-    hemiIntensity: 0.85,
-    rimColor: 0xFFB45C,
-    rimIntensity: 0.55,
-    exposure: 1.02,
-  },
-  dawn: {
-    sky: 0xC8B2B8,
-    fog: 0xB8A6A8,
-    sunColor: 0xFFCEB0,
-    sunIntensity: 2.05,
-    sunPos: [58, 28, -46],
-    hemiSky: 0xC8C0D6,
-    hemiGround: 0x4E4638,
-    hemiIntensity: 0.92,
-    rimColor: 0xFFD8B8,
-    rimIntensity: 0.5,
-    exposure: 1.06,
-  },
+const STREET_FILL: Record<TimeMood, { sky: number; ground: number; power: number }> = {
+  daylight: { sky: 0xc2daf0, ground: 0xa08562, power: 2.1 },
+  golden: { sky: 0xc4d2e4, ground: 0x987850, power: 1.7 },
+  dawn: { sky: 0xc8d0e6, ground: 0x907458, power: 1.6 },
+  sunset: { sky: 0x9ea0c0, ground: 0x7c5c46, power: 1.4 },
+  night: { sky: 0x4a7c90, ground: 0x3c3a34, power: 1.3 },
 };
 
-export function setupStudioEnvironment(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+/** Soft boxes all round, for portraits, icons and the showcase; the open world reflects its own sky. */
+export function studioRoom(renderer: THREE.WebGLRenderer): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
+  const room = new RoomEnvironment();
+  const { texture } = pmrem.fromScene(room, 0.04);
+  room.dispose();
   pmrem.dispose();
+  return texture;
 }
 
-export interface SceneLightRig {
-  key: THREE.DirectionalLight;
-  hemi: THREE.HemisphereLight;
-  rim: THREE.DirectionalLight;
-  applyMood: (mood: TimeMood, scene: THREE.Scene, renderer: THREE.WebGLRenderer, fogDensity?: number) => void;
+type CompileHook = THREE.Material['onBeforeCompile'];
+
+/**
+ * Sun, fill and sky as one unit. The sun is either a set of CSM cascades or one
+ * camera-following directional light; callers only ever talk to `setSun`.
+ */
+export class SceneLighting {
+  public readonly hemi: THREE.HemisphereLight;
+  public readonly rim: THREE.DirectionalLight;
+  public readonly sky: SkySystem;
+  public readonly sunDir = new THREE.Vector3(0.6, 0.5, 0.5).normalize();
+  public readonly sunColor = new THREE.Color(0xffffff);
+  public sunIntensity = 1;
+  public mood: MoodConfig = MOOD_CONFIGS.golden;
+
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly key: THREE.DirectionalLight;
+  private csm: CSM | null = null;
+  private cascades = 0;
+  private shadowSize = 0;
+  private shadowFar = 0;
+  /** Materials routed through CSM, with the hook they had before. */
+  private readonly routed = new Map<THREE.Material, { hook: CompileHook; onDispose: () => void }>();
+  /** Last compiled shader per material: CSM strips its uniforms on teardown, but the program lives on. */
+  private readonly compiled = new WeakMap<THREE.Material, THREE.WebGLProgramParametersWithUniforms>();
+  private frustumKey = '';
+
+  constructor(private readonly renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
+    this.scene = scene;
+    this.camera = camera;
+    this.sky = new SkySystem(renderer);
+    scene.add(this.sky.mesh);
+
+    this.key = new THREE.DirectionalLight(0xffffff, 3);
+    this.key.shadow.bias = -0.0004;
+    this.key.shadow.normalBias = 0.04;
+    scene.add(this.key, this.key.target);
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 0.4);
+    scene.add(this.hemi);
+    this.rim = new THREE.DirectionalLight(0xffffff, 0.2);
+    this.rim.position.set(-40, 28, -40);
+    scene.add(this.rim);
+  }
+
+  public get hasCascades(): boolean {
+    return this.csm !== null;
+  }
+
+  public get castsShadows(): boolean {
+    return this.csm !== null || this.key.castShadow;
+  }
+
+  /** (Re)builds the sun shadows for a preset. Cheap when nothing changed. */
+  public configure(cascades: number, shadowSize: number, shadowFar: number): void {
+    if (cascades === this.cascades && shadowSize === this.shadowSize && shadowFar === this.shadowFar) return;
+    this.teardownCsm();
+    this.cascades = cascades;
+    this.shadowSize = shadowSize;
+    this.shadowFar = shadowFar;
+    this.key.shadow.map?.dispose();
+    this.key.shadow.map = null;
+    if (cascades >= 2) {
+      this.key.visible = false;
+      this.key.castShadow = false;
+      this.csm = new CSM({
+        camera: this.camera,
+        parent: this.scene,
+        cascades,
+        maxFar: shadowFar,
+        mode: 'practical',
+        shadowMapSize: shadowSize,
+        shadowBias: -0.0003,
+        lightDirection: this.sunDir.clone().negate(),
+        lightIntensity: this.sunIntensity,
+        lightMargin: 70,
+        lightFar: 420,
+      });
+      this.csm.fade = true;
+      this.csm.lights.forEach((l, i) => {
+        l.shadow.normalBias = 0.025 + i * 0.03;
+      });
+      this.csm.updateFrustums();
+      this.frustumKey = '';
+      this.syncSun();
+      this.adopt(this.scene);
+    } else {
+      this.key.visible = true;
+      this.key.castShadow = cascades === 1;
+      this.key.shadow.mapSize.set(shadowSize, shadowSize);
+      const cam = this.key.shadow.camera;
+      const r = shadowFar * 0.5;
+      cam.left = -r;
+      cam.right = r;
+      cam.top = r;
+      cam.bottom = -r;
+      cam.near = 1;
+      cam.far = 260;
+      cam.updateProjectionMatrix();
+      this.syncSun();
+    }
+  }
+
+  public setSun(color: number, intensity: number, dir: THREE.Vector3 | [number, number, number]): void {
+    this.sunColor.setHex(color);
+    this.sunIntensity = intensity;
+    if (Array.isArray(dir)) this.sunDir.set(...dir);
+    else this.sunDir.copy(dir);
+    this.sunDir.normalize();
+    this.syncSun();
+  }
+
+  public applyMood(mood: TimeMood, renderer: THREE.WebGLRenderer, fogDensity: number, scatter = 0): void {
+    const cfg = MOOD_CONFIGS[mood];
+    this.mood = cfg;
+    this.setSun(cfg.sunColor, cfg.sunIntensity, cfg.sunPos);
+    this.scene.environment = this.sky.apply(mood, cfg.sky, this.sunDir, scatter);
+    this.scene.environmentIntensity = cfg.envIntensity;
+    this.scene.background = null;
+    this.sky.mesh.visible = true;
+    this.setFog(cfg.fog, fogDensity);
+    this.hemi.color.setHex(cfg.hemiSky);
+    this.hemi.groundColor.setHex(cfg.hemiGround);
+    this.hemi.intensity = cfg.hemiIntensity;
+    this.rim.color.setHex(cfg.rimColor);
+    this.rim.intensity = cfg.rimIntensity;
+    renderer.toneMappingExposure = cfg.exposure;
+  }
+
+  /** Narrow streets see little open sky: pale blue from above and warm bounce off the paving keep shade readable. */
+  public fillStreet(mood: TimeMood): void {
+    const f = STREET_FILL[mood];
+    this.hemi.color.setHex(f.sky);
+    this.hemi.groundColor.setHex(f.ground);
+    this.hemi.intensity = f.power;
+  }
+
+  /** Closed interior sets replace the sky with a plain dark backdrop but keep its reflections. */
+  public useInterior(color: number, fogDensity: number, envIntensity: number): void {
+    this.sky.mesh.visible = false;
+    this.scene.background = new THREE.Color(color);
+    this.setFog(color, fogDensity);
+    // Rooms by candlelight still have to be read on a phone in daylight
+    this.scene.environmentIntensity = envIntensity * 1.45;
+  }
+
+  private setFog(color: number, density: number): void {
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(color);
+      this.scene.fog.density = density;
+    } else {
+      this.scene.fog = new THREE.FogExp2(color, density);
+    }
+  }
+
+  private syncSun(): void {
+    this.key.color.copy(this.sunColor);
+    this.key.intensity = this.sunIntensity;
+    if (!this.csm) return;
+    this.csm.lightDirection.copy(this.sunDir).negate();
+    this.csm.lightIntensity = this.sunIntensity;
+    this.csm.lights.forEach((l) => {
+      l.color.copy(this.sunColor);
+      l.intensity = this.sunIntensity;
+    });
+  }
+
+  /** Every lit material must pass through here, or it would receive each cascade light in full. */
+  public adopt(root: THREE.Object3D): void {
+    if (!this.csm) return;
+    root.traverse((obj) => {
+      const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (!mat) return;
+      if (Array.isArray(mat)) mat.forEach((m) => this.route(m));
+      else this.route(mat);
+    });
+  }
+
+  private route(material: THREE.Material): void {
+    const lit = material as THREE.MeshStandardMaterial;
+    const isLit = lit.isMeshStandardMaterial || (material as THREE.MeshLambertMaterial).isMeshLambertMaterial;
+    if (!this.csm || !isLit || this.routed.has(material)) return;
+    const hook = material.onBeforeCompile;
+    this.csm.setupMaterial(material);
+    const csmHook = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, renderer) => {
+      this.compiled.set(material, shader);
+      csmHook.call(material, shader, renderer);
+      hook.call(material, shader, renderer);
+    };
+    material.needsUpdate = true;
+    const known = this.compiled.get(material);
+    if (known) csmHook.call(material, known, this.renderer);
+    const onDispose = (): void => {
+      material.removeEventListener('dispose', onDispose);
+      this.csm?.shaders.delete(material);
+      this.routed.delete(material);
+    };
+    material.addEventListener('dispose', onDispose);
+    this.routed.set(material, { hook, onDispose });
+  }
+
+  /** Call once per frame after the camera moved. */
+  public update(elapsed: number, focus: THREE.Vector3): void {
+    this.sky.update(elapsed);
+    if (this.csm) {
+      const cam = this.camera;
+      const key = `${cam.fov}|${cam.aspect.toFixed(4)}|${cam.near}|${cam.far}`;
+      if (key !== this.frustumKey) {
+        this.frustumKey = key;
+        this.csm.updateFrustums();
+      }
+      cam.updateMatrixWorld();
+      this.csm.update();
+      return;
+    }
+    // Snap the single map to whole texels so shadow edges do not crawl
+    const step = this.shadowFar / Math.max(1, this.shadowSize);
+    const snap = (v: number): number => Math.round(v / (step * 8)) * step * 8;
+    this.key.target.position.set(snap(focus.x), snap(focus.y), snap(focus.z));
+    this.key.position.copy(this.sunDir).multiplyScalar(120).add(this.key.target.position);
+  }
+
+  private teardownCsm(): void {
+    if (!this.csm) return;
+    const csm = this.csm;
+    this.csm = null;
+    csm.remove();
+    csm.lights.forEach((l) => l.dispose());
+    csm.dispose();
+    this.routed.forEach(({ hook, onDispose }, material) => {
+      material.removeEventListener('dispose', onDispose);
+      material.onBeforeCompile = hook;
+      material.needsUpdate = true;
+    });
+    this.routed.clear();
+  }
+
+  public dispose(): void {
+    this.teardownCsm();
+    this.key.shadow.map?.dispose();
+    this.sky.dispose();
+    this.scene.environment = null;
+    [this.key, this.key.target, this.hemi, this.rim].forEach((o) => this.scene.remove(o));
+    this.key.dispose();
+    this.hemi.dispose();
+    this.rim.dispose();
+  }
 }
 
-export function createLightRig(scene: THREE.Scene, shadowSize = 1024): SceneLightRig {
-  const key = new THREE.DirectionalLight(0xFFD08A, 2.5);
-  key.position.set(60, 42, 42);
-  key.castShadow = !IS_SOFTWARE_GL;
-  key.shadow.mapSize.set(shadowSize, shadowSize);
-  key.shadow.camera.near = 4;
-  key.shadow.camera.far = 220;
-  const d = 75;
-  key.shadow.camera.left = -d;
-  key.shadow.camera.right = d;
-  key.shadow.camera.top = d;
-  key.shadow.camera.bottom = -d;
-  key.shadow.bias = -0.0005;
-  key.shadow.normalBias = 0.03;
-  scene.add(key);
-
-  const hemi = new THREE.HemisphereLight(0xE6C296, 0x564834, 0.95);
-  scene.add(hemi);
-
-  const rim = new THREE.DirectionalLight(0xFFBC70, 0.55);
-  rim.position.set(-40, 28, -40);
-  scene.add(rim);
-
-  return {
-    key,
-    hemi,
-    rim,
-    applyMood(mood: TimeMood, sc: THREE.Scene, renderer: THREE.WebGLRenderer, fogDensity = 0.006) {
-      const cfg = MOOD_CONFIGS[mood];
-      sc.background = new THREE.Color(cfg.sky);
-      sc.fog = new THREE.FogExp2(cfg.fog, fogDensity);
-      key.color.setHex(cfg.sunColor);
-      key.intensity = cfg.sunIntensity;
-      key.position.set(...cfg.sunPos);
-      hemi.color.setHex(cfg.hemiSky);
-      hemi.groundColor.setHex(cfg.hemiGround);
-      hemi.intensity = cfg.hemiIntensity;
-      rim.color.setHex(cfg.rimColor);
-      rim.intensity = cfg.rimIntensity;
-      renderer.toneMappingExposure = cfg.exposure;
-    },
-  };
-}

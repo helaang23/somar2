@@ -1,0 +1,257 @@
+{
+ "aurelia_north": [
+  [
+   "Valtar",
+   "Law Outlives the Sword",
+   "Hukum Melampaui Pedang"
+  ],
+  [
+   "Corvian",
+   "Ink Before Iron",
+   "Tinta Mendahului Besi"
+  ],
+  [
+   "Serrano",
+   "We Count Every Vote",
+   "Setiap Suara Kami Hitung"
+  ],
+  [
+   "Aquilar",
+   "Spears Carry the Walls",
+   "Tombak Memikul Tembok"
+  ],
+  [
+   "Domitar",
+   "Speak, Then Stand",
+   "Bicaralah, Lalu Berdiri"
+  ],
+  [
+   "Flavran",
+   "Bread Holds the Wall",
+   "Roti Menjaga Tembok"
+  ],
+  [
+   "Severian",
+   "First Up the Ladder",
+   "Pertama Menaiki Tangga"
+  ],
+  [
+   "Marmora",
+   "Carved, Never Broken",
+   "Terpahat, Tak Terpatahkan"
+  ]
+ ],
+ "brevand": [
+  [
+   "Aurelmont",
+   "Iron Does Not Bow",
+   "Besi Tidak Membungkuk"
+  ],
+  [
+   "Grisval",
+   "Honour Pays in Full",
+   "Kehormatan Membayar Lunas"
+  ],
+  [
+   "Rochelune",
+   "Stone Keeps Its Word",
+   "Batu Menepati Janji"
+  ],
+  [
+   "Montclar",
+   "Lances Before Letters",
+   "Tombak Sebelum Surat"
+  ],
+  [
+   "Beaufer",
+   "We Hold the Crossing",
+   "Kami Menjaga Penyeberangan"
+  ],
+  [
+   "Valcoeur",
+   "The Bell Calls Us Home",
+   "Lonceng Memanggil Kami Pulang"
+  ],
+  [
+   "Tournel",
+   "One Oath, One Road",
+   "Satu Sumpah, Satu Jalan"
+  ],
+  [
+   "Clairbois",
+   "Patient as the Vine",
+   "Sabar Seperti Anggur"
+  ]
+ ],
+ "qazari": [
+  [
+   "Sahran",
+   "The Well Is Ours",
+   "Sumur Ini Milik Kami"
+  ],
+  [
+   "Qasr",
+   "Patience Buys Kingdoms",
+   "Kesabaran Membeli Kerajaan"
+  ],
+  [
+   "Barqan",
+   "Wind Bends to Riders",
+   "Angin Tunduk pada Penunggang"
+  ],
+  [
+   "Hisnar",
+   "Night Guards the Caravan",
+   "Malam Menjaga Karavan"
+  ],
+  [
+   "Wadira",
+   "Salt Seals the Oath",
+   "Garam Mengikat Sumpah"
+  ],
+  [
+   "Nujum",
+   "The Stars Keep the Road",
+   "Bintang Menjaga Jalan"
+  ],
+  [
+   "Marwan",
+   "Shade Is Shared",
+   "Keteduhan Itu Dibagi"
+  ],
+  [
+   "Zahir",
+   "Seen From Every Dune",
+   "Terlihat dari Setiap Bukit Pasir"
+  ]
+ ],
+ "gaeloc": [
+  [
+   "Brennoc",
+   "Roots Break the Stone",
+   "Akar Menembus Batu"
+  ],
+  [
+   "Caerwyn",
+   "The Mist Answers Us",
+   "Kabut Menjawab Kami"
+  ],
+  [
+   "Duncraig",
+   "Silent Bow, Sure Aim",
+   "Busur Senyap, Bidikan Pasti"
+  ],
+  [
+   "Faelan",
+   "Thunder Walks the Glen",
+   "Guntur Berjalan di Lembah"
+  ],
+  [
+   "Glenmor",
+   "No Wall but Kin",
+   "Tiada Tembok Selain Kerabat"
+  ],
+  [
+   "Strathen",
+   "The Stag Stands Last",
+   "Rusa Berdiri Paling Akhir"
+  ],
+  [
+   "Lorcan",
+   "Quiet Feet, Long Memory",
+   "Langkah Senyap, Ingatan Panjang"
+  ],
+  [
+   "Tarran",
+   "Oak Before Gold",
+   "Kayu Ek Mendahului Emas"
+  ]
+ ],
+ "khorgan": [
+  [
+   "Orghun",
+   "The Horizon Is Home",
+   "Cakrawala Adalah Rumah"
+  ],
+  [
+   "Kharuz",
+   "Ten Thousand, One Arrow",
+   "Sepuluh Ribu, Satu Panah"
+  ],
+  [
+   "Tengrin",
+   "The Sky Counts Hooves",
+   "Langit Menghitung Tapak Kuda"
+  ],
+  [
+   "Altun",
+   "Milk for Friends, Bows for Foes",
+   "Susu untuk Kawan, Busur untuk Lawan"
+  ],
+  [
+   "Borjan",
+   "Never Dismount in Sorrow",
+   "Jangan Turun Saat Berduka"
+  ],
+  [
+   "Yeke",
+   "The Felt Remembers",
+   "Kain Tenda Mengingat"
+  ],
+  [
+   "Sarykol",
+   "Ride Before the Dawn",
+   "Berkuda Mendahului Fajar"
+  ],
+  [
+   "Temurtau",
+   "Iron Under the Grass",
+   "Besi di Bawah Rumput"
+  ]
+ ],
+ "skarheim": [
+  [
+   "Hravn",
+   "Bring Waves, Bring Silver",
+   "Bawa Ombak, Bawa Perak"
+  ],
+  [
+   "Jernhand",
+   "Winter Is Our Ally",
+   "Musim Dingin Sekutu Kami",
+   "volgrad"
+  ],
+  [
+   "Skarn",
+   "The Scar Is the Map",
+   "Bekas Luka Adalah Peta"
+  ],
+  [
+   "Isfjall",
+   "Ice Bears No Traitor",
+   "Es Menolak Pengkhianat"
+  ],
+  [
+   "Ulvdal",
+   "Hunt as One Pack",
+   "Berburu Sebagai Satu Kawanan"
+  ],
+  [
+   "Belovar",
+   "White Snow, Clear Name",
+   "Salju Putih, Nama Bersih",
+   "volgrad"
+  ],
+  [
+   "Stormr",
+   "Laugh at the Storm",
+   "Tertawalah pada Badai"
+  ],
+  [
+   "Sokolvar",
+   "The Hill Remembers Hunger",
+   "Bukit Mengingat Lapar",
+   "volgrad"
+  ]
+ ]
+}

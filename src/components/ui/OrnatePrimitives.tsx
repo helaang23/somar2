@@ -1,3 +1,4 @@
+import { EMBLEM_ART } from '../../data/emblems';
 import React from 'react';
 import type { BannerConfig } from '../../data/types';
 
@@ -32,69 +33,73 @@ export const SunsplitEmblem: React.FC<{ size?: number; className?: string }> = (
   </svg>
 );
 
-export const BannerCrest: React.FC<{ banner: BannerConfig; width?: number; height?: number; className?: string }> = ({
-  banner,
-  width = 44,
-  height = 56,
-  className = '',
-}) => (
-  <svg width={width} height={height} viewBox="0 0 64 82" className={className} aria-label="Faction banner">
-    <defs>
-      <clipPath id={`bc_${banner.primaryColor}_${banner.pattern}_${banner.emblem}`.replace(/[^a-zA-Z0-9_]/g, '')}>
-        <path d="M4 4 H60 V54 L32 78 L4 54 Z" />
-      </clipPath>
-    </defs>
-    <g clipPath={`url(#${`bc_${banner.primaryColor}_${banner.pattern}_${banner.emblem}`.replace(/[^a-zA-Z0-9_]/g, '')})`}>
-      <rect x="0" y="0" width="64" height="82" fill={banner.primaryColor} />
-      {banner.pattern === 'halved' && <rect x="32" y="0" width="32" height="82" fill={banner.secondaryColor} />}
-      {banner.pattern === 'quartered' && (
+
+/** Pattern and charge on a 64 × 82 cloth; each shape below cuts its own piece out of it. */
+const BannerField: React.FC<{ banner: BannerConfig }> = ({ banner }) => (
+  <>
+    <rect x="0" y="0" width="64" height="82" fill={banner.primaryColor} />
+    {banner.pattern === 'halved' && <rect x="32" y="0" width="32" height="82" fill={banner.secondaryColor} />}
+    {banner.pattern === 'quartered' && (
+      <>
+        <rect x="32" y="0" width="32" height="40" fill={banner.secondaryColor} />
+        <rect x="0" y="40" width="32" height="42" fill={banner.secondaryColor} />
+      </>
+    )}
+    {banner.pattern === 'chevron' && <polygon points="0,82 32,38 64,82" fill={banner.secondaryColor} />}
+    {banner.pattern === 'cross' && (
+      <>
+        <rect x="26" y="0" width="12" height="82" fill={banner.secondaryColor} />
+        <rect x="0" y="30" width="64" height="12" fill={banner.secondaryColor} />
+      </>
+    )}
+    {banner.pattern === 'sunburst' &&
+      [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+        const a1 = (i / 8) * Math.PI * 2;
+        const a2 = a1 + Math.PI / 14;
+        return (
+          <polygon
+            key={i}
+            points={`32,34 ${32 + Math.cos(a1) * 58},${34 + Math.sin(a1) * 58} ${32 + Math.cos(a2) * 58},${34 + Math.sin(a2) * 58}`}
+            fill={banner.secondaryColor}
+          />
+        );
+      })}
+    {/* Emblem */}
+    <g fill={banner.emblemColor} stroke="rgba(24,17,12,.62)" strokeWidth="1.3" style={{ paintOrder: 'stroke' }} transform="translate(32 34)">
+      {banner.emblem === 'sun' && <circle cx="0" cy="0" r="11" />}
+      {banner.emblem === 'crown' && <polygon points="-14,10 -14,-6 -5,1 0,-11 5,1 14,-6 14,10" />}
+      {banner.emblem === 'crescent' && (
         <>
-          <rect x="32" y="0" width="32" height="40" fill={banner.secondaryColor} />
-          <rect x="0" y="40" width="32" height="42" fill={banner.secondaryColor} />
+          <circle cx="0" cy="0" r="12" />
+          <circle cx="5" cy="-2" r="9" stroke="none" fill={banner.primaryColor} />
         </>
       )}
-      {banner.pattern === 'chevron' && <polygon points="0,82 32,38 64,82" fill={banner.secondaryColor} />}
-      {banner.pattern === 'cross' && (
-        <>
-          <rect x="26" y="0" width="12" height="82" fill={banner.secondaryColor} />
-          <rect x="0" y="30" width="64" height="12" fill={banner.secondaryColor} />
-        </>
-      )}
-      {banner.pattern === 'sunburst' &&
-        [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
-          const a1 = (i / 8) * Math.PI * 2;
-          const a2 = a1 + Math.PI / 14;
-          return (
-            <polygon
-              key={i}
-              points={`32,34 ${32 + Math.cos(a1) * 58},${34 + Math.sin(a1) * 58} ${32 + Math.cos(a2) * 58},${34 + Math.sin(a2) * 58}`}
-              fill={banner.secondaryColor}
-            />
-          );
-        })}
-      {/* Emblem */}
-      <g fill={banner.emblemColor} transform="translate(32 34)">
-        {banner.emblem === 'sun' && <circle cx="0" cy="0" r="11" />}
-        {banner.emblem === 'crown' && <polygon points="-14,10 -14,-6 -5,1 0,-11 5,1 14,-6 14,10" />}
-        {banner.emblem === 'crescent' && (
-          <>
-            <circle cx="0" cy="0" r="12" />
-            <circle cx="5" cy="-2" r="9" fill={banner.primaryColor} />
-          </>
-        )}
-        {banner.emblem !== 'sun' && banner.emblem !== 'crown' && banner.emblem !== 'crescent' && (
-          <polygon points="0,-14 11,-2 6,13 0,7 -6,13 -11,-2" />
-        )}
-      </g>
+      {EMBLEM_ART[banner.emblem] && <path d={EMBLEM_ART[banner.emblem]} />}
     </g>
-    <path d="M4 4 H60 V54 L32 78 L4 54 Z" fill="none" stroke="#C9A45C" strokeWidth="2.5" />
-  </svg>
+  </>
 );
+const SHAPES = {
+  shield: { clip: 'M4 4 H60 V54 L32 78 L4 54 Z', box: '0 0 64 82' },
+  flag: { clip: 'M2 2 H62 V78 H2 Z', box: '0 0 64 80' },
+  round: { clip: 'M32 7 A27 27 0 1 0 32 61 A27 27 0 1 0 32 7 Z', box: '4 6 56 56' },
+};
+/** A house's arms: on a shield, on an upright flag, or on a round badge. */
+export const BannerCrest: React.FC<{ banner: BannerConfig; width?: number; height?: number; className?: string; shape?: keyof typeof SHAPES }> = ({ banner, width = 44, height = 56, className = '', shape = 'shield' }) => {
+  const id = `bc_${shape}`;
+  const { clip, box } = SHAPES[shape];
+  return (
+    <svg width={width} height={height} viewBox={box} className={className} aria-hidden="true">
+      <defs><clipPath id={id}><path d={clip} /></clipPath></defs>
+      <g clipPath={`url(#${id})`}><BannerField banner={banner} /></g>
+      {shape === 'shield' ? <path d={clip} fill="none" stroke="#C8963F" strokeWidth="2.5" /> : shape === 'flag' ? <><path d="M2 2 H62 V78 H2 Z" fill="none" stroke="#8f7241" strokeWidth="1" vectorEffect="non-scaling-stroke" /><path d="M6 6 H58 V74 H6 Z" fill="none" stroke="rgba(216,164,73,.35)" strokeWidth="1" vectorEffect="non-scaling-stroke" /></> : null}
+    </svg>
+  );
+};
 
 export const SkillGeometricIcon: React.FC<{ icon: string; size?: number; color?: string }> = ({
   icon,
   size = 22,
-  color = '#C9A45C',
+  color = '#C8963F',
 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {icon === 'sword' && (<><path d="M5 19L19 5" /><path d="M15 5h4v4" /><path d="M7 13l4 4" /></>)}
@@ -115,12 +120,15 @@ export const SkillGeometricIcon: React.FC<{ icon: string; size?: number; color?:
     {icon === 'scales' && (<><path d="M12 4v16M7 20h10M5 8h14" /><path d="M5 8l-2 5h4zM19 8l-2 5h4z" /></>)}
     {icon === 'chalice' && (<><path d="M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M12 14v5M8 19h8" /></>)}
     {icon === 'siege' && (<><rect x="5" y="6" width="14" height="14" /><path d="M5 10h14M9 6V3h2v3h2V3h2v3" /><path d="M10 20v-4a2 2 0 0 1 4 0v4" /></>)}
-    {!['sword','greatsword','spear','bow','crossbow','javelin','horse','boots','anvil','compass','banner','dagger','crown','star','coins','scales','chalice','siege'].includes(icon) && (
+    {icon === 'anchor' && (<><circle cx="12" cy="5" r="2" /><path d="M12 7v13M8 10h8" /><path d="M4 13c0 4 4 7 8 7s8-3 8-7" /></>)}
+    {icon === 'helm' && (<><circle cx="12" cy="12" r="6" /><circle cx="12" cy="12" r="1.6" /><path d="M12 2v8M12 14v8M2 12h8M14 12h8M5 5l5.8 5.8M13.2 13.2L19 19M19 5l-5.8 5.8M10.8 13.2L5 19" /></>)}
+    {icon === 'hull' && (<><path d="M3 14h18l-3 6H6z" /><path d="M12 14V3" /><path d="M12 4c4 1 6 4 6 8h-6" /></>)}
+    {!['anchor','helm','hull','sword','greatsword','spear','bow','crossbow','javelin','horse','boots','anvil','compass','banner','dagger','crown','star','coins','scales','chalice','siege'].includes(icon) && (
       <polygon points="12,3 20,12 12,21 4,12" />
     )}
   </svg>
 );
 
 export const BronzeDivider: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <div className={`h-px w-full bg-gradient-to-r from-transparent via-[#7A6035] to-transparent ${className}`} />
+  <div className={`h-px w-full bg-gradient-to-r from-transparent via-line to-transparent ${className}`} />
 );

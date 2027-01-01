@@ -1,0 +1,64 @@
+/** Checks the game data for duplicate ids, broken references, target counts and unique names. Run: npm run validate */
+import { readFileSync } from 'node:fs';
+import { BARD_FORMS, BODY_FORMS, CAPE_FORMS, FORM_KINDS, HAND_FORMS, HELM_FORMS, LEG_FORMS, MOUNT_FORMS, SHIELD_FORMS, WEAPON_FORMS, formId, visualOf } from '../src/data/forms';
+import { REALM_LINES } from './db/realmItems.mts';
+import { GEAR, ITEMS, ITEM_LIST, WORKSHOP_TYPES } from '../src/data/items';
+import { TROOPS } from '../src/data/troops';
+import { CULTURES } from '../src/data/cultures';
+import { MODULE_MAP, SHIP_LIST } from '../src/data/naval';
+import { POLICIES } from '../src/core/policies';
+import { PERK_LIST, SKILLS } from '../src/data/skills';
+import { HOUSE_LIST, SYLLABLES, firstName, pronounceable } from '../src/data/nameGenerator';
+import { createInitialHero, createNewCampaign } from '../src/core/setup';
+import { RULE_PRESETS } from '../src/core/rules';
+import { appearanceOf, defaultFace } from '../src/three/faceDna';
+import { setLanguage as setLang, t } from '../src/i18n/translations';
+
+let bad = 0;
+const check = (name: string, faults: string[], info = ''): void => { if (faults.length) bad++; console.log(`${faults.length ? 'FAIL' : 'OK  '} ${name}${info ? `: ${info}` : ''}${faults.length ? ` -> ${faults.length} faults: ${faults.slice(0, 6).join('; ')}` : ''}`); };
+const db = <T,>(n: string): T => JSON.parse(readFileSync(new URL(`../src/data/db/${n}.json`, import.meta.url), 'utf8')) as T;
+const dupes = (l: string[]): string[] => { const seen = new Set<string>(); return l.filter((x) => seen.has(x) || !seen.add(x)); };
+type Row = { id: string } & Record<string, unknown>;
+const files = ['items', 'settlements', 'troops', 'ships', 'ship_modules', 'wanderers', 'policies', 'perks'];
+const rows = Object.fromEntries(files.map((f) => { const d = db<Row[] | Record<string, Row>>(f); return [f, Array.isArray(d) ? d : Object.values(d)]; }));
+files.forEach((f) => check(`${f}.json ids unique`, dupes(rows[f].map((x) => x.id)), `${rows[f].length} rows`));
+
+const cultures = new Set(Object.keys(CULTURES));
+const s = createNewCampaign(createInitialHero('Test', 'aurelia', [], appearanceOf(defaultFace('male')), { pattern: 'plain', primaryColor: '#fff', secondaryColor: '#000', emblem: 'sun', emblemColor: '#fff', motto: '' } as never), { ...RULE_PRESETS.warrior }, { tutorial: false });
+const places = new Set(s.settlements.map((f) => f.id)); const clans = new Set([...s.nobleClans.map((c) => c.id), 'player']); const realms = new Set(s.kingdoms.map((k) => k.id)); const heroes = new Set(s.heroes.map((h) => h.id));
+check('settlement links', s.settlements.flatMap((f) => [...(cultures.has(f.originalCulture) ? [] : [`${f.id} culture`]), ...(f.type === 'village' || clans.has(f.ownerClanId ?? '') ? [] : [`${f.id} owner ${f.ownerClanId}`]), ...(realms.has(f.ownerKingdom) ? [] : [`${f.id} realm`]), ...(f.type === 'village' && !places.has(f.parentSettlementId ?? '') ? [`${f.id} parent`] : []), ...f.localGoods.filter((g) => !ITEMS[g]).map((g) => `${f.id} good ${g}`)]), `${s.settlements.length} places`);
+check('settlement names unique', dupes(s.settlements.map((f) => f.name)));
+check('clan links', s.nobleClans.flatMap((c) => [...(heroes.has(c.leaderId) ? [] : [`${c.id} leader`]), ...(realms.has(c.kingdom) ? [] : [`${c.id} realm`]), ...c.fiefIds.filter((f) => !places.has(f))]), `${s.nobleClans.length} noble clans, ${s.kingdoms.length} realms`);
+check('kingdom seats', s.kingdoms.filter((k) => !places.has(k.homeSettlementId)).map((k) => k.id));
+check('hero links', s.heroes.flatMap((h) => [...(h.spouseId && h.spouseId !== 'player' && !heroes.has(h.spouseId) ? [`${h.id} spouse`] : []), ...(h.parentId && !heroes.has(h.parentId) ? [`${h.id} parent`] : [])]), `${s.heroes.length} people`);
+check('party links', s.mapParties.flatMap((p) => p.troops.filter((x) => !TROOPS[x.troopId]).map((x) => `${p.id} ${x.troopId}`).concat(p.homeSettlementId && !places.has(p.homeSettlementId) ? [`${p.id} home`] : [])), `${s.mapParties.length} parties`);
+check('item cultures', ITEM_LIST.filter((i) => i.culture && !cultures.has(i.culture)).map((i) => i.id));
+check('item names unique (ID)', (() => { setLang('id'); return dupes(rows.items.map((i) => t(`item.${i.id}`))); })());
+check('item names unique (EN)', (() => { setLang('en'); return dupes(rows.items.map((i) => t(`item.${i.id}`))); })());
+check('item numbers', ITEM_LIST.filter((i) => !(i.value > 0) || !(i.weight >= 0) || i.tier < 1 || i.tier > 6).map((i) => i.id));
+check('troop upgrades', Object.values(TROOPS).flatMap((x) => (x.upgradeTo ?? []).filter((u: string) => !TROOPS[u] || TROOPS[u].tier <= x.tier).map((u: string) => `${x.id}->${u}`)), `${Object.keys(TROOPS).length} troops`);
+check('ship cultures', SHIP_LIST.filter((h) => h.culture && !cultures.has(h.culture)).map((h) => h.id), `${SHIP_LIST.length} hulls, ${Object.keys(MODULE_MAP).length} fittings`);
+check('workshop recipes', WORKSHOP_TYPES.flatMap((w) => [w.raw, ...w.out].filter((g) => !g.startsWith('@') && !ITEMS[g]).map((g) => `${w.type} ${g}`)).concat(WORKSHOP_TYPES.length === 11 ? [] : ['not 11 workshops']), `${WORKSHOP_TYPES.length} workshops`);
+check('wanderer gear', rows.wanderers.flatMap((w) => Object.values(w.loadout as Record<string, string>).filter((g) => !ITEMS[g]).map((g) => `${w.id} ${g}`)), `${rows.wanderers.length} in file, ${s.companions.length} in the world, ${s.companions.filter((c) => c.naval).length} seafarers`);
+check('wanderers 78 = 67 + 11', s.companions.length === 78 && s.companions.filter((c) => c.naval).length === 11 ? [] : [`${s.companions.length}/${s.companions.filter((c) => c.naval).length}`]);
+check('skills and perks', [...(SKILLS.length === 21 ? [] : [`${SKILLS.length} skills`]), ...SKILLS.flatMap((k) => Array.from({ length: 11 }, (_, i) => (i + 1) * 25).filter((l) => k.perks.filter((p) => p.levelReq === l).length !== 2).map((l) => `${k.id} ${l}`))], `${SKILLS.length} skills × 11 rungs × 2 = ${PERK_LIST.length} perks`);
+const must = ['Sacred Majesty', 'Royal Guard', 'Noble Retinue', 'Imperial Towns', 'Royal Privilege', 'Coastal Guard', 'Forgiveness of Debts', 'Tribunes of the People', 'Castle Charters', 'Council of the Commons', 'Senate'];
+setLang('en'); const laws = POLICIES.map((p) => t(`policy.${p.id}`));
+check('required laws', must.filter((x) => !laws.some((l) => l.toLowerCase().includes(x.toLowerCase()))), `${laws.length} laws`);
+check('houses per realm', Object.entries(HOUSE_LIST).flatMap(([k, l]) => (l.length ? dupes(l.map((h) => h[0])) : [k])));
+check('name filter', Object.keys(SYLLABLES).filter((c) => cultures.has(c)).flatMap((c) => { let i = 0; const r = (): number => { i = (i * 16807 + 17) % 2147483647; return i / 2147483647; }; return Array.from({ length: 200 }, (_, n) => firstName(c as never, n % 2 ? 'male' : 'female', r)).filter((n) => !pronounceable(n)).map((n) => `${c}:${n}`); }));
+const goal: Record<string, number> = { head: 256, body: 243, cape: 91, legs: 39, hands: 35, harness: 34, mount: 50, animal: 4, banner: 45, one: 153, two: 46, pole: 69, bow: 21, crossbow: 10, thrown: 37, shield: 82, arrow: 15, bolt: 6, stone: 3 };
+const ammo = (i: (typeof ITEM_LIST)[number]): string => (/arrow/.test(i.id) ? 'arrow' : /bolt/.test(i.id) ? 'bolt' : 'stone');
+const group = (i: (typeof ITEM_LIST)[number]): string => (i.livestock ? 'animal' : i.category === 'ammo' ? ammo(i) : i.category !== 'weapon' ? i.category : /_1h|dagger/.test(i.weaponKind!) ? 'one' : /_2h$|bastard/.test(i.weaponKind!) && !/polearm/.test(i.weaponKind!) ? 'two' : /spear|lance|polearm/.test(i.weaponKind!) ? 'pole' : i.weaponKind === 'bow' ? 'bow' : i.weaponKind === 'crossbow' ? 'crossbow' : 'thrown');
+// The reference totals, plus what each realm makes for itself on top of them
+REALM_LINES.forEach((l) => { const g = group({ id: '', category: l.cat, ...(l.cat === 'weapon' ? { weaponKind: l.kind } : {}) } as (typeof ITEM_LIST)[number]); goal[g] += l.at.length; });
+// Plain forms belong to a kind of weapon, which shapes them further. Two families that build the same mesh in the same colours would only be one family with two names
+check('no two forms alike', [WEAPON_FORMS, SHIELD_FORMS, HELM_FORMS, BODY_FORMS, CAPE_FORMS, HAND_FORMS, LEG_FORMS, MOUNT_FORMS, BARD_FORMS].flatMap((table) => { const seen = new Map<string, string>(); return Object.entries(table).filter(([, form]) => (form as { c?: unknown }).c).flatMap(([id, form]) => { const k = JSON.stringify(Object.entries(form as object).sort()); const was = seen.get(k); seen.set(k, id); return was ? [`${was} = ${id}`] : []; }); }));
+check('every piece can be pictured', GEAR.filter((i) => !visualOf(i)).map((i) => i.id));
+check('every piece has its own shape', ITEM_LIST.filter((i) => FORM_KINDS.includes(i.category as never) && !formId(i)).map((i) => i.id));
+const have: Record<string, number> = {}; ITEM_LIST.forEach((i) => { const g = group(i); have[g] = (have[g] ?? 0) + 1; });
+check('item counts', Object.entries(goal).filter(([k, n]) => (have[k] ?? 0) !== n).map(([k, n]) => `${k} ${have[k] ?? 0}/${n}`), Object.entries(goal).map(([k]) => `${k} ${have[k] ?? 0}`).join(', '));
+const gear = ITEM_LIST.filter((i) => i.category !== 'goods' && i.category !== 'material');
+console.log(`     gear per tier: ${[1, 2, 3, 4, 5, 6].map((n) => `T${n} ${gear.filter((i) => i.tier === n).length}`).join(', ')}; goods ${ITEM_LIST.length - gear.length}`);
+console.log(bad ? `\n${bad} FAILED` : '\nALL PASSED');
+process.exit(bad ? 1 : 0);

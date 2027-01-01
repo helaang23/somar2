@@ -1,544 +1,197 @@
-import React, { useState } from 'react';
-import {
-  Anchor,
-  Backpack,
-  BookOpen,
-  ChevronDown,
-  ChevronUp,
-  Coins,
-  Crown,
-  FastForward,
-  Flame,
-  Footprints,
-  Pause,
-  Play,
-  ScrollText,
-  Shield,
-  ShoppingBag,
-  Skull,
-  Sun,
-  Swords,
-  User,
-  Users,
-} from 'lucide-react';
-import {
-  SEASON_NAMES,
-  computeDailyWage,
-  getPartyCapacity,
-  getPartyCounts,
-} from '../../core/gameState';
-import { getRecruitableTroops } from '../../data/cultures';
-import type { CampaignState, ProjectedMarker, SettlementDef } from '../../data/types';
-import { BannerCrest } from '../ui/OrnatePrimitives';
+import { Anchor, Award, Backpack, BookOpen, ChevronDown, ChevronUp, Crown, FastForward, Menu, Pause, Play, Save, ScrollText, Shield, Star, Swords, TreePine, User, Users, Wheat } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { absHour } from '../../core/clock';
+import { dailyFood, financeLines, getClanTierInfo, getPartyCapacity, getPartyCounts, heroById, influenceLines, moraleLines, speedLines, townById, wageLines } from '../../core/gameState';
+import { hostileParty } from '../../core/mapAi';
+import { TUTORIAL, goalDone, skipTutorial } from '../../core/tutorial';
+import type { CampaignState, ProjectedMarker } from '../../data/types';
+import { getCampaignBiome } from '../../data/world';
+import { label, msg, num , t } from '../../i18n/translations';
+import { useGame, type Panel } from '../game';
+import { BannerCrest, Bar, Breakdown, Btn, Gold, HelpButton, HeroPortrait, Modal, NpcPortrait, Tip } from '../kit';
 
-interface Props {
-  state: CampaignState;
-  warSailsNaval: boolean;
-  markers?: ProjectedMarker[];
-  onSetSpeed: (spd: 0 | 1 | 2) => void;
-  onOpenScreen: (scr: 'character' | 'inventory' | 'forge' | 'arena' | 'kingdom' | 'encyclopedia') => void;
-  onTogglePartyPanel: () => void;
-  onToggleQuestPanel: () => void;
-  onEnterSettlement: (settlementId: string) => void;
-  onLeaveSettlement: () => void;
-  onRecruitTroop: (troopId: string, cost: number) => void;
-  onOpenDialogue: (speakerName: string, speakerTitle: string, settlement: SettlementDef, isNoble?: boolean) => void;
-  onRecruitCompanion: (companionId: string) => void;
-  onToggleShipMode: () => void;
-  onUpgradeShipyard: (settlementId: string) => void;
-  onEngageNearestBattle: (type: 'field' | 'siege' | 'naval') => void;
-  onQuickSave: () => void;
-  onStartSiegePrep?: (settlementId: string) => void;
-  onEncounterAction?: (action: 'attack' | 'autoresolve' | 'retreat') => void;
-  onSiegeAction?: (action: 'build_ram' | 'build_tower' | 'build_trebuchet' | 'build_onager' | 'assault' | 'leave') => void;
-  onCycleBattleCap?: () => void;
+export const NAV: { id: Panel; key: string; icon: React.ReactNode }[] = [
+  { id: 'character', key: 'C', icon: <User size={18} /> }, { id: 'party', key: 'P', icon: <Users size={18} /> }, { id: 'clan', key: 'L', icon: <Shield size={18} /> }, { id: 'kingdom', key: 'K', icon: <Crown size={18} /> },
+  { id: 'inventory', key: 'I', icon: <Backpack size={18} /> }, { id: 'quests', key: 'Q', icon: <ScrollText size={18} /> }, { id: 'dynasty', key: 'F', icon: <TreePine size={18} /> }, { id: 'encyclopedia', key: 'N', icon: <BookOpen size={18} /> },
+];
+
+/** Settles the plates: hosts stack above whatever they would cover, and nothing hides under the panels. */
+function settle(list: ProjectedMarker[], panels: DOMRect[], small: boolean): ProjectedMarker[] {
+  const placed: { l: number; r: number; t: number; b: number }[] = [];
+  const size = (m: ProjectedMarker): number => m.kind === 'quest' ? 24 : m.kind === 'battle' ? 58 : label(m.label ?? '').length * (m.kind === 'party' || m.kind === 'village' ? 6.3 : 8.6) + (m.kind === 'party' ? 42 : 22);
+  const out: ProjectedMarker[] = [];
+  [...list].sort((a, b) => Number(a.kind === 'party') - Number(b.kind === 'party')).forEach((m) => {
+    const w = size(m) / 2;
+    for (let i = 0, y = m.y; i < 5; i++, y -= 23) {
+      const box = { l: m.x - w, r: m.x + w, t: y - 21, b: y };
+      if (panels.some((p) => box.l < p.right && box.r > p.left && box.t < p.bottom && box.b > p.top)) return;
+      if (placed.some((p) => box.l < p.r && box.r > p.l && box.t < p.b && box.b > p.t)) continue;
+      placed.push(box);
+      out.push({ ...m, y });
+      return;
+    }
+    if (!small && m.kind !== 'party') out.push(m);
+  });
+  return out;
 }
-
-export const CampaignHUD: React.FC<Props> = ({
-  state,
-  warSailsNaval,
-  markers = [],
-  onSetSpeed,
-  onOpenScreen,
-  onTogglePartyPanel,
-  onToggleQuestPanel,
-  onEnterSettlement,
-  onLeaveSettlement,
-  onRecruitTroop,
-  onOpenDialogue,
-  onRecruitCompanion,
-  onToggleShipMode,
-  onUpgradeShipyard,
-  onEngageNearestBattle,
-  onQuickSave,
-  onStartSiegePrep,
-  onEncounterAction,
-  onSiegeAction,
-  onCycleBattleCap,
-}) => {
-  const [townTab, setTownTab] = useState<'main' | 'recruit' | 'tavern' | 'shipyard'>('main');
-  const [barExpanded, setBarExpanded] = useState(true);
-
-  const settlement = state.currentSettlementId
-    ? state.settlements.find((s) => s.id === state.currentSettlementId) || null
-    : null;
-
-  const { healthy, wounded, total } = getPartyCounts(state.troops);
-  const cap = getPartyCapacity(state);
-  const captiveCount = state.captives.reduce((s, c) => s + c.count, 0);
-  const dailyWage = computeDailyWage(state);
-  const ownerKingdom = settlement ? state.kingdoms.find((k) => k.id === settlement.ownerKingdom) : null;
-  const recruitedCompanions = state.companions.filter((c) => c.recruited);
-
-  // Town Bannerlord-style Overlay
-  if (settlement) {
-    const recruitList = getRecruitableTroops(settlement.originalCulture);
-    const localCompanions = state.companions.filter((c) => !c.recruited);
-
-    return (
-      <div className="fixed inset-0 z-20 flex flex-col justify-between p-4 md:p-6 pointer-events-none">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="bronze-frame rounded p-3.5 flex items-start gap-3.5 pointer-events-auto max-w-lg">
-            <BannerCrest banner={ownerKingdom?.banner || state.hero.banner} width={48} height={62} />
-            <div className="space-y-1.5">
-              <div>
-                <h2 className="font-serif-display text-xl font-bold text-[#F0E4CE] leading-tight">
-                  {settlement.name}
-                </h2>
-                <div className="text-[11px] text-[#B8AA92]">
-                  {ownerKingdom?.name || 'Independent'} · {settlement.type.toUpperCase()}
-                  {settlement.formerNames.length > 0 && ` · formerly ${settlement.formerNames[0]}`}
-                </div>
-              </div>
-              <div className="grid grid-cols-3 gap-x-4 gap-y-1 text-[11px] tabular-nums">
-                <span className="text-[#B8AA92]">Prosperity <strong className="text-[#F0E4CE]">{settlement.prosperity}</strong></span>
-                <span className="text-[#B8AA92]">Garrison <strong className="text-[#F0E4CE]">{settlement.garrison}</strong></span>
-                <span className="text-[#B8AA92]">Militia <strong className="text-[#F0E4CE]">{settlement.militia}</strong></span>
-                <span className="text-[#B8AA92]">Food <strong className="text-[#6FA352]">+{settlement.food}</strong></span>
-                <span className="text-[#B8AA92]">Security <strong className="text-[#E0C088]">{settlement.security}</strong></span>
-                <span className="text-[#B8AA92]">Loyalty <strong className="text-[#E0C088]">{settlement.loyalty}</strong></span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 pointer-events-auto">
-            {settlement.notables.map((not) => (
-              <button
-                key={not.id}
-                onClick={() => onOpenDialogue(not.name, not.role, settlement, not.role === 'Lady' || not.role === 'Noble' || not.role === 'Court Scholar' || not.role === 'Jarlina')}
-                className="bronze-frame w-20 p-1.5 rounded text-center hover:border-[#E09A42] cursor-pointer"
-              >
-                <div className="w-10 h-10 mx-auto rounded-full bg-[#3A2D22] border border-[#C9A45C] flex items-center justify-center font-serif-display text-sm text-[#F0E4CE]">
-                  {not.name.slice(0, 1)}
-                </div>
-                <div className="text-[10px] text-[#F0E4CE] truncate mt-1">{not.name.split(' ')[0]}</div>
-                <div className="text-[9px] text-[#B8AA92] truncate">{not.role}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-col md:flex-row items-start gap-4 my-auto py-4">
-          <div className="flex flex-col gap-1.5 w-52 pointer-events-auto">
-            {settlement.type !== 'village' && (
-              <>
-                <button onClick={() => onOpenScreen('arena')} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-                  <Swords className="w-4 h-4 text-[#E0B866]" /> Arena Tournament
-                </button>
-                <button onClick={() => setTownTab('tavern')} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-                  <Users className="w-4 h-4 text-[#E0B866]" /> Tavern &amp; Companions
-                </button>
-                <button onClick={() => onOpenScreen('inventory')} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-                  <ShoppingBag className="w-4 h-4 text-[#E0B866]" /> Trade Market
-                </button>
-                <button onClick={() => onOpenDialogue(ownerKingdom?.rulerName || 'Castellan', 'Keep Lord', settlement, true)} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-                  <Crown className="w-4 h-4 text-[#E0B866]" /> Enter the Keep
-                </button>
-                <button onClick={() => onOpenScreen('forge')} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-                  <Flame className="w-4 h-4 text-[#E09A42]" /> Smithing Forge
-                </button>
-              </>
-            )}
-            <button onClick={() => setTownTab('recruit')} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-              <Shield className="w-4 h-4 text-[#6FA352]" /> Recruit Troops
-            </button>
-            {warSailsNaval && settlement.shipyardLevel > 0 && (
-              <button onClick={() => setTownTab('shipyard')} className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer">
-                <Anchor className="w-4 h-4 text-[#6FA3C8]" /> Shipyard (Lv {settlement.shipyardLevel})
-              </button>
-            )}
-            {settlement.type !== 'village' && (
-              <button
-                onClick={() => (onStartSiegePrep ? onStartSiegePrep(settlement.id) : onEngageNearestBattle('siege'))}
-                className="town-slate-btn px-4 py-2.5 rounded text-left text-xs font-serif-display flex items-center gap-2 cursor-pointer border-[#B84A44]/60"
-              >
-                <Swords className="w-4 h-4 text-[#C8655B]" /> Besiege Settlement
-              </button>
-            )}
-            <button onClick={() => { setTownTab('main'); onLeaveSettlement(); }} className="btn-solmar px-4 py-2.5 rounded text-left text-xs mt-1 cursor-pointer">
-              Leave {settlement.name}
-            </button>
-          </div>
-
-          {townTab === 'recruit' && (
-            <div className="bronze-frame rounded p-4 w-full max-w-md pointer-events-auto space-y-2 max-h-[55vh] overflow-y-auto solmar-scroll">
-              <div className="flex justify-between items-center border-b border-[#5B4728] pb-2">
-                <h3 className="font-serif-display text-sm text-[#E0B866]">Local Volunteers</h3>
-                <span className="text-[11px] text-[#B8AA92] tabular-nums">Denar: {state.hero.gold} · Party {total}/{cap}</span>
-              </div>
-              {recruitList.map((tr) => {
-                const cost = tr.tier * 28;
-                return (
-                  <div key={tr.id} className="bronze-inset p-2.5 rounded flex items-center justify-between gap-2 text-xs">
-                    <div>
-                      <div className="text-[#F0E4CE] font-medium">{tr.name} <span className="text-[10px] text-[#C9A45C]">T{tr.tier}</span></div>
-                      <div className="text-[10px] text-[#B8AA92] capitalize">
-                        {tr.role}{tr.isMariner ? ' · Mariner' : ''} · {tr.weaponName}
-                      </div>
-                    </div>
-                    <button
-                      disabled={state.hero.gold < cost || total >= cap}
-                      onClick={() => onRecruitTroop(tr.id, cost)}
-                      className="btn-solmar px-3 py-1.5 rounded text-[11px] cursor-pointer tabular-nums"
-                    >
-                      Hire ({cost}d)
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {townTab === 'tavern' && (
-            <div className="bronze-frame rounded p-4 w-full max-w-md pointer-events-auto space-y-2 max-h-[55vh] overflow-y-auto solmar-scroll">
-              <div className="flex justify-between items-center border-b border-[#5B4728] pb-2">
-                <h3 className="font-serif-display text-sm text-[#E0B866]">Tavern Companions</h3>
-                <span className="text-[11px] text-[#B8AA92] tabular-nums">{localCompanions.length} available</span>
-              </div>
-              {localCompanions.map((cmp) => (
-                <div key={cmp.id} className="bronze-inset p-2.5 rounded space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <div className="font-medium text-[#F0E4CE]">{cmp.name} <span className="text-[#C9A45C] italic">{cmp.epithet}</span></div>
-                    <button
-                      disabled={state.hero.gold < cmp.cost}
-                      onClick={() => onRecruitCompanion(cmp.id)}
-                      className="btn-solmar px-2.5 py-1 rounded text-[11px] cursor-pointer tabular-nums"
-                    >
-                      Hire {cmp.cost}d
-                    </button>
-                  </div>
-                  <div className="text-[10px] text-[#B8AA92]">{cmp.bio}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {townTab === 'shipyard' && (
-            <div className="bronze-frame rounded p-4 w-full max-w-md pointer-events-auto space-y-3 text-xs">
-              <div className="font-serif-display text-sm text-[#E0B866] border-b border-[#5B4728] pb-2">
-                {settlement.name} Shipyard — Level {settlement.shipyardLevel}
-              </div>
-              <p className="text-[#B8AA92]">Board your fleet to sail coastal lanes across Benua Solmar or intercept corsair squadrons.</p>
-              <div className="flex flex-wrap gap-2">
-                <button onClick={onToggleShipMode} className="btn-solmar-primary px-3.5 py-2 rounded text-xs cursor-pointer">
-                  {state.partyOnShip ? 'Disembark to Shore' : 'Embark Coastal Fleet'}
-                </button>
-                <button onClick={() => onEngageNearestBattle('naval')} className="btn-solmar px-3.5 py-2 rounded text-xs cursor-pointer">
-                  Sail Naval Skirmish
-                </button>
-                {settlement.shipyardLevel < 3 && (
-                  <button
-                    disabled={state.hero.gold < 1200}
-                    onClick={() => onUpgradeShipyard(settlement.id)}
-                    className="btn-solmar px-3.5 py-2 rounded text-xs cursor-pointer"
-                  >
-                    Upgrade Dock (1,200d)
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="text-[11px] text-[#B8AA92] flex justify-between">
-          <span>Local goods: {settlement.localGoods.join(' · ')}</span>
-          <span className="tabular-nums">Daily Wage: {dailyWage}d</span>
-        </div>
-      </div>
-    );
-  }
-
-  // Standard 3D Continent Campaign Map HUD (Refs #6 & #9)
+const place = (m: ProjectedMarker): string => `translate(${m.x}px, ${m.y}px) translate(-50%,-100%)`;
+/** Plates over towns and hosts, moved straight on the DOM so the map stays smooth. */
+export const Markers: React.FC<{ feed: React.RefObject<((m: ProjectedMarker[]) => void) | null>; onPlace: (id: string) => void; onParty: (id: string) => void; onBattle: (id: string) => void }> = ({ feed, onPlace, onParty, onBattle }) => {
+  const g = useGame();
+  const { s } = g;
+  const [list, setList] = useState<ProjectedMarker[]>([]);
+  const root = useRef<HTMLDivElement>(null);
+  const shown = useRef('');
+  const panels = useRef<{ at: number; rects: DOMRect[] }>({ at: 0, rects: [] });
+  useEffect(() => {
+    feed.current = (m) => {
+      const now = performance.now();
+      if (now - panels.current.at > 400) panels.current = { at: now, rects: [...document.querySelectorAll('[data-screen=map] .bronze-frame, [data-tutorial], [data-tut=enter-near]:not([data-marker]), [data-corner]')].map((e) => e.getBoundingClientRect()) };
+      const next = settle(m, panels.current.rects, window.innerHeight < 500);
+      // The same plates as before only move: no need to draw them again
+      const key = next.map((x) => `${x.kind}${x.id}|${x.label ?? ''}|${x.count ?? ''}|${x.kingdom ?? ''}|${x.siege ? 1 : 0}${x.raided ? 1 : 0}${x.isEnemy ? 1 : 0}`).join('\n');
+      const plates = root.current?.children;
+      if (key === shown.current && plates?.length === next.length) next.forEach((x, i) => { (plates[i] as HTMLElement).style.transform = place(x); });
+      else { shown.current = key; setList(next); }
+    };
+    return () => { feed.current = null; };
+  }, [feed]);
+  const color = (k?: string): string => (k === 'player' ? s.hero.banner.primaryColor : s.kingdoms.find((x) => x.id === k)?.banner.primaryColor ?? '#5A4030');
   return (
-    <div className="fixed inset-0 z-20 flex flex-col justify-between p-3 pointer-events-none overflow-hidden">
-      {/* Screen-Projected Floating Bannerlord Rectangular Settlement Plates & Party Badges (Ref #6) */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-        {markers.map((m) => {
-          if (!m.visible || m.kind === 'squad') return null;
-          if (m.kind === 'town' || m.kind === 'castle' || m.kind === 'port' || m.kind === 'village') {
-            return (
-              <button
-                key={m.id}
-                onClick={() => onEnterSettlement(m.id)}
-                className="fixed -translate-x-1/2 -translate-y-full pointer-events-auto flex items-center gap-1 cursor-pointer group"
-                style={{ left: `${m.x}px`, top: `${m.y}px` }}
-              >
-                <div
-                  className="flex items-center rounded-[2px] border border-[#241C14] overflow-hidden"
-                  style={{ backgroundColor: 'rgba(26, 20, 15, 0.88)' }}
-                >
-                  <span
-                    className="w-4 h-4 flex items-center justify-center border-r border-[#8A6D3F]/60 shrink-0"
-                    style={{ backgroundColor: m.color }}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: m.emblemColor || '#EBC266' }} />
-                  </span>
-                  <span className="px-1.5 py-0.5 text-[10px] font-serif-display text-[#F2E8D2] group-hover:text-[#F6DC92] whitespace-nowrap">
-                    {m.label}
-                  </span>
-                  {m.count !== undefined && (
-                    <span className="pr-1.5 text-[9px] text-[#C9A45C] tabular-nums">{m.count}</span>
-                  )}
-                </div>
-                {m.banditNearby && (
-                  <span className="w-4 h-4 rounded-full bg-[#9C2B23] border border-[#F0A098] flex items-center justify-center" title="Bandit Hideout Nearby">
-                    <Skull className="w-2.5 h-2.5 text-[#FFF0EC]" />
-                  </span>
-                )}
-              </button>
-            );
-          }
-
-          return (
-            <div
-              key={m.id}
-              className="fixed -translate-x-1/2 -translate-y-full px-1.5 py-0.5 rounded-[2px] border text-[10px] tabular-nums font-semibold whitespace-nowrap"
-              style={{
-                left: `${m.x}px`,
-                top: `${m.y}px`,
-                backgroundColor: m.kind === 'player' ? 'rgba(54, 42, 24, 0.92)' : m.isEnemy ? 'rgba(92, 28, 24, 0.9)' : 'rgba(26, 36, 28, 0.88)',
-                borderColor: m.kind === 'player' ? '#EBC266' : m.isEnemy ? '#E0685A' : '#89C268',
-                color: '#F6EEDB',
-              }}
-            >
-              {m.kind === 'player' ? `★ ${m.count}` : `${m.count}`}
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Top-Left Action Buttons */}
-      <div className="relative z-10 flex flex-wrap items-center gap-2 pointer-events-auto max-w-full">
-        <div className="bronze-frame px-3 py-1.5 rounded flex items-center gap-2 text-xs">
-          <BannerCrest banner={state.hero.banner} width={20} height={26} />
-          <div>
-            <div className="font-serif-display text-xs text-[#F0E4CE] leading-none">{state.hero.name}</div>
-            <div className="text-[10px] text-[#C9A45C] tabular-nums mt-0.5">{state.settlements.length} Settlements</div>
-          </div>
-        </div>
-
-        <button onClick={() => onEngageNearestBattle('field')} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
-          <Swords className="w-3.5 h-3.5 text-[#E09A42]" /> Field Battle
-        </button>
-        {warSailsNaval && (
-          <button onClick={() => onEngageNearestBattle('naval')} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
-            <Anchor className="w-3.5 h-3.5 text-[#6FA3C8]" /> Sea Battle
+    <div ref={root} className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+      {list.map((m) => {
+        if (m.kind === 'battle' || m.kind === 'quest') return (
+          <button key={`${m.kind}${m.id}`} data-marker={m.id} data-kind={m.kind} title={m.kind === 'battle' ? t('hud.battle', { n: m.count ?? 0 }) : t(s.quests.find((q) => q.id === m.id)?.title.k ?? 'nav.quests', s.quests.find((q) => q.id === m.id)?.title.p)} onClick={() => (m.kind === 'battle' ? onBattle(m.id) : g.open('quests'))} className="pointer-events-auto absolute left-0 top-0" style={{ transform: place(m) }}>
+            {m.kind === 'battle' ? <span className="flex animate-pulse items-center gap-1 rounded-sm border border-foe bg-[#46160F]/90 px-2 py-1 text-xs font-bold text-gold"><Swords size={14} />{m.count}</span> : <span className={`flex h-6 w-6 items-center justify-center rounded-full border-2 text-sm font-bold ${m.isEnemy ? 'border-gold bg-ink text-gold' : 'border-ally bg-[#1C2A15] text-pos'}`}>{m.isEnemy ? '!' : '✓'}</span>}
           </button>
-        )}
-        {onCycleBattleCap && (
-          <button onClick={onCycleBattleCap} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] tabular-nums cursor-pointer" title="Active Battlefield Unit Cap">
-            Cap: {state.battleSizeCap || 64}
-          </button>
-        )}
-        <button onClick={() => onOpenScreen('encyclopedia')} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] flex items-center gap-1 cursor-pointer">
-          <BookOpen className="w-3.5 h-3.5 text-[#E0B866]" /> Encyclopedia
-        </button>
-        <button onClick={onQuickSave} className="btn-solmar px-2.5 py-1.5 rounded text-[11px] cursor-pointer">
-          Save
-        </button>
-        {state.settlements.filter((s) => Math.hypot(s.x - state.partyX, s.z - state.partyZ) < 16).slice(0, 1).map((near) => (
-          <button
-            key={near.id}
-            onClick={() => onEnterSettlement(near.id)}
-            className="btn-solmar-primary px-3 py-1.5 rounded text-[11px] cursor-pointer"
-          >
-            Enter {near.name}
-          </button>
-        ))}
-      </div>
-
-      {/* Centered Serif PAUSED Banner (Ref #9) */}
-      {state.clock.speed === 0 && (
-        <div className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10">
-          <div className="font-serif-display text-2xl tracking-[0.38em] text-[#F2E8D2]/85 drop-shadow">
-            PAUSED
-          </div>
-        </div>
-      )}
-
-      {/* Bottom Campaign Bar: Left Icons | Center Sun/Moon Dial | Right Resources + Companion Portraits (Ref #9) */}
-      <div className="relative z-10 flex flex-wrap items-end justify-between gap-2 w-full">
-        {/* Left 6 Circular Bannerlord Icons */}
-        <div className="bronze-frame rounded px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto">
-          <button onClick={() => onOpenScreen('character')} className="w-8 h-8 rounded-full btn-solmar flex items-center justify-center cursor-pointer" title="Character & Skills">
-            <User className="w-4 h-4" />
-          </button>
-          <button onClick={onTogglePartyPanel} className="w-8 h-8 rounded-full btn-solmar flex items-center justify-center cursor-pointer" title="Party & Troops">
-            <Users className="w-4 h-4" />
-          </button>
-          <button onClick={() => onOpenScreen('kingdom')} className="w-8 h-8 rounded-full btn-solmar flex items-center justify-center cursor-pointer" title="Clan & Kingdom">
-            <Crown className="w-4 h-4" />
-          </button>
-          <button onClick={() => onOpenScreen('forge')} className="w-8 h-8 rounded-full btn-solmar flex items-center justify-center cursor-pointer" title="Smithing Forge">
-            <Flame className="w-4 h-4" />
-          </button>
-          <button onClick={() => onOpenScreen('inventory')} className="w-8 h-8 rounded-full btn-solmar flex items-center justify-center cursor-pointer" title="Inventory">
-            <Backpack className="w-4 h-4" />
-          </button>
-          <button onClick={onToggleQuestPanel} className="w-8 h-8 rounded-full btn-solmar flex items-center justify-center cursor-pointer" title="Quests & Log">
-            <ScrollText className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Bottom-Center Sun/Moon Dial + Date + Speed Buttons */}
-        <div className="bronze-frame rounded px-3.5 py-1.5 flex items-center gap-3 pointer-events-auto">
-          <div className="flex items-center gap-1.5">
-            <Sun className="w-4 h-4 text-[#EBC266]" />
-            <span className="font-serif-display text-xs text-[#F2E0BA] tabular-nums">
-              {SEASON_NAMES[state.clock.season]} {state.clock.day}, {state.clock.year}
-            </span>
-          </div>
-          <div className="flex items-center gap-1">
-            <button onClick={() => onSetSpeed(0)} className={`p-1 rounded border cursor-pointer ${state.clock.speed === 0 ? 'bg-[#7D4F18] border-[#E0B866]' : 'bg-[#1A140F] border-[#5B4728]'}`} title="Pause">
-              <Pause className="w-3 h-3" />
-            </button>
-            <button onClick={() => onSetSpeed(1)} className={`p-1 rounded border cursor-pointer ${state.clock.speed === 1 ? 'bg-[#7D4F18] border-[#E0B866]' : 'bg-[#1A140F] border-[#5B4728]'}`} title="1x Speed">
-              <Play className="w-3 h-3" />
-            </button>
-            <button onClick={() => onSetSpeed(2)} className={`p-1 rounded border cursor-pointer ${state.clock.speed === 2 ? 'bg-[#7D4F18] border-[#E0B866]' : 'bg-[#1A140F] border-[#5B4728]'}`} title="2x Speed">
-              <FastForward className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom-Right Resource Strip + Extend/Shrink Toggle + Companion Portraits */}
-        <div className="flex flex-col items-end gap-1 pointer-events-auto">
-          {barExpanded && recruitedCompanions.length > 0 && (
-            <div className="flex items-center gap-1">
-              {recruitedCompanions.slice(0, 5).map((cmp) => (
-                <div
-                  key={cmp.id}
-                  title={`${cmp.name} (${cmp.role || 'Companion'})`}
-                  className="w-7 h-7 rounded-full border border-[#9C7B42] bg-[#2B2017] flex items-center justify-center text-[10px] font-serif-display text-[#F2E0BA]"
-                >
-                  {cmp.name.slice(0, 1)}
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="bronze-frame rounded px-3 py-1.5 flex items-center gap-3 text-[11px] tabular-nums">
-            <span className="flex items-center gap-1 text-[#E0B866]"><Coins className="w-3.5 h-3.5" /> {state.hero.gold.toLocaleString()}</span>
-            {barExpanded && (
-              <>
-                <span className="flex items-center gap-1 text-[#C9A45C]"><Crown className="w-3.5 h-3.5" /> {Math.round(state.hero.influence)}</span>
-                <span className="text-[#89C268]">Mor {state.morale}</span>
-                <span className="text-[#B8AA92]">Food {state.foodDays}d</span>
-                <span className="flex items-center gap-1 text-[#F0E4CE]">
-                  <Users className="w-3 h-3 text-[#89C268]" /> {healthy}/{wounded}w/{captiveCount}c
-                </span>
-                <span className="flex items-center gap-0.5 text-[#D6C8AE]">
-                  <Footprints className="w-3 h-3" /> {state.partySpeed.toFixed(1)}
-                </span>
-              </>
+        );
+        const party = m.kind === 'party';
+        const p = party ? s.mapParties.find((x) => x.id === m.id) : undefined;
+        const foe = !!p && hostileParty(s, p);
+        const near = p && Math.hypot(p.x - s.partyX, p.z - s.partyZ) < 26;
+        const tut = party ? (foe && near && p!.kind === 'bandit' && p!.size <= 4 ? 'attack-party' : undefined) : (() => { const f = townById(s, m.id); return f && Math.hypot(f.x - s.partyX, f.z - s.partyZ) < 14 ? 'enter-near' : undefined; })();
+        const old = party ? undefined : townById(s, m.id)?.formerNames;
+        return (
+          <button key={m.id} title={old?.length ? t('hud.former', { name: m.label ?? '', old: old.join(', ') }) : undefined} data-tut={tut} data-marker={m.id} onClick={() => (party ? onParty(m.id) : onPlace(m.id))} className="pointer-events-auto absolute left-0 top-0 whitespace-nowrap" style={{ transform: place(m) }}>
+            {party ? (
+              <span className="flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[11px] leading-tight shade" style={{ borderColor: foe ? '#C95D47' : '#6B522D', background: foe ? 'rgba(70,22,18,.82)' : 'rgba(28,21,15,.78)' }}><i className="h-2 w-2 rounded-full" style={{ background: color(m.kingdom) }} />{label(m.label ?? '')} <b className="tabular-nums">{m.count}</b></span>
+            ) : (
+              <span className={`flex items-center gap-1.5 rounded-sm border border-line bg-ink/88 pr-2 shade ${m.kind === 'village' ? 'text-[11px]' : 'font-serif-display text-xs font-semibold'}`}><i className="h-5 w-1.5" style={{ background: color(m.kingdom) }} />{m.label}{m.siege && <Swords size={12} className="text-foe" />}{m.raided && <span className="text-foe">✶</span>}</span>
             )}
-            <button
-              onClick={() => setBarExpanded((e) => !e)}
-              className="text-[#C9A45C] hover:text-[#F6DC92] cursor-pointer"
-              title={barExpanded ? 'Shrink Map Bar' : 'Extend Map Bar'}
-            >
-              {barExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
-            </button>
-          </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+const RESOURCES = 'flex items-center gap-1 rounded px-1.5 py-1 text-xs tabular-nums hover:bg-white/5 short:px-1 short:text-[11px]';
+export const CampaignHUD: React.FC = () => {
+  const g = useGame();
+  const { s } = g;
+  const [news, setNews] = useState(false);
+  const c = getPartyCounts(s.troops);
+  const tier = getClanTierInfo(s.hero.renown);
+  const food = dailyFood(s);
+  const speed = speedLines(s);
+  const biome = getCampaignBiome(s.partyX, s.partyZ);
+  const setSpeed = (v: 0 | 1 | 2): void => { g.act((d) => { d.clock.speed = v; }); };
+  const near = useMemo(() => s.settlements.map((f) => ({ f, d: Math.hypot(f.x - s.partyX, f.z - s.partyZ) })).sort((a, b) => a.d - b.d)[0], [s.partyX, s.partyZ]);
+  const waiting = s.waitingUntil > absHour(s.clock);
+  const last = s.logs.slice(-6).reverse();
+  const captives = s.captives.reduce((v, x) => v + x.count, 0) + s.heroes.filter((h) => h.captiveOf === 'player').length;
+  const fight = useMemo(() => s.fieldBattles.map((b) => ({ b, d: Math.hypot(b.x - s.partyX, b.z - s.partyZ) })).sort((x, y) => x.d - y.d)[0], [s.fieldBattles, s.partyX, s.partyZ]);
+  const besieged = near && near.f.siege && near.f.siege.by !== 'player' && near.d < 8 ? near.f : null;
+  const meet = (kind: 'battle' | 'siege', id: string): void => { g.act((d) => { d.meeting = { kind, id }; d.clock.speed = 0; }); };
+  return (
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between" data-screen="map">
+      <div className="flex items-start justify-between gap-2 p-2 short:p-1">
+        <button className="bronze-frame pointer-events-auto flex min-w-0 max-w-[300px] items-center gap-2 rounded p-1.5 pr-3 text-left short:max-w-[206px] short:p-1" onClick={() => g.open('character')}>
+          <span className="short:hidden"><HeroPortrait hero={s.hero} w={46} /></span><span className="hidden short:block"><HeroPortrait hero={s.hero} w={30} crest={false} /></span>
+          <span className="min-w-0"><b className="font-serif-display trunc block text-[13px] text-main short:text-[11px]">{s.hero.name}</b><span className="trunc block text-[11px] text-muted">{t('hud.clanLine', { clan: s.clanName, n: tier.tier })}</span><Bar v={tier.progress} max={1} h={4} className="mt-1" label={t('clan.renown')} /></span>
+        </button>
+        <div className="bronze-frame w-[min(330px,34vw)] rounded px-2 py-1">
+          <button className="pointer-events-auto flex w-full items-center justify-between text-[11px] text-soft" onClick={() => setNews((v) => !v)} aria-expanded={news} data-news><span className="trunc">{last[0] ? msg(last[0].msg) : t('hud.news')}</span>{news ? <ChevronUp size={13} /> : <ChevronDown size={13} />}</button>
+          {news && last.slice(1).map((l, i) => <div key={i} className="border-t border-line/50 py-0.5 text-[11px] leading-snug text-muted">{msg(l.msg)}</div>)}
+        </div>
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <HelpButton topic="map" />
+          <button data-quicksave className="btn-solmar flex h-9 w-9 items-center justify-center rounded short:h-8 short:w-8" onClick={g.quickSave} title={t('hud.quickSave')} aria-label={t('hud.quickSave')}><Save size={17} /></button>
+          <button data-menu-button className="btn-solmar flex h-9 w-9 items-center justify-center rounded short:h-8 short:w-8" onClick={g.system} aria-label={t('set.pause')}><Menu size={18} /></button>
         </div>
       </div>
 
-      {/* Pre-Battle Encounter Modal */}
-      {state.encounter && onEncounterAction && (
-        <div className="fixed inset-0 z-50 bg-[#120E0A]/76 flex items-center justify-center p-4 pointer-events-auto">
-          <div className="bronze-frame-solid rounded p-5 max-w-md w-full space-y-4 text-center">
-            <h3 className="font-serif-display text-2xl text-[#F2E0BA]">{state.encounter.name}</h3>
-            <p className="text-xs text-[#C9A45C]">
-              Led by {state.encounter.leaderName} · Your Party: {state.encounter.allyCount} vs Hostile: {state.encounter.enemyCount}
-            </p>
-            <div className="h-3 bg-[#3A1E1C] border border-[#8A6B39] rounded-xs overflow-hidden flex">
-              <div
-                className="h-full bg-[#6FA352]"
-                style={{ width: `${Math.round((state.encounter.allyPower / Math.max(1, state.encounter.allyPower + state.encounter.enemyPower)) * 100)}%` }}
-              />
-              <div className="h-full bg-[#B84A44] flex-1" />
-            </div>
-            <div className="flex flex-col gap-2">
-              <button onClick={() => onEncounterAction('attack')} className="btn-solmar-primary py-2.5 rounded text-xs font-semibold cursor-pointer">
-                Attack! (Lead 3D Battle)
-              </button>
-              <button onClick={() => onEncounterAction('autoresolve')} className="btn-solmar py-2 rounded text-xs cursor-pointer">
-                Send Troops (Auto-Resolve)
-              </button>
-              <button onClick={() => onEncounterAction('retreat')} className="btn-solmar py-2 rounded text-xs text-[#C8B99E] cursor-pointer">
-                Try to Get Away
-              </button>
+      <div className="flex flex-col items-center">
+        <div className="mb-2 flex flex-wrap justify-center gap-2 short:mb-1">
+          {fight && fight.d < 15 && <Btn primary data-join-battle className="pointer-events-auto" onClick={() => meet('battle', fight.b.id)}><Swords size={14} />{t('hud.joinBattle')}</Btn>}
+          {besieged && <Btn primary data-join-siege className="pointer-events-auto" onClick={() => meet('siege', besieged.id)}><Swords size={14} />{t('hud.joinSiege', { place: besieged.name })}</Btn>}
+          {near && !besieged && near.d < 4.5 && !s.partyOnShip && <Btn primary tut="enter-near" className="pointer-events-auto max-w-[300px]" onClick={() => g.open('town', near.f.id)}>{t('hud.enter', { place: near.f.name })}</Btn>}
+          {near && near.d < 9 && s.partyOnShip && near.f.shipyardLevel > 0 && <Btn primary className="pointer-events-auto" onClick={() => g.open('town', near.f.id)}>{t('hud.dock', { place: near.f.name })}</Btn>}
+        </div>
+        <div className="map-bar pointer-events-auto flex w-full items-center justify-between gap-2 px-3 pb-1 pt-2.5 short:px-1 short:pb-0.5 short:pt-1.5" data-corner>
+          <div className="grid flex-1 grid-cols-3 gap-x-1 justify-self-start xl:flex short:grid">
+            <Tip body={<Breakdown title={t('hud.daily')} lines={financeLines(s)} digits={0} />}><span className={RESOURCES}><Gold n={s.hero.gold} /></span></Tip>
+            <Tip body={<Breakdown title={t('hud.influence')} lines={influenceLines(s)} />}><span className={RESOURCES}><Star size={13} className="text-ally" />{num(s.hero.influence)}</span></Tip>
+            <Tip body={<><b className="text-main">{t('hud.party')}</b><br />{t('hud.party.d', { h: c.healthy, w: c.wounded, c: getPartyCapacity(s) })}<br />{t('hud.captives', { n: captives })}<br /><Breakdown title={t('party.wage')} lines={wageLines(s)} digits={0} /></>}><span className={RESOURCES} data-troops><Users size={13} className="text-soft" />{c.healthy + 1}{c.wounded > 0 && <i className="not-italic num-down">+{c.wounded}</i>}/{getPartyCapacity(s)}{captives > 0 && <i className="not-italic text-muted">⛓{captives}</i>}</span></Tip>
+            <Tip body={<><b className="text-main">{t('hud.food')}</b><br />{t('hud.food.d', { n: s.foodDays, e: num(food, 1) })}</>}><span className={`${RESOURCES} ${s.foodDays < 2 ? 'num-down' : ''}`}><Wheat size={13} className="text-gold" />{t('ui.days', { n: Math.floor(s.foodDays) })}</span></Tip>
+            <Tip body={<Breakdown title={t('hud.morale')} lines={moraleLines(s)} digits={0} />}><span className={`${RESOURCES} ${s.morale < 35 ? 'num-down' : ''}`}><Award size={13} className="text-gold" />{s.morale}</span></Tip>
+            <Tip body={<Breakdown title={t('hud.speed')} lines={speed} digits={2} />}><span className={RESOURCES}>{s.partyOnShip ? <Anchor size={13} /> : <FastForward size={13} />}{num(s.partySpeed, 2)}</span></Tip>
+          </div>
+          <div className="w-[250px] shrink-0 short:w-[188px]">
+            <div className="flex items-center justify-between text-[11px] text-soft"><span className="trunc">{t('ui.date', { d: s.clock.day, s: `@season.${s.clock.season}`, y: String(s.clock.year) })} · {t(`terrain.${biome}`)}<span className="short:hidden"> · {t(`weather.${s.weather}`)}</span></span><b className="ml-1 tabular-nums text-main">{String(Math.floor(s.clock.hour)).padStart(2, '0')}:{String(Math.floor((s.clock.hour % 1) * 60)).padStart(2, '0')}</b></div>
+            <div className="mt-0.5 flex items-center gap-1">
+              {([0, 1, 2] as const).map((v) => <button key={v} data-speed={v} onClick={() => setSpeed(v)} aria-pressed={s.clock.speed === v} title={t(`speed.${v}`)} aria-label={t(`speed.${v}`)} className={`flex h-8 flex-1 items-center justify-center rounded short:h-7 ${s.clock.speed === v ? 'btn-solmar text-gold' : 'btn-solmar'}`}>{v === 0 ? <Pause size={14} /> : v === 1 ? <Play size={14} /> : <FastForward size={15} />}</button>)}
+              <Btn small className="flex-1" onClick={() => g.act((d) => { d.waitingUntil = absHour(d.clock) + 8; d.partyTargetX = d.partyTargetZ = null; d.clock.speed = 2; })}>{waiting ? '…' : t('hud.camp')}</Btn>
             </div>
           </div>
+          <nav className="flex flex-1 justify-end gap-1.5 short:gap-0.5" aria-label={t('hud.screens')}>
+            {NAV.map((n) => <button key={n.id} data-nav={n.id} data-tut={`open-${n.id}`} onClick={() => g.open(n.id)} title={`${t(`nav.${n.id}`)} (${n.key})`} aria-label={t(`nav.${n.id}`)} className="medal touch flex h-11 w-11 items-center justify-center text-gold short:h-9 short:w-9">{n.icon}<i className="absolute -bottom-0.5 right-0 text-[10px] not-italic leading-none text-muted short:hidden">{n.key}</i></button>)}
+          </nav>
         </div>
-      )}
-
-      {/* Siege Camp Prep Modal */}
-      {state.siegePrep && onSiegeAction && (
-        <div className="fixed inset-0 z-50 bg-[#120E0A]/78 flex items-center justify-center p-4 pointer-events-auto">
-          <div className="bronze-frame-solid rounded p-5 max-w-lg w-full space-y-4 text-xs">
-            <div className="text-center border-b border-[#5B4728] pb-2">
-              <h3 className="font-serif-display text-2xl text-[#F2E0BA]">Siege of {state.siegePrep.name}</h3>
-              <div className="text-[#C9A45C] tabular-nums mt-0.5">
-                Walls Lv {state.siegePrep.wallsLevel} · Defenders {state.siegePrep.defenderCount} + {state.siegePrep.militiaCount} Militia · Food {state.siegePrep.foodDays}d
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                onClick={() => onSiegeAction('build_ram')}
-                className={`p-2.5 rounded border text-left cursor-pointer ${state.siegePrep.ramBuilt ? 'bg-[#364A26] border-[#89C268]' : 'bg-[#1A140F] border-[#5B4728] hover:border-[#E09A42]'}`}
-              >
-                <div className="font-serif-display text-[#F2E0BA]">Battering Ram</div>
-                <div className="text-[10px] text-[#C9A45C]">{state.siegePrep.ramBuilt ? 'Built ✓' : 'Construct (+Gate Damage)'}</div>
-              </button>
-              <button
-                onClick={() => onSiegeAction('build_tower')}
-                className={`p-2.5 rounded border text-left cursor-pointer ${state.siegePrep.towerBuilt ? 'bg-[#364A26] border-[#89C268]' : 'bg-[#1A140F] border-[#5B4728] hover:border-[#E09A42]'}`}
-              >
-                <div className="font-serif-display text-[#F2E0BA]">Siege Tower</div>
-                <div className="text-[10px] text-[#C9A45C]">{state.siegePrep.towerBuilt ? 'Built ✓' : 'Construct (+Wall Access)'}</div>
-              </button>
-              <button onClick={() => onSiegeAction('build_trebuchet')} className="p-2.5 rounded border bg-[#1A140F] border-[#5B4728] hover:border-[#E09A42] text-left cursor-pointer">
-                <div className="font-serif-display text-[#F2E0BA]">Trebuchet ({state.siegePrep.trebuchets})</div>
-                <div className="text-[10px] text-[#C9A45C]">Bombard walls &amp; towers</div>
-              </button>
-              <button onClick={() => onSiegeAction('build_onager')} className="p-2.5 rounded border bg-[#1A140F] border-[#5B4728] hover:border-[#E09A42] text-left cursor-pointer">
-                <div className="font-serif-display text-[#F2E0BA]">Fire Onager ({state.siegePrep.onagers})</div>
-                <div className="text-[10px] text-[#C9A45C]">Break rampart defenders</div>
-              </button>
-            </div>
-
-            <div className="flex gap-2">
-              <button onClick={() => onSiegeAction('leave')} className="btn-solmar px-4 py-2.5 rounded cursor-pointer">
-                Break Siege
-              </button>
-              <button onClick={() => onSiegeAction('assault')} className="btn-solmar-primary flex-1 py-2.5 rounded font-semibold cursor-pointer">
-                Lead Assault!
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      </div>
     </div>
+  );
+};
+
+// ---- Guided opening ------------------------------------------------------------------------
+
+export const TutorialTracker: React.FC<{ low?: boolean }> = ({ low }) => {
+  const g = useGame();
+  const { s } = g;
+  const st = TUTORIAL[s.tutorial.step];
+  const ring = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!st || !s.tutorial.active) return undefined;
+    // Rings the first visible control the step needs, wherever that screen put it
+    const id = window.setInterval(() => {
+      const el = ring.current;
+      if (!el) return;
+      const hit = st.highlight.flatMap((n) => [...document.querySelectorAll<HTMLElement>(`[data-tut="${n}"]`)]).find((e) => { const r = e.getBoundingClientRect(); return r.width > 4 && r.top >= 0 && r.bottom <= window.innerHeight + 2 && r.left >= 0 && r.right <= window.innerWidth + 2; });
+      if (!hit) { el.style.display = 'none'; return; }
+      const r = hit.getBoundingClientRect();
+      Object.assign(el.style, { display: 'block', left: `${r.left - 4}px`, top: `${r.top - 4}px`, width: `${r.width + 8}px`, height: `${r.height + 8}px` });
+    }, 180);
+    return () => window.clearInterval(id);
+  }, [st, s.tutorial.active]);
+  if (!s.tutorial.active || !st) return null;
+  const small = s.tutorial.collapsed;
+  return (
+    <>
+      <div ref={ring} className="tut-ring pointer-events-none fixed z-[70]" style={{ display: 'none' }} />
+      <div data-tutorial className={`bronze-frame-solid fixed left-2 z-[45] w-[264px] rounded px-2.5 py-1.5 short:left-1 short:w-[206px] short:px-2 short:py-1 top-[80px] short:top-[52px]`}>
+        <button className="flex w-full items-center gap-2 text-left" aria-expanded={!small} onClick={() => g.act((d) => { d.tutorial.collapsed = !d.tutorial.collapsed; })}>
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-on text-[11px] font-bold text-lit">{s.tutorial.step + 1}</span>
+          <b className="font-serif-display trunc flex-1 text-xs text-main">{t(`tut.${st.id}.t`)}</b>{small ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+        </button>
+        {!small && (
+          <>
+            <p className="mt-1 text-[11px] leading-snug text-soft">{t(`tut.${st.id}.d`)}</p>
+            <ul className="mt-1">{st.goals.map((x) => <li key={x.on} className={`flex items-center gap-1.5 text-[11px] ${goalDone(s, x) ? 'num-up' : 'text-main'}`}><span>{goalDone(s, x) ? '✔' : '○'}</span><span className="flex-1">{t(`tutgoal.${x.on}`)}</span><span className="tabular-nums">{Math.min(x.n, s.tutorial.flags[x.on] ?? 0)}/{x.n}</span></li>)}</ul>
+            <div className="mt-1 flex items-center justify-between gap-1 text-[11px] text-gold"><span className="trunc">{t('tut.reward', { g: st.reward.gold, r: st.reward.renown, x: st.reward.xp })}</span><button data-skip-tutorial className="shrink-0 px-1 text-muted underline" onClick={() => g.act(skipTutorial, { k: 'tut.skipped' })}>{t('tut.skip')}</button></div>
+            {st.id === 'yard' && !g.busy && <Btn small primary tut="tut-yard" className="mt-1 w-full" onClick={() => g.yard()}>{t('tut.yardGo')}</Btn>}
+          </>
+        )}
+      </div>
+    </>
   );
 };
