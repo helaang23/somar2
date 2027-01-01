@@ -7,6 +7,7 @@ import { troopForms } from '../data/styleGuides';
 import type { CultureId, TroopDef, WeaponKind } from '../data/types';
 import { AT_REST, CharacterRigManager, type SoldierOptions } from '../game/CharacterRigManager';
 import { buildGearGeometry, type HumanSpec } from '../game/CharacterGeometry';
+import { loadKits } from '../game/KitLibrary';
 import { studioRoom } from '../game/lighting';
 import { createCharacterSurfaces } from '../game/SurfaceArrays';
 
@@ -22,7 +23,8 @@ const TURN: Record<View, number> = { depan: 0, serong: 0.72, samping: Math.PI / 
  * studio light. Sets: tingkat (tiers of one realm), budaya (every realm at one tier), berkuda,
  * perisai, senjata, id (comma separated troop ids in `id`). `gaya` picks views, `kolom` the columns.
  */
-export function mountShowcase(host: HTMLElement): void {
+export async function mountShowcase(host: HTMLElement): Promise<void> {
+  await loadKits(new URLSearchParams(location.search).has('kecil') ? 1024 : 2048, 4);
   const q = new URLSearchParams(location.search);
   const realm = (q.get('budaya') ?? 'aurelia') as CultureId;
   const views = (q.get('gaya') ?? 'depan,serong,belakang').split(',') as View[];

@@ -9,3 +9,4 @@ coverage/
 android/out/
 *.jks
 *.keystore
+__pycache__/

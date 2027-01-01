@@ -136,6 +136,13 @@ export function buildHumanGeometry(spec: HumanSpec): THREE.BufferGeometry {
   return b.build();
 }
 
+/** The weapon in hand and nothing else, on the man's own bones, for figures whose clothes come from a kit. */
+export function buildHeldGeometry(spec: HumanSpec): THREE.BufferGeometry {
+  const b = new Builder();
+  buildWeapon(b, spec.weapon, spec.lod === 0, armFor(spec), spec.lod === 0 && !!spec.fine);
+  return b.build();
+}
+
 /** Held gear alone, centred on its bone, for GLB soldiers that bring no weapon of their own. */
 export function buildGearGeometry(part: 'weapon' | 'bow' | 'shield', spec: HumanSpec): THREE.BufferGeometry {
   const b = new Builder();

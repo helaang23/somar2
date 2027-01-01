@@ -57,6 +57,7 @@ import { BACKSTAB,
   ACTIVE_WINDOW, AI_SKILL, BACK_SHIELD_ARMOR, PARRY_WINDOW, aiPause, applyDifficulty, blockChance, calculateUnitPower, guardStops, heroProfile, missileSpread, profilePower, reloadTime, resolveBlow, rollZone, speedFactor, sweepHits, swingTime, troopProfile, zoneAt, zoneHeight,
   type BlowResult, type FighterProfile, type WeaponProfile,
 } from './combatMath';
+import { loadKits } from './KitLibrary';
 import { AT_REST, CharacterRigManager, type CharacterRig, type Motion, type SoldierOptions, type StrayHorse } from './CharacterRigManager';
 import { ACTION_TIMING, ATTACK_CLIP } from './CharacterClips';
 import { CrowdRenderer, crowdLoco, gaitStep, type CrowdAct, type CrowdMan } from './CrowdRenderer';
@@ -669,6 +670,7 @@ export class SolmarEngine {
     this.setTone();
     this.particles = new CombatParticles(this.scene);
     this.particles.setBudget(this.spec.air.particles);
+    void loadKits(this.spec.pocket || this.spec.tier === 'low' ? 1024 : 2048, aniso);
     this.rigs = new CharacterRigManager(
       this.renderer,
       this.surfaces,

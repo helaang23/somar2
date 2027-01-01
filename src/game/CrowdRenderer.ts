@@ -9,7 +9,8 @@ import { troopForms } from '../data/styleGuides';
 import type { TroopDef } from '../data/types';
 import { motionOf, type ClipId, type Grip } from './CharacterClips';
 import type { Livery } from '../data/liveries';
-import { buildHorseGeometry, buildHumanGeometry, holdClassOf, plainFace } from './CharacterGeometry';
+import { buildHeldGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, plainFace, type HumanSpec } from './CharacterGeometry';
+import { kitFor, kitGeometry } from './KitLibrary';
 import { LAYER, type CharacterSurfaces } from './SurfaceArrays';
 import { SKIN_PALETTE } from '../three/faceDna';
 import { createCharacterMaterial } from './CharacterMaterial';
@@ -23,6 +24,11 @@ const HUMAN_CLIPS = ['Idle', 'Walk', 'Run', 'RideIdle', 'RideWalk', 'RideTrot', 
 const HORSE_CLIPS = ['Idle', 'Walk', 'Trot', 'Gallop'] as const;
 /** Natural speed and period of each gait, to keep feet from skating. */
 const PACE: Record<string, [number, number]> = { Walk: [1.45, 1.02], Run: [3.7, 0.68], Trot: [3.9, 0.68], Gallop: [8.4, 0.47], Idle: [0, 9] };
+/** The distant figure of one rank, from its Blender kit when there is one. */
+const farFigure = (s: HumanSpec): THREE.BufferGeometry => {
+  const kit = kitFor(s);
+  return kit ? kitGeometry(kit, s, 1, s.weapon === 'sword_1h' ? null : buildHeldGeometry(s)) : buildHumanGeometry(s);
+};
 export const gaitStep = (loco: CrowdLoco, speed: number, dt: number): number => { const [v, p] = PACE[loco]; return (dt / p) * (v ? THREE.MathUtils.clamp(speed / v, 0.45, 1.9) : 1); };
 export const crowdLoco = (speed: number, mounted: boolean): CrowdLoco => (mounted ? (speed > 5.6 ? 'Gallop' : speed > 2.6 ? 'Trot' : speed > 0.35 ? 'Walk' : 'Idle') : speed > 2.4 ? 'Run' : speed > 0.35 ? 'Walk' : 'Idle');
 
@@ -320,7 +326,7 @@ export class CrowdRenderer {
       loco = `Ride${u.loco}`;
       this.drawn++;
     }
-    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => buildHumanGeometry({ culture: def.culture, helmet: helmStyle(troopForms(def).helm, def.helmetStyle), weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin: 1, lod: 1, grips: 'both', forms: troopForms(def) } as Parameters<typeof buildHumanGeometry>[0]));
+    const b = this.batch(`h${def.id}`, far, human, FINE_HUMAN, () => farFigure({ culture: def.culture, helmet: helmStyle(troopForms(def).helm, def.helmetStyle), weapon: def.weaponKind, shield: grip.shield, tier: Math.min(6, Math.max(1, def.tier)), skin: 1, lod: 1, grips: 'both', forms: troopForms(def) } as Parameters<typeof buildHumanGeometry>[0]));
     const low = u.fall ? human.row.get(u.fall.back ? 'FallBack' : 'FallFront')! + frame(u.fall.at, false) : human.row.get(loco)! + frame(u.phase, true);
     const up = u.act && !u.fall ? human.row.get(u.act)! + frame(u.at, u.act === 'Cheer') : 0;
     b.push(_m, low, up, u.fall ? -1 : u.act ? u.weight : 0, c, trim, wear, this.tone(def, u.head ?? 1));

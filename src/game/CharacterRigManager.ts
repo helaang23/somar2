@@ -13,9 +13,10 @@ import {
   ACTION_TIMING, ATTACK_CLIP, HORSE_LOCO, HUMAN_LOCO, clipOf, drawsOver,
   type ClipId, type Grip, type HorseLoco, type HumanLoco, type UpperAction,
 } from './CharacterClips';
-import { buildGearGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, wearsOver, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
+import { buildGearGeometry, buildHeldGeometry, buildHorseGeometry, buildHumanGeometry, holdClassOf, wearsOver, type GearLook, type HorseSpec, type HumanSpec } from './CharacterGeometry';
 import type { CharacterSurfaces } from './SurfaceArrays';
 import { createCharacterMaterial, type Tint } from './CharacterMaterial';
+import { createKitMaterial, kitFor, kitGeometry, kitSkin, onKits } from './KitLibrary';
 import { lean } from './materials';
 import { RIDER_ROOT, boneInverses, createBones, type RigKind } from './CharacterSkeleton';
 import type { GlbLibrary, GlbRig } from './GlbAssets';
@@ -843,6 +844,7 @@ export class CharacterRigManager {
   private readonly strays = new Set<StrayHorse>();
   private library: GlbLibrary | null = null;
   private disposed = false;
+  private readonly offKits: () => void;
   private physical: boolean;
   private forced: boolean;
   public nearDistance: number;
@@ -860,6 +862,7 @@ export class CharacterRigManager {
     this.nearDistance = opts.nearDistance;
     this.forced = opts.forceProcedural;
     if (modelFiles.length) void this.load();
+    this.offKits = onKits(() => this.apply());
   }
 
   private async load(): Promise<void> {
@@ -1034,6 +1037,24 @@ export class CharacterRigManager {
     body.dressAs('far', 0, far, this.materials(tint, false, false));
   }
 
+  /** Dresses a body from a Blender kit: clothes, bare skin and, when the kit has no such weapon, the built-in one. */
+  private wearKit(body: AnimatedBody, kit: NonNullable<ReturnType<typeof kitFor>>, s: HumanSpec, tint: Tint, portrait: boolean): void {
+    const own = s.weapon === 'sword_1h' || !!s.bareWeapon;
+    const key = `k|${kit}|${s.shield && !s.bareShield}|${s.bareWeapon}|${own ? s.weapon : `${s.weapon}|${s.tier}|${s.forms?.arm}`}`;
+    const held = (lod: 0 | 1): THREE.BufferGeometry | null => (own ? null : buildHeldGeometry({ ...s, lod }));
+    const wear = this.material(`k|${kit}|${tint.cloth}`, () => createKitMaterial(kit, tint));
+    body.dressAs('near', 0, this.geometry(`${key}#0`, () => kitGeometry(kit, s, 0, null)), wear);
+    body.dressAs('near', 1, this.geometry(`k|${kit}|kulit`, () => kitSkin(kit)), this.material('k|kulit', () => createKitMaterial('kulit', tint)));
+    body.dressAs('near', HAIR, own ? null : this.geometry(`k|${s.weapon}|${s.fine}|${s.tier}|${s.forms?.arm}#0`, () => held(0)!), this.materials(tint, false, this.physical));
+    if (!portrait) body.dressAs('far', 0, this.geometry(`${key}#1`, () => kitGeometry(kit, s, 1, held(1))), this.materials(tint, false, false));
+  }
+
+  private material(key: string, make: () => THREE.Material): THREE.Material {
+    let m = this.mats.get(key) as THREE.Material | undefined;
+    if (!m) { m = make(); this.mats.set(key, m); }
+    return m;
+  }
+
   public buildBody(spec: HumanSpec, grip: Grip, tint: Tint, portrait: boolean): AnimatedBody {
     const lib = this.active;
     const swordGlb = lib?.sword && !spec.bareWeapon && spec.weapon === 'sword_1h' ? lib.sword : null;
@@ -1061,6 +1082,8 @@ export class CharacterRigManager {
       const s: HumanSpec = { ...spec, bareWeapon: !!swordGlb || !!spec.bareWeapon, bareShield: !!shieldGlb };
       const look = s.look || s.forms ? JSON.stringify([s.look, s.forms]) : '';
       const key = `h|${s.culture}|${s.helmet}|${s.weapon}|${s.shield}|${s.tier}|${s.skin}|${s.beard}|${s.hair ?? ''}|${s.grips}|${s.fine}|${s.bareWeapon}|${s.bareShield}|${s.bareHead}|${s.female}|${s.girth?.toFixed(2)}|${s.muscle?.toFixed(2)}|${look}`;
+      const kit = kitFor(s);
+      if (kit) { this.wearKit(body, kit, s, tint, portrait); return body; }
       // From afar the simple built-in head is enough even for named people
       this.skins(body, key, (lod) => buildHumanGeometry({ ...s, lod, bareHead: s.bareHead && lod === 0 }), tint, portrait);
     }
@@ -1114,6 +1137,7 @@ export class CharacterRigManager {
 
   public dispose(): void {
     this.disposed = true;
+    this.offKits();
     this.clear();
     this.hairMat?.map?.dispose();
     this.hairMat?.dispose();
